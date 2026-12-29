@@ -5,7 +5,8 @@ the labelled cases in tests/data/detection_cases.json to the model and writes
 misses, false alarms and how good the evidence is, also by language, to var/detection-eval/. The cases are
 synthetic and few: the numbers describe this test set, not real-world accuracy.
 DETECTION_MODEL chooses another model. DETECTION_EVAL_NAME names a run: the same name goes on
-where it stopped. DETECTION_EVAL_RUNS repeats the demo pair to see whether the answer changes.
+where it stopped. DETECTION_EVAL_SMALL=1 asks 12 of them, with
+every category. DETECTION_EVAL_RUNS repeats the demo pair to see whether the answer changes.
 """
 from __future__ import annotations
 
@@ -35,6 +36,11 @@ CASES = json.loads((ROOT / "tests" / "data" / "detection_cases.json").read_text(
 OUT = ROOT / "var" / "detection-eval"
 GAP_S = float(os.environ.get("DETECTION_EVAL_GAP_S", "4.5"))  # 13 requests a minute
 SIDES = os.environ.get("DETECTION_EVAL_SIDES") != "unknown"  # an upload does not show them
+# A dozen conversations for a small allowance: every category once, then ones that must not be
+# flagged. DETECTION_EVAL_SMALL=1 asks only these, so at most 36 requests with every retry.
+SMALL = ("threat_hi", "abuse_kn", "coercion_kn_en", "planned_hi", "escape_kn",
+         "prohibited_hinglish", "distress_en", "two_kinds_en", "kill_joke_en", "film_plot_hi",
+         "negated_kn", "incomplete_en")
 TRIES = 3  # Google answers 503 when it is busy. Each try counts against the day's allowance
 
 
@@ -185,13 +191,22 @@ def score(results: list[dict[str, Any]]) -> dict[str, Any]:
             "provider_failures": dict(Counter(x for r in results for x in r.get("failures", [])))}
 
 
+def test_the_small_set_has_every_category() -> None:
+    small = [c for c in CASES if c["id"] in SMALL]
+    assert len(small) == len(SMALL) == 12
+    assert {x for c in small for x in c["expected"]} == set(CATEGORIES)
+    assert {c["lang"][:2] for c in small} == {"en", "hi", "kn"}
+
+
 def test_real_model_on_the_labelled_cases() -> None:
     cfg = real_settings()
     classifier = GeminiClassifier(cfg)
     OUT.mkdir(parents=True, exist_ok=True)
     name = os.environ.get("DETECTION_EVAL_NAME", f"{datetime.now(UTC):%m%d-%H%M%S}")
     name = f"{classifier.model_name}-{classifier.prompt_version}-{name}"
-    results = asyncio.run(classify_all(classifier, CASES, OUT / f"{name}.jsonl"))
+    cases = [c for c in CASES if c["id"] in SMALL] if os.environ.get(
+        "DETECTION_EVAL_SMALL") == "1" else CASES
+    results = asyncio.run(classify_all(classifier, cases, OUT / f"{name}.jsonl"))
     report = {"model": classifier.model_name, "prompt": classifier.prompt_version,
               "sides_known": SIDES,
               "run_at": datetime.now(UTC).isoformat(), "note": "synthetic cases only",

@@ -414,6 +414,42 @@ def test_a_live_call_comes_before_a_recording(cfg: Settings, db: Database) -> No
     assert len(fake.windows) == 2 and fake.windows[0].call_id == live
 
 
+def test_a_long_recording_does_not_hold_up_a_live_alert(cfg: Settings, db: Database) -> None:
+    """The real loop of the worker. The FAKE model needs 4 s for a recording and 0.2 s for a
+    live window, so with one lane
+    the live alert came after 3 s here: when the recording was done."""
+    call_with(db, THREAT)
+
+    class Slow(Scripted):
+        async def classify(self, window: Window) -> Reply:
+            await asyncio.sleep(4 if window.full else 0.2)
+            return await super().classify(window)
+
+    async def go() -> float:
+        engine = make_app_engine(cfg.worker_database_url, WORKER_ROLE)
+        fake = Slow(quoting("I will break his legs", "threat"))
+        worker = DetectionWorker(cfg, WorkerDetections(make_sessions(engine), cfg, fake), fake)
+        stop = asyncio.Event()
+        running = asyncio.create_task(worker.run(stop))
+        try:
+            await asyncio.sleep(1.2)  # the recording is being read by now
+            live, _ = await asyncio.to_thread(call_with, db, THREAT, "prison-a", "live",
+                                              "processing")
+            began = asyncio.get_running_loop().time()
+            while not await asyncio.to_thread(
+                    query, db.owner, "SELECT 1 FROM alerts WHERE call_id=:c", c=live):
+                await asyncio.sleep(0.02)
+            return asyncio.get_running_loop().time() - began
+        finally:
+            stop.set()
+            await running
+            await engine.dispose()
+
+    waited = asyncio.run(asyncio.wait_for(go(), 20))
+    print(f"live alert after {waited:.2f} s")
+    assert waited < 2
+
+
 def test_windows_missed_in_an_outage_cost_one_request(cfg: Settings, db: Database) -> None:
     _, run_id = call_with(db, THREAT, source="live", status="processing")
     fake = Scripted()

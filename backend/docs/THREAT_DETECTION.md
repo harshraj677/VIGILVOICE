@@ -1,6 +1,6 @@
 # Threat detection (Module 3)
 
-*29 December 2026. Built from the Module 3 documents in `VIGILVOICE_DOCS/03_MODULE_3_AI_DETECTION`.*
+*29 December 2026, last changed on 30 December 2026. Built from the Module 3 documents in `VIGILVOICE_DOCS/03_MODULE_3_AI_DETECTION`.*
 
 **A finding is a preliminary indicator for a person to review. It is never proof.**
 Nothing in this module acts on a finding: it raises no alert (Module 4), starts
@@ -26,6 +26,8 @@ detections + detection_evidence  <------  merged with findings awaiting review
 | Part | File |
 |---|---|
 | Schema, quote check, severity rules, prompt, Gemini client | `vigilvoice/detection.py` |
+| Which findings are about the same statement | `vigilvoice/same_threat.py` |
+| A refused key, project or model: how often to ask, and what to tell people | `vigilvoice/provider.py` |
 | Jobs, windows, saving and merging, reads and reviews | `vigilvoice/detection_store.py` |
 | Worker process | `vigilvoice/detection_worker.py` |
 | API | `vigilvoice/detection_api.py` |
@@ -59,6 +61,12 @@ test set. Names, prisoner numbers and phone numbers from our records are never s
 |---|---|
 | Live call, transcript `processing` | A window of the last 40 final lines, when there is a new line and the previous window is at least 5 seconds old |
 | Finished transcript, live or recorded | The whole transcript, in windows of up to 1,500 lines sharing 40 lines |
+
+**Live calls do not wait for recordings.** The worker has two lanes for live windows
+(`DETECTION_LIVE_LANES`) and one for whole transcripts. A live window waiting while a newer one
+covers its lines is not sent (`superseded`), so after an outage a call costs one request, and
+not one for each window missed. A live request is given up after 30 seconds
+(`DETECTION_LIVE_TIMEOUT_S`) and tried again after at most 5, then at most 10.
 
 Only final lines are read. Interim captions (`live_partials`) are never sent and
 never become evidence. Gaps in the transcript (`transcripts.gaps`, `transcript.gap`
@@ -100,15 +108,25 @@ and nothing was translated or summarised. Version 2 asks for more, and each addi
 **Where the words are.** `place()` finds a quote in its stored line and gives the exact letters. If the
 speech service timed every word of the line, and those times are complete and in order, the
 quote gets its own start and end (`timing: "word"`). Otherwise it has the line's times, `provider`
-or `estimated`, and every page says which. A quote that is no longer in its line is not shown.
+or `estimated`, and every page says which. Only the quoted words and their neighbours must be timed in order: a
+wrong time elsewhere in the line does not matter. A last word of more than 2 seconds has a pause in it and is cut
+there (**PROPOSED**). Playing a quote stops 0.6 seconds after its end, unless its time is an estimate. A quote that is no longer in its line is not shown.
 
 **The report** (`vigilvoice/intelligence.py`) is put together on reading, from stored findings,
 alerts and lines. Overall risk is the highest severity among findings that no officer has
 called a false alarm. With no findings it is `null` and "can miss things", never "safe".
 
 **Asking again.** `POST /v1/calls/{id}/analyse` adds a new `run` for the current transcript. A finding
-still waiting is updated, not doubled. Words that an officer has already judged are not
-raised again under the same category.
+still waiting is updated, not doubled.
+
+- **Judged words** are not raised again under the same category, for the same target. Other words of the same
+  line, or the same words about somebody else, are new. A quote counts as judged if at least half of its words
+  were, or if fewer than 4 of them were not (**PROPOSED**). The audit entry `detection_not_raised_again` names the
+  decided finding, so nothing is held back in silence.
+- **A finding that is not made again** stays open. The report, the alert list and the home page say "Not found
+  again by the newest analysis" (`not_found_again`). It is never closed, lowered or deleted by the worker: the
+  analysis can miss things, and only an officer closes a finding.
+- Decisions, reasons and histories are never changed by a new analysis.
 
 ## Severity
 
@@ -149,13 +167,18 @@ Response times for each level belong to Module 4 and need the department's agree
 ## Duplicates
 
 - A stretch of a transcript is analysed once in each run: `UNIQUE (transcript_id, kind, last_index, run)`.
-- Live windows overlap, so the same words are found again. A new finding merges
-  into one awaiting review with the same category, within 60 seconds, instead of
-  creating another. Evidence is unique per finding, line and quote.
+- Live windows overlap, so the same words are found again. A new finding merges into one
+  awaiting review only if it is about **the same statement** (`same_threat.py`): it quotes the same
+  words of the same line, or the same side says the same words again within 60 seconds. Near in time is not
+  enough. Two targets that are both named are two findings. In doubt there are two, because a second alert
+  costs a minute and a hidden threat may cost far more. Evidence is unique per finding, line and quote.
+- The explanation of a finding goes with its severity: it changes only when the severity rises.
+- The same words in two categories are two findings, each with its decision. Each names the other
+  (`also_flagged_as`).
 - Findings of a call are written under a lock on the call. A job whose lease has
   run out and been taken by another worker cannot save.
 - A reviewed finding is never changed by the worker. The same words are not raised again
-  in that category; other words, or another category, create a new finding.
+  in that category and about that target; anything else creates a new finding.
 
 ## Failures and cost
 
@@ -163,10 +186,10 @@ Response times for each level belong to Module 4 and need the department's agree
 |---|---|
 | Invalid reply | Retried twice, then `needs_review`. Never a finding |
 | Provider blocks the content (safety) | `needs_review`: a person reads the window |
-| Rate limit | Worker pauses 30 s, doubling for each one in a row up to an hour. The job waits; a refused request does not count as an attempt or toward the daily limit, so a spent daily quota does not fail every job. When Google says that the day's allowance is spent, the wait is an hour at once |
-| Invalid key or permission | Worker pauses 10 minutes; job retried, then `failed` |
-| Timeout or server error | Retried with a growing wait, at most 3 requests in all |
-| Bad request | `failed`, not retried |
+| Rate limit | Worker pauses 30 s, doubling for each one in a row up to an hour. The job waits; a refused request does not count as an attempt or toward the daily limit, so a spent daily quota does not fail every job. When Google says how long to wait, that is used the first time. When it says that the day's allowance is spent, the wait is an hour at once |
+| Key refused (401, 403) or model unknown (404) | No request is counted and no job fails. The worker asks again after 10, 30 and 60 minutes, then not until it is started again: 4 requests in all. System health and a strip on each page say what to correct. The other parts go on |
+| Timeout or server error | Retried with a growing wait, at most 3 requests in all. After 3 in a row every lane pauses, up to 5 minutes |
+| Bad request | `failed`, not retried. Three in a row are treated as a wrong setup, as above |
 | Daily limit (`DETECTION_DAILY_REQUESTS`, default 500) | No request until the count falls |
 
 Every request except a rate-limit refusal counts toward the job's 3 attempts and
@@ -187,7 +210,7 @@ the reviewer all belong to one prison. Deleting a call with findings is refused
 (G10 is still open).
 
 Audit entries, in the same transaction as the change: `detection_created`,
-`detection_updated`, `detection_job_failed`, `detection_job_needs_review`,
+`detection_updated`, `detection_not_raised_again`, `detection_job_failed`, `detection_job_needs_review`,
 `analysis_completed`, `detections_list`, `detection_open`,
 `detection_evidence_open`, `detection_reviewed`. Entries hold IDs, categories and
 severities, never transcript text.
@@ -290,6 +313,38 @@ synthetic or acted transcripts only.
 | `test_detection.py` | Schema, quote check in three scripts, severity table, the SDK request and errors | Google's server (local HTTP) |
 | `test_detection_flow.py` | PostgreSQL, row-level security, grants, the worker, the API, the migration | The model (scripted replies) |
 | `test_intelligence.py` | PostgreSQL, the report, word times, access, a second analysis, migration 0014 | The model (scripted replies) |
+| `test_same_threat.py` | The rules for the same statement, judged words and refused requests | Nothing; no database |
+| `test_names.py` | Names in three scripts, file names, PostgreSQL | Nothing |
+| `test_e2e_dashboard.py` | PostgreSQL, the API, the built dashboard, Chrome: every category, exact words in three scripts, playback, search, decisions, a refused key | The model (scripted replies) |
 | `test_detection_real.py` | Gemini, the labelled cases, the worker and database with the real model | Nothing; skipped unless `VIGILVOICE_REAL_GEMINI=1` |
+
+The browser test needs a dashboard built from the same version. `VIGILVOICE_DASHBOARD` names another folder
+than `dashboard/`, so that a dashboard in use is not built over; `E2E_SHOTS` keeps pictures.
+
+For the real model with a small allowance, 12 conversations with every category:
+
+```bash
+VIGILVOICE_REAL_GEMINI=1 DETECTION_EVAL_SMALL=1 .venv/bin/python -m pytest -s \
+  tests/test_detection_real.py -k labelled_cases
+```
+
+## Limitations
+
+- A finding is a prompt for a person. The analysis misses things and flags harmless talk.
+- **The configured model has not been measured with prompt version 2** (see the results).
+- Accuracy is known only from short invented conversations and a few acted recordings, never from real calls.
+- Nobody who speaks Hindi or Kannada has checked the translations.
+- Speech recognition can write a name wrongly; then neither the target nor the search finds it.
+- The search by sound covers Latin, Hindi and Kannada letters, and words of three sounds or more. It also
+  finds other names that sound alike, and says when it was the sound and not the letters. It is not made for
+  Tamil, Telugu, Urdu or other scripts.
+- Recordings uploaded before 30 December 2026 have no file name. A search looks through the names of the newest
+  5,000 recordings.
+- Lines of live calls have estimated times. Their quotes carry the time of the whole line.
+- Google's answering time is part of every live alert and is not in our control: 4 to 5 seconds at the median in
+  our runs, 23 at the slowest.
+- PROPOSED numbers, not approved by anyone: the waits after a refusal, the 2 seconds and 0.6 seconds above, and
+  how much of a quote must be judged before it is not raised again (`same_threat.py`).
+- The severity rules of version 2 and migration 0014 still need their second review.
 
 Results of the real runs are in [THREAT_DETECTION_RESULTS.md](THREAT_DETECTION_RESULTS.md).

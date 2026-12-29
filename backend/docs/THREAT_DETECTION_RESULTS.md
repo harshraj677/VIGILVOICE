@@ -1,5 +1,17 @@
 # Threat detection: results on invented conversations
 
+## The configured model, 30 December 2026: not measured, its allowance is spent
+
+`gemini-3.5-flash-lite` with prompt version 2 was asked once, at 00:37 IST on 30 December, with an invented
+conversation. Google answered `429`: the allowance of the day is spent. It is given anew at midnight Pacific time, 13:30
+IST. No other request was made and no other model was used instead. **How well this model does with this
+prompt is still not known.** The command for a run of 12 conversations is in
+[THREAT_DETECTION.md](THREAT_DETECTION.md#tests).
+
+Measured without Google on the same day, with a FAKE model that needs 0.2 s for a live window and 4 s for a recording:
+a live alert that arises while a recording is analysed came after 0.6 s, and after 3.0 s with the version before
+(one run each, on one computer).
+
 ## Version 2 of the prompt, 49 conversations, 29 December 2026, late evening
 
 **Model `gemini-3.1-flash-lite`, not the configured `gemini-3.5-flash-lite`**, whose free allowance for the day

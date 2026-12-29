@@ -196,13 +196,17 @@ Main fields: `recording_id`, `analysis`, `language`, `conversation_summary`, `ov
 was found or it was not assessed; read `overall_risk_reason`), `threat_categories`, `findings`,
 `uncertainty_notes`, `recommended_review_actions`, `requires_human_review`, `quotes_left_out`. Each finding has
 `threat_category`, `risk_severity`, `severity_reason`, `contextual_explanation`, `alternative_interpretation`,
-`verdict` and `evidence`: `evidence_text`, `translated_evidence`, `speaker_id`, `start_time`, `end_time`, `timing`
+`verdict`, `not_found_again` (by the newest analysis; it stays open), `also_flagged_as` (other categories with
+the same words) and `evidence`: `evidence_text`, `translated_evidence`, `speaker_id`, `start_time`, `end_time`, `timing`
 (`word`, `provider` for the line, `estimated`) and `mark` (`start`, `end` in the line, in UTF-16 units).
 
 Added to a detection (all may be `null` for older ones): `explicitness`, `target`, `timeReference`,
 `uncertainty`, `reviewSteps`, `severityReason`; to its evidence: `translation`, `translationUnsure`, `mark`.
 `GET /v1/alerts?quotes=true` adds `preview` to each alert (`quote`, `translation`, `startMs`, `timing`,
-`explanation`, …, or `null`) and is audited as `alert_quotes_shown`.
+`explanation`, …, or `null`) and is audited as `alert_quotes_shown`. `words` holds every quote in order of
+time, each with `startMs` and `endMs`; `severityReason`, `target` and `notFoundAgain` belong to the finding. With
+`detectionId` it gives one alert, as the banners use it. The event `alert.updated` has `change: "evidence_added"`
+when a finding quotes more words.
 
 **The detection object.** This is the stable structure Module 4 consumes:
 
@@ -473,7 +477,10 @@ Also not built: blind samples and windows whose AI output was invalid (G9).
 
 The dashboard is built. Its own endpoints are under `/v1/dashboard`: see
 [its report](VIGILVOICE_DOCS/05_MODULE_5_OFFICER_DASHBOARD/MODULE_05_FINAL_REPORT.md#endpoints).
-These endpoints of the specification have other paths there, or are not built:
+Added on 30 December 2026: `GET /v1/dashboard/calls` takes `q` (call number, file name or authority), `category` and
+`waiting=true`, and each call has `fileName` (`null` if it was not kept). `GET /v1/dashboard/search` also finds names
+that sound alike in Latin, Hindi or Kannada letters; each result has `match` (`letters` or `sound`) and `marks`
+(UTF-16 units). These endpoints of the specification have other paths there, or are not built:
 `GET /v1/dashboard/summary`, `GET /v1/calls?status=live`,
 `GET /v1/search`, `GET /v1/reports`, `GET /v1/audit`, `/v1/admin/*`.
 

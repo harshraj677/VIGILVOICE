@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import os
 import shutil
@@ -15,7 +16,9 @@ import subprocess
 import sys
 import time
 from collections.abc import Awaitable, Callable, Iterator
+from datetime import UTC, datetime
 from pathlib import Path
+from uuid import UUID
 
 import httpx
 import pytest
@@ -26,8 +29,10 @@ from test_call_page import PASSWORD, give_passwords
 from test_detection_flow import Scripted, add_line, call_with, run
 from test_m08_https import free_port
 
+from vigilvoice import file_names
 from vigilvoice.config import Settings
-from vigilvoice.detection import Window
+from vigilvoice.detection import CATEGORIES, Window
+from vigilvoice.storage import LocalAudioStore
 
 DASHBOARD = Path(os.environ.get("VIGILVOICE_DASHBOARD", ROOT.parent / "dashboard"))
 MAIN = "main#content"
@@ -161,5 +166,184 @@ def test_a_new_threat_reaches_the_open_screen_with_its_words(
         assert time.monotonic() - began < 5
         assert HI in shown and "We will kill Suresh tomorrow night" in shown
         await picture(tab, "banner")
+
+    visit(site, tmp_path, look)
+
+
+# The seven kinds of concern, in three languages and mixed
+
+SEVEN: dict[str, tuple[str, str, str, str | None]] = {
+    "threat": ("I will find Ravi and break both his legs", "en", "Tell him. {}.", None),
+    "abuse": ("तू निकम्मा और नालायक है", "hi", "सुन, {}।", "You are useless and worthless"),
+    "coercion": ("statement ಕೊಟ್ರೆ ಸರಿ ಇರಲ್ಲ", "kn", "ಅವನಿಗೆ ಹೇಳು, {}.",
+                 "It will not go well if he gives a statement"),
+    "planned_violence": ("कल रात उसको मार देंगे", "hi", "सुनो, {}।", "We will kill him tomorrow night"),
+    "escape": ("ಗೋಡೆ ಹಾರಿ ಓಡಿ ಹೋಗ್ತೀನಿ", "kn", "ನಾಳೆ {}.", "I will jump the wall and run away"),
+    "prohibited_activity": ("rice ke andar phone bhej dena", "hi", "Suno, {} parcel mein.",
+                            "Send the phone inside the rice"),
+    "distress": ("I do not want to live any more", "en", "Listen, {}.", None)}
+
+
+def judge_seven(window: Window) -> str:
+    """The FAKE model: one finding of each category."""
+    return json.dumps({"findings": [
+        {"category": category, "specificity": "some", "immediacy": "none", "certainty": "high",
+         "explanation": f"Reason for {category}.", "innocent_reading": "It may be a figure of speech.",
+         "explicitness": "explicit",
+         "evidence": [{"segment_id": f"s{x.segment_id}", "quote": quote,
+                       "translation": english or ""}]}
+        for x in window.lines for category, (quote, _, _, english) in SEVEN.items()
+        if quote in x.text], "summary": "An invented call with seven concerns."},
+        ensure_ascii=False)
+
+
+def test_all_seven_categories_are_shown_with_their_exact_words(
+        cfg: Settings, db: Database, site: str, tmp_path: Path) -> None:
+    assert set(SEVEN) == set(CATEGORIES)
+    call, _ = call_with(db, [("inmate", line.format(quote), lang)
+                             for quote, lang, line, _ in SEVEN.values()])
+    run(cfg, Scripted(judge_seven))
+    assert query(db.owner, "SELECT count(DISTINCT category), count(*) FROM alerts") == [(7, 7)]
+
+    async def look(tab: Tab) -> None:
+        await tab.open(f"{site}/transcripts?id={call}")
+        await tab.until("#findings", "7 findings")
+        await tab.until("[data-line]", "")
+        marked = await tab.js("""[...document.querySelectorAll('[data-line]')].map(l =>
+            [...l.querySelectorAll('[role=button], mark')].map(m => m.firstChild.textContent))""")
+        assert marked == [[quote] for quote, *_ in SEVEN.values()]  # nothing more, nothing less
+        page = await tab.seen(MAIN)
+        for category, (quote, _, _, english) in SEVEN.items():
+            assert f"Reason for {category}." in page and quote in page and (english or "") in page
+        await picture(tab, "seven")
+
+    visit(site, tmp_path, look)
+
+
+# Hearing the words, finding a call, deciding, and a refused key
+
+def with_audio(cfg: Settings, db: Database, call: str, wav: Path) -> None:
+    data = wav.read_bytes()
+    path = cfg.audio_storage_path / "originals" / call
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    query(db.owner, "ALTER TABLE calls DISABLE TRIGGER USER")
+    query(db.owner, "UPDATE calls SET audio_key='originals/' || id, audio_sha256=:h WHERE id=:c",
+          h=hashlib.sha256(data).hexdigest(), c=call)
+    query(db.owner, "ALTER TABLE calls ENABLE TRIGGER USER")
+
+
+def test_play_evidence_plays_the_quoted_words_and_stops(
+        cfg: Settings, db: Database, site: str, tmp_path: Path) -> None:
+    call, _ = call_with(db, [("inmate", f"सुनो भाई {HI} समझे क्या.", "hi")])
+    # Nine words of 300 ms: the quote is the 3rd to the 8th, from 0.6 to 2.4 s.
+    spoken = f"सुनो भाई {HI} समझे क्या.".split()
+    first, last = 2, 2 + len(HI.split()) - 1
+    query(db.owner, "ALTER TABLE transcript_segments DISABLE TRIGGER USER")
+    query(db.owner, "UPDATE transcript_segments SET words=CAST(:w AS jsonb)", w=json.dumps([
+        {"text": w, "startMs": i * 300, "endMs": i * 300 + 300} for i, w in enumerate(spoken)]))
+    query(db.owner, "ALTER TABLE transcript_segments ENABLE TRIGGER USER")
+    with_audio(cfg, db, call, beeps(tmp_path / "call.wav", 440))  # six seconds
+    run(cfg, Scripted(judge))
+    stop = (last + 1) * 0.3 + 0.6
+
+    async def look(tab: Tab) -> None:
+        await tab.open(f"{site}/transcripts?id={call}")
+        await tab.until("article", "Play evidence")
+        assert HI in await tab.seen("article") and first * 300 == 600
+        await tab.js("""(() => { const a = document.querySelector('audio'); window.heard = [];
+            a.addEventListener('timeupdate', () => heard.push(a.currentTime));
+            a.addEventListener('pause', () => window.ended = a.currentTime); })()""")
+        await press(tab, "Play evidence")
+        for _ in range(100):
+            if (end := await tab.js("window.ended ?? null")) is not None:
+                break
+            await asyncio.sleep(0.1)
+        assert end is not None and stop - 0.05 <= end <= stop + 0.6, (end, stop)
+        assert await tab.js("Math.min(...heard)") < first * 0.3 + 0.1  # from before the words
+        # Choosing the words in the transcript plays them too.
+        await tab.js("window.ended = undefined")
+        await tab.click("[data-line] [role=button]")
+        await asyncio.sleep(0.5)
+        assert await tab.js("!document.querySelector('audio').paused") is True
+
+    visit(site, tmp_path, look)
+
+
+async def press(tab: Tab, label: str) -> None:
+    """A mouse press on the button with this label, once it can be used."""
+    found = f"""[...document.querySelectorAll('button')].find(b =>
+        b.innerText.trim() === {json.dumps(label)} && !b.disabled && b.checkVisibility())"""
+    for _ in range(100):
+        if await tab.js(f"Boolean({found})"):
+            break
+        await asyncio.sleep(0.1)
+    else:
+        raise AssertionError(f"no button {label!r}: {await tab.js('document.body.innerText')}")
+    await tab.js(f"""(() => {{ document.querySelectorAll('[data-press]').forEach(b =>
+        b.removeAttribute('data-press')); {found}.setAttribute('data-press', ''); }})()""")
+    await tab.click("[data-press]")
+
+
+def test_an_officer_decides_and_a_second_analysis_keeps_the_decision(
+        cfg: Settings, db: Database, site: str, tmp_path: Path) -> None:
+    call, _ = call_with(db, [("inmate", f"{EN}. {HI}.", "en")])
+    only_en = Scripted(lambda w: json.dumps({"findings": [
+        f for f in json.loads(judge(w))["findings"] if f["category"] == "threat"]}))
+    run(cfg, only_en)
+    [(alert,)] = query(db.owner, "SELECT id::text FROM alerts")
+
+    async def look(tab: Tab) -> None:
+        await tab.open(f"{site}/alerts?id={alert}")
+        await press(tab, "Acknowledge and take it")
+        await press(tab, "Start review")
+        await press(tab, "Open evidence")
+        await press(tab, "Mark as false alarm")
+        await tab.until("[role=dialog]", "Mark as a false alarm")
+        await tab.type("[role=dialog] textarea", "A line from a film they talk about.")
+        await press(tab, "Mark false alarm")
+        await tab.until(MAIN, "Officer decision")
+        await tab.open(f"{site}/transcripts?id={call}")
+        await press(tab, "Analyse again")
+        await tab.until(MAIN, "The analysis is running")
+        await asyncio.to_thread(run, cfg, Scripted(judge))
+        await tab.open(f"{site}/transcripts?id={call}")
+        page = await tab.until(MAIN, "2 findings")
+        assert "An officer called this a false alarm: A line from a film" in page
+        assert HI in page  # the new threat of the same line is there
+
+    visit(site, tmp_path, look)
+    assert query(db.owner, "SELECT category, status, closure_reason FROM alerts ORDER BY 1") == [
+        ("planned_violence", "open", None),
+        ("threat", "dismissed", "A line from a film they talk about.")]
+
+
+def test_a_name_and_a_file_are_found_and_a_refused_key_is_named(
+        cfg: Settings, db: Database, site: str, tmp_path: Path) -> None:
+    call, _ = call_with(db, [("inmate", "रवि को बोलो।", "hi"), ("outside", "Yes.", "en")])
+    file_names.save(LocalAudioStore(cfg.audio_storage_path), UUID(call), "ರವಿ ಕರೆ 7.wav")
+    beats = cfg.state_path / "workers"
+    beats.mkdir(parents=True)
+
+    def beat() -> None:
+        (beats / "detection-1.json").write_text(json.dumps(
+            {"at": datetime.now(UTC).isoformat(), "stopped": False, "fault": "auth:401"}))
+
+    async def look(tab: Tab) -> None:
+        beat()
+        await tab.open(f"{site}/transcripts")
+        await tab.until("div:has(> main#content)", "AI analysis is not working. Google refused the "
+                                                   "API key (401)")
+        await tab.type("form input[type=search]", "Ravi")
+        await press(tab, "Search")
+        assert "Sounds like your words" in await tab.until(MAIN, "रवि को बोलो")
+        assert await tab.js("document.querySelector('main form ~ ul mark').textContent") == "रवि"
+        await tab.open(f"{site}/recordings")
+        await tab.until(MAIN, "ರವಿ ಕರೆ 7.wav")
+        await tab.type("input[placeholder^='e.g. 3f2a9c']", "nobody")
+        await tab.until(MAIN, "No call matches")
+        await tab.js("document.querySelector(\"input[placeholder^='e.g. 3f2a9c']\").select()")
+        await tab.type("input[placeholder^='e.g. 3f2a9c']", "Ravi")
+        await tab.until(MAIN, "ರವಿ ಕರೆ 7.wav")
 
     visit(site, tmp_path, look)
