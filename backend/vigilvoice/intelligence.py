@@ -365,8 +365,9 @@ async def analyse(call_id: UUID, request: Request,
 
 async def previews(sessions: Sessions, officer: Officer, alerts: list[Alert]
                    ) -> dict[uuid.UUID, dict[str, Any]]:
-    """The first quote of each alert's finding, for the alert list. Audited by alert, as
-    these are words from a call. Opening the evidence is still needed before a decision."""
+    """The words quoted for each alert's finding, for lists and banners. The first quote is
+    at the top level and every quote, in order of time, in `words`. Audited by alert, as these
+    are words from a call. Opening the evidence is still needed before a decision."""
     wanted = {a.detection_id: a.id for a in alerts if a.detection_id}
     if not wanted:
         return {}
@@ -382,15 +383,17 @@ async def previews(sessions: Sessions, officer: Officer, alerts: list[Alert]
             quote = quote_of(e, line)
             if quote is None:
                 continue
-            if d.id in shown:
-                shown[d.id]["quotes"] += 1
-                continue
-            shown[d.id] = {
-                "quote": quote.evidence_text, "language": quote.language, "quotes": 1,
+            part = {
+                "quote": quote.evidence_text, "language": quote.language,
                 "translation": quote.translated_evidence,
                 "translationUnsure": quote.translation_uncertain,
                 "speaker": quote.speaker_id, "startMs": round(quote.start_time * 1000),
-                "timing": quote.timing, "explanation": d.explanation}
+                "endMs": round(quote.end_time * 1000), "timing": quote.timing}
+            if d.id not in shown:
+                shown[d.id] = {**part, "quotes": 0, "words": [], "target": d.target,
+                               "explanation": d.explanation, "severityReason": why(d)}
+            shown[d.id]["quotes"] += 1
+            shown[d.id]["words"].append(part)
         await audit.append(s, officer.id, "alert_quotes_shown", f"prison:{officer.prison_id}",
                            {"alertIds": sorted(str(wanted[i]) for i in shown)})
     return shown

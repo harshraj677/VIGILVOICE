@@ -1,5 +1,5 @@
 "use client";
-import { Flag as FlagIcon, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Empty, ErrorNote, Facts, Loading, Panel, Select, SeverityTag } from "@/components/bits";
 import { MarkedLine } from "@/components/marked-line";
@@ -7,7 +7,6 @@ import { Input } from "@/components/ui/input";
 import { dashboard, live, recordings } from "@/lib/api/endpoints";
 import { ApiError } from "@/lib/api/client";
 import type { CallReport, Gap, Line } from "@/lib/api/types";
-import type { Flag } from "@/lib/calls";
 import { categoryLabel, languageLabel, plural, position, sideLabel, when, words } from "@/lib/format";
 import { useLiveEvent } from "@/lib/live";
 import { marksOf, worst, type Mark } from "@/lib/marks";
@@ -42,8 +41,8 @@ export function LineTime({ ms, approximate, onTime }: { ms: number; approximate?
 
 type Row = { at: number; line: Line } | { at: number; gap: Gap };
 const EDGE = { critical: "shadow-[inset_4px_0_0_var(--risk-critical)]", high: "shadow-[inset_4px_0_0_var(--risk-high)]", medium: "shadow-[inset_4px_0_0_var(--risk-medium)]", low: "shadow-[inset_4px_0_0_var(--risk-low)]" };
-export function Lines({ lines, gaps = [], flags, marks, find = "", onTime, onQuote, approximate }: {
-  lines: Line[]; gaps?: Gap[]; /** Lines with a finding, when the quotes themselves are not known. */ flags?: Map<string, Flag> | null;
+export function Lines({ lines, gaps = [], marks, find = "", onTime, onQuote, approximate }: {
+  lines: Line[]; gaps?: Gap[];
   marks?: Map<string, Mark[]>; find?: string; onTime?: (ms: number) => void; onQuote?: (ms: number, findingId: string) => void; approximate?: boolean;
 }) {
   const rows = useMemo<Row[]>(() => [
@@ -60,16 +59,14 @@ export function Lines({ lines, gaps = [], flags, marks, find = "", onTime, onQuo
           );
         }
         const { line } = row;
-        const flag = flags?.get(line.id);
         const quotes = marks?.get(line.id) ?? [];
         const mark = worst(quotes);
         return (
-          <li key={line.id} data-line={line.id} className={cn("grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 px-4 py-2 sm:grid-cols-[4.5rem_8rem_minmax(0,1fr)]", flag && "bg-gold-soft shadow-[inset_4px_0_0_var(--gold)]", mark && EDGE[mark.severity])}>
+          <li key={line.id} data-line={line.id} className={cn("grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 px-4 py-2 sm:grid-cols-[4.5rem_8rem_minmax(0,1fr)]", mark && EDGE[mark.severity])}>
             <LineTime ms={line.startMs} approximate={approximate} onTime={onTime} />
             <span className={cn("text-sm font-semibold", line.channel === "outside" ? "text-gold-ink" : line.channel === "inmate" ? "text-primary" : "text-muted-foreground")}>{line.speaker ?? sideLabel(line.channel)}</span>
             <div className="max-sm:col-start-2">
               <p lang={line.language ?? undefined} className="break-words"><MarkedLine text={line.text} marks={quotes} find={find} onPlay={onQuote} /></p>
-              {flag && <p className="mt-1 flex flex-wrap items-center gap-2 text-sm"><FlagIcon className="size-3.5" aria-hidden /><SeverityTag severity={flag.severity} />{categoryLabel(flag.category)} (AI finding)</p>}
               {mark && <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground"><SeverityTag severity={mark.severity} />{[...new Set(quotes.map((q) => categoryLabel(q.category)))].join(", ")}</p>}
             </div>
           </li>

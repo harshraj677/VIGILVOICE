@@ -23,9 +23,11 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from test_processing import FFMPEG, tone_wav
 from test_verification import catalog
 
+from vigilvoice import heartbeat
 from vigilvoice.assembly import PartResult, assemble, check_words, gaps
 from vigilvoice.config import Settings
 from vigilvoice.db import make_engine, make_sessions
+from vigilvoice.provider import REFUSAL_WAITS_S
 from vigilvoice.queue import FileJobQueue
 from vigilvoice.records import ApiCalls, CallRecord, WorkerCalls
 from vigilvoice.storage import LocalAudioStore
@@ -252,14 +254,50 @@ def test_an_unusable_answer_is_tried_once_more(
     assert work(cfg, transcriber) == [outcome] and transcriber.requests == requests
 
 
-def test_a_refused_service_stops_the_worker(cfg: Settings, db: Database) -> None:
+class Enough(Exception):
+    """Ends a worker that otherwise goes on for ever."""
+
+
+def waits_of(cfg: Settings, transcriber: Any, passes: int) -> list[float]:
+    """How long the running worker sleeps after each pass, without sleeping."""
+    waits: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        if len(waits) == passes:
+            raise Enough
+
+    with pytest.raises(Enough):
+        with_worker(cfg, transcriber, lambda w: run(w, once=False, sleep=sleep))
+    return waits
+
+
+@pytest.mark.parametrize("code", ["auth:401", "auth:403", "model:404"])
+def test_a_refused_service_never_ends_the_worker(cfg: Settings, db: Database, code: str) -> None:
     add_call(cfg)
     add_call(cfg, TWO_PARTS)
-    transcriber = Scripted(ServiceUnavailable())
-    assert with_worker(cfg, transcriber, lambda w: run(w, once=False)) == 1  # it returns
-    assert transcriber.requests == 1 and jobs(cfg) == 2
+    transcriber = Scripted(ServiceUnavailable(code))
+    waits = waits_of(cfg, transcriber, 8)
+    # Four requests in all, further and further apart. Then none until it is started again.
+    assert waits[:3] == list(REFUSAL_WAITS_S) and transcriber.requests == 4
+    assert heartbeat._faults["upload"] == code
+    assert jobs(cfg) == 2
     assert [r.status for r in query(db.owner, "SELECT status FROM calls")] == ["queued"] * 2
     assert {p.attempts for p in parts(db)} == {0}  # the call is not to blame
+
+
+def test_a_worker_goes_on_once_the_service_answers_again(cfg: Settings, db: Database) -> None:
+    add_call(cfg)
+    transcriber = Scripted(ServiceUnavailable("auth:401"), HELLO)
+    waits_of(cfg, transcriber, 2)
+    assert transcriber.requests == 2 and jobs(cfg) == 0
+    assert "upload" not in heartbeat._faults
+
+
+def test_a_single_pass_still_reports_a_refused_service(cfg: Settings, db: Database) -> None:
+    add_call(cfg)
+    refused = Scripted(ServiceUnavailable("auth:401"))
+    assert with_worker(cfg, refused, lambda w: run(w, once=True)) == 1
 
 
 def test_a_rate_limit_pauses_every_call(cfg: Settings, db: Database) -> None:
@@ -273,12 +311,32 @@ def test_a_rate_limit_pauses_every_call(cfg: Settings, db: Database) -> None:
     outcomes, pause = with_worker(cfg, transcriber, go)
     assert (outcomes, pause, transcriber.requests) == (["waiting"], 90, 1)
     assert 80 < float(parts(db)[0].wait) <= 90
+    # Not billed: neither the attempt nor the minutes of audio are spent.
+    assert (parts(db)[0].attempts, parts(db)[0].sent) == (0, 0)
 
 
-def test_without_a_transcriber_the_worker_stops(cfg: Settings, db: Database) -> None:
+def test_rate_limits_in_a_row_wait_longer_and_never_spend_a_call(
+        cfg: Settings, db: Database) -> None:
+    add_call(cfg)
+    transcriber = Scripted(*[RateLimited(60)] * 8, HELLO)
+
+    async def go(worker: Worker) -> list[float]:
+        waits = []
+        for _ in range(8):
+            await worker.run_once()
+            waits.append(worker.pause_s)
+            await asyncio.to_thread(time_passes, db)
+        assert await worker.run_once() == ["done"]
+        return waits
+
+    assert with_worker(cfg, transcriber, go) == [60, 120, 240, 480, 960, 1920, 3600, 3600]
+
+
+def test_without_a_transcriber_the_worker_waits(cfg: Settings, db: Database) -> None:
     add_call(cfg)
     add_call(cfg, TWO_PARTS)
-    assert with_worker(cfg, PendingTranscriber(), lambda w: run(w, once=False)) == 1
+    waits_of(cfg, PendingTranscriber(), 2)
+    assert heartbeat._faults["upload"] == "no_transcriber"
     assert query(db.owner, "SELECT 1 FROM transcripts") == [] and jobs(cfg) == 2
     assert [r.status for r in query(db.owner, "SELECT status FROM calls")] == ["queued"] * 2
 

@@ -1,8 +1,10 @@
 """Module 5: the dashboard's own endpoints. Invented data only."""
 
+import asyncio
 import csv
 import importlib.util
 import io
+import json
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from types import ModuleType
@@ -20,6 +22,7 @@ from conftest import LOCAL, ROOT, Database, query, run_sql
 from vigilvoice.api import create_app
 from vigilvoice.config import Settings
 from vigilvoice.dashboard_api import cell, periods
+from vigilvoice.heartbeat import beating, fault
 
 D = "/v1/dashboard"
 MON, SUP, AUD, ADM, OTHER = ({"x-dev-officer": n} for n in
@@ -296,6 +299,33 @@ def test_health_never_guesses(api: TestClient, db: Database) -> None:
     assert states["Live capture worker"] == "offline"
     for name in ("Upload worker", "Detection worker", "Live transcription"):
         assert states[name] in ("unknown", "offline")
+
+
+def test_health_names_a_refused_key_or_model(cfg: Settings, db: Database) -> None:
+    codes = {"live": "auth:401", "detection": "model:404", "upload": "auth:403"}
+
+    async def beat() -> None:
+        for kind, code in codes.items():
+            async with beating(cfg.state_path, kind, 60):
+                fault(kind, code)
+        for kind, code in codes.items():  # as the next beat writes it
+            path = next((cfg.state_path / "workers").glob(f"{kind}-*.json"))
+            path.write_text(json.dumps({"at": datetime.now(UTC).isoformat(), "stopped": False,
+                                        "fault": code}))
+
+    asyncio.run(beat())
+    on = cfg.model_copy(update={"gemini_live_enabled": True, "gemini_file_enabled": True,
+                                "detection_enabled": True})
+    with TestClient(create_app(on), base_url=LOCAL, client=("127.0.0.1", 1)) as api:
+        services = {s["name"]: s for s in
+                    api.get(D + "/health", headers=MON).json()["services"]}
+        found = api.get("/v1/live/health", headers=MON).json()["faults"]
+    for name, number in (("Live transcription", "401"), ("Detection worker", "404"),
+                         ("Upload worker", "403")):
+        assert services[name]["state"] == "degraded" and number in json.dumps(services[name])
+    assert {f["code"] for f in found} == set(codes.values())
+    for path in (cfg.state_path / "workers").glob("*.json"):
+        path.unlink()
 
 
 def test_health_sees_work_nobody_picked_up(cfg: Settings, db: Database) -> None:

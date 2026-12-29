@@ -17,7 +17,7 @@ import { useEffect } from "react";
 export default function Overview() {
   const reviewer = reviews(useOfficer().role);
   const totals = useLoad("summary", (signal) => dashboard.summary(signal));
-  const queue = useLoad(reviewer ? "urgent" : null, (signal) => alerts.list({ status: ["open", "acknowledged", "under_review", "escalated"], sort: "urgent", limit: 10 }, signal));
+  const queue = useLoad(reviewer ? "urgent" : null, (signal) => alerts.list({ status: ["open", "acknowledged", "under_review", "escalated"], sort: "urgent", limit: 10, quotes: "true" }, signal));
   const calls = useLoad(reviewer ? "live-now" : null, (signal) => live.list({ limit: 200 }, signal));
   const { reload: count } = totals;
   const reload = () => { count(); queue.reload(); calls.reload(); };

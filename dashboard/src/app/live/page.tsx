@@ -3,7 +3,7 @@ import { ArrowLeft, Headphones, Plus, Square } from "lucide-react";
 import type { Room } from "livekit-client";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTable } from "@/components/alert-table";
 import { Ask } from "@/components/ask";
 import { Busy, Empty, ErrorNote, Facts, Loading, MonitoringTag, PageHeader, Panel, Select, TextLink, Unavailable } from "@/components/bits";
@@ -13,12 +13,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ApiError } from "@/lib/api/client";
-import { alerts, dashboard, live } from "@/lib/api/endpoints";
+import { alerts, dashboard, live, recordings } from "@/lib/api/endpoints";
 import type { Gap, Line, LiveSessionDetail, Side } from "@/lib/api/types";
-import { useFlags } from "@/lib/calls";
 import { monitoringView, shortId, sideLabel, timeOfDay, when, words } from "@/lib/format";
 import { useLive, useLiveEvent, useRefreshOnReconnect } from "@/lib/live";
 import { addLine } from "@/lib/live-core";
+import { marksOf } from "@/lib/marks";
 import { useAction, useLoad, usePages } from "@/lib/use-load";
 
 const transcription = (s: { transcription: string | null }) => !s.transcription ? "Not started" : s.transcription === "ok" ? "Working" : words(s.transcription);
@@ -142,9 +142,10 @@ function Captions({ id, session }: { id: string; session: LiveSessionDetail }) {
   const [gaps, setGaps] = useState<Gap[]>([]);
   const [partial, setPartial] = useState<Record<string, { text: string; startMs: number }>>({});
   const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
-  const flags = useFlags(id);
-  const raised = useLoad(`live-alerts:${id}`, (signal) => alerts.list({ callId: id, limit: 50 }, signal));
-  useRefreshOnReconnect(() => { saved.reload(); raised.reload(); });
+  const raised = useLoad(`live-alerts:${id}`, (signal) => alerts.list({ callId: id, limit: 50, sort: "urgent", quotes: "true" }, signal));
+  const report = useLoad(`live-report:${id}`, (signal) => recordings.report(id, signal)); // where the exact words stand
+  const marks = useMemo(() => marksOf(report.data), [report.data]);
+  useRefreshOnReconnect(() => { saved.reload(); raised.reload(); report.reload(); });
   useEffect(() => { const all = timers.current; return () => Object.values(all).forEach(clearTimeout); }, []);
   useLiveEvent((e) => {
     if (e.callId !== id) return;
@@ -162,7 +163,7 @@ function Captions({ id, session }: { id: string; session: LiveSessionDetail }) {
       else setFresh((l) => addLine(l, { id: String(e.segmentId), index: Number.MAX_SAFE_INTEGER, startMs: e.startMs ?? 0, endMs: e.endMs ?? 0, channel: e.channel ?? null, language: e.language ?? null, text: e.text! }));
     }
     if (e.type === "transcript.gap") setGaps((g) => [...g, { startMs: e.startMs ?? 0, endMs: e.endMs ?? null, channel: e.channel, reason: e.reason }]);
-    if (e.type.startsWith("alert.")) raised.reload();
+    if (e.type.startsWith("alert.")) { raised.reload(); report.reload(); }
   });
   const lines = fresh.reduce(addLine, saved.data?.segments ?? []);
   const known = new Set((saved.data?.gaps ?? []).map((g) => `${g.channel}:${g.startMs}`));
@@ -172,13 +173,14 @@ function Captions({ id, session }: { id: string; session: LiveSessionDetail }) {
   const empty = !lines.length && !allGaps.length && !interim.length;
   return (
     <>
+      {raised.error && <ErrorNote error={raised.error} retry={raised.reload} />}
       {raised.data && raised.data.alerts.length > 0 && <Panel title="Alerts on this call" flush><AlertTable alerts={raised.data.alerts} compact /></Panel>}
-      <Panel title={over(session) ? "Transcript" : "Live transcript"} note={<MachineNote estimated />} flush>
+      <Panel title={over(session) ? "Transcript" : "Live transcript"} note={<><MachineNote estimated />{marks.size > 0 && <p className="text-sm text-muted-foreground">Marked words are the exact words the AI quoted.</p>}</>} flush>
         {saved.error && <div className="p-4"><ErrorNote error={saved.error} retry={saved.reload} /></div>}
         {saved.loading ? <Loading /> : empty ? <Empty title={over(session) ? "No words were transcribed" : "Nothing said yet"}>{over(session) ? "There is nothing to read for this call." : "Words appear a few seconds after they are spoken, once capture is confirmed."}</Empty> : (
           <div className="relative">
             <div ref={box} onScroll={onScroll} tabIndex={0} role="log" aria-label="Transcript lines" aria-live="off" className="h-[28rem] overflow-y-auto py-2">
-              <Lines lines={lines} gaps={allGaps} flags={flags.data} approximate />
+              <Lines lines={lines} gaps={allGaps} marks={marks} approximate />
               {interim.map(([side, p]) => <p key={side} className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 px-4 py-2 text-muted-foreground italic sm:grid-cols-[4.5rem_8rem_minmax(0,1fr)]"><span className="text-sm not-italic">now</span><span className="text-sm font-semibold not-italic">{sideLabel(side)}</span><span className="max-sm:col-start-2">{p.text}…</span></p>)}
             </div>
             {!follow && <Button size="sm" className="absolute right-5 bottom-3 shadow" onClick={jump}>Jump to latest</Button>}

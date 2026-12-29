@@ -37,6 +37,7 @@ from .live import ApiLive, monitoring
 from .models import (Alert, ApprovedContact, Call, Inmate, LiveSession, Transcript,
                      TranscriptSegment)
 from .models import Officer as OfficerRow
+from .provider import explain
 
 log = logging.getLogger(__name__)
 ZONE = "Asia/Kolkata"
@@ -821,7 +822,9 @@ async def health(request: Request, officer: Officer = allow(*ANYONE)) -> dict[st
         state: State
         if beat is not None and not alive and at is not None and at > beat.at:
             beat = None  # another one, started without a heartbeat, worked after it
-        if alive:
+        if alive and beat is not None and beat.fault:
+            state, said = "degraded", explain(beat.fault)
+        elif alive:
             state = "degraded" if late or failed else "running"
             said = (f"{late} overdue." if late else f"{failed} failed in the last 5 minutes."
                     if failed else "Heartbeat received.")
@@ -863,6 +866,10 @@ async def health(request: Request, officer: Officer = allow(*ANYONE)) -> dict[st
     else:
         speech = service("Live transcription", "unknown", "Not used in the last 5 minutes.",
                          w["stream_at"])
+    capture = latest(cfg.state_path, "live", cfg.worker_stale_s)
+    if cfg.gemini_live_enabled and capture and capture.fault and capture.alive(
+            datetime.now(UTC), cfg.worker_stale_s):
+        speech = service("Live transcription", "degraded", explain(capture.fault), w["stream_at"])
     return {"checkedAt": iso(datetime.now(UTC)), "services": [
         service("API", "running", "It answered this request.", now),
         service("Database", "running" if took < 1000 else "degraded",

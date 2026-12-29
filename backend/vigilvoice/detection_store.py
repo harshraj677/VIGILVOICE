@@ -7,6 +7,7 @@ column grants in migration 0007 enforce the same split.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -20,15 +21,20 @@ from . import audit
 from .alerts import CLOSED, EVENTS, follow_finding, raise_alert
 from .config import Settings
 from .db import Sessions, transaction
-from .detection import SEVERITIES, Analysis, Checked, Classifier, Gap, Line, Reply, Window
+from .detection import (SEVERITIES, Analysis, Checked, Classifier, Gap, Line, Proof, Reply,
+                        Window, norm)
 from .models import (Alert, Call, Detection, DetectionEvidence, DetectionJob, LiveEvent, Transcript,
                      TranscriptSegment)
 from .records import lock
+from .same_threat import Said, Statement, different_targets, overlap, said, same_statement
 
 ACTOR = "system:detection-worker"
 LOCK = 8  # with the call ID: one writer of a call's findings at a time
 OVERLAP = 40  # lines shared by neighbouring windows of a long call
 FINISHED = ("done", "failed", "needs_review")
+LIVE, FULL = "live_window", "full"
+KINDS = (LIVE, FULL)
+SUPERSEDED = "superseded"  # a later request reads the same lines, so this one was never made
 DETAILS = ("explicitness", "target", "time_reference", "uncertainty", "review_steps")
 
 
@@ -86,8 +92,24 @@ class WorkerDetections:
             created_at=func.clock_timestamp(),
         ).on_conflict_do_nothing(constraint="detection_jobs_window_key").returning(DetectionJob.id)
 
-    async def schedule(self) -> int:
+    async def schedule(self, kinds: Sequence[str] = KINDS) -> int:
         """Queue what is due: windows of live calls, then whole finished transcripts."""
+        return (await self._schedule_live() if LIVE in kinds else 0) + (
+            await self._schedule_full() if FULL in kinds else 0)
+
+    async def _supersede(self, s: AsyncSession, transcript_id: uuid.UUID, first: int,
+                         but: int | None) -> None:
+        """A window still waiting, whose lines are all read by a newer request, is not sent.
+        After an outage a call then costs one request and not one for every window missed."""
+        query = update(DetectionJob).where(
+            DetectionJob.transcript_id == transcript_id, DetectionJob.kind == LIVE,
+            DetectionJob.status == "queued", DetectionJob.first_index >= first)
+        if but is not None:
+            query = query.where(DetectionJob.id != but)
+        await s.execute(query.values(status="done", error_code=SUPERSEDED, finished_at=func.now())
+                        .execution_options(synchronize_session=False))
+
+    async def _schedule_live(self) -> int:
         created = 0
         async with transaction(self.sessions) as s:
             now = await _now(s)
@@ -107,10 +129,16 @@ class WorkerDetections:
                         seconds=self.cfg.detection_debounce_s)):
                     continue
                 first = max(0, last - self.cfg.detection_window_lines + 1)
-                if await s.scalar(self._job(call_id, prison_id, transcript_id, "live_window",
-                                            first, last)) is not None:
+                made = await s.scalar(self._job(call_id, prison_id, transcript_id, LIVE, first,
+                                                last))
+                if made is not None:
+                    await self._supersede(s, transcript_id, first, made)
                     created += 1
+        return created
 
+    async def _schedule_full(self) -> int:
+        created = 0
+        async with transaction(self.sessions) as s:
             finished = await s.execute(
                 select(Transcript.id, Transcript.call_id, Transcript.prison_id)
                 .join(Call, Call.id == Transcript.call_id)
@@ -128,6 +156,7 @@ class WorkerDetections:
                 total = await s.scalar(select(func.count()).select_from(TranscriptSegment)
                                        .where(TranscriptSegment.transcript_id == transcript_id))
                 windows = full_windows(total or 0, self.cfg.detection_full_lines)
+                await self._supersede(s, transcript_id, 0, None)  # the whole call is read now
                 if not windows:  # nothing was said: nothing to analyse
                     await self._call_analysed(s, call_id, 0)
                 for first, last in windows:
@@ -142,16 +171,18 @@ class WorkerDetections:
                 select(func.coalesce(func.sum(DetectionJob.attempts), 0)).where(
                     DetectionJob.last_attempt_at > func.now() - text("interval '1 day'"))) or 0)
 
-    async def claim(self, owner: str) -> Job | None:
-        """The next due job, leased to `owner`. Each claim counts as a provider request."""
+    async def claim(self, owner: str, kinds: Sequence[str] = KINDS) -> Job | None:
+        """The next due job, leased to `owner`. Each claim counts as a provider request.
+        A call still going on comes first: a recording can wait, a person on a call cannot."""
         while True:
             async with transaction(self.sessions) as s:
-                due = (select(DetectionJob.id).where(or_(
+                due = (select(DetectionJob.id).where(DetectionJob.kind.in_(kinds), or_(
                     and_(DetectionJob.status == "queued",
                          DetectionJob.next_attempt_at <= func.now()),
                     and_(DetectionJob.status == "running",
                          DetectionJob.lease_until < func.now())))
-                    .order_by(DetectionJob.next_attempt_at, DetectionJob.id)
+                    .order_by((DetectionJob.kind == LIVE).desc(), DetectionJob.next_attempt_at,
+                              DetectionJob.id)
                     .limit(1).with_for_update(skip_locked=True).scalar_subquery())
                 row = await s.scalar(
                     update(DetectionJob).where(DetectionJob.id == due).values(
@@ -265,19 +296,43 @@ class WorkerDetections:
             await audit.append(s, ACTOR, "analysis_completed", f"call:{call_id}",
                                {"findings": findings})
 
+    async def _held(self, s: AsyncSession, job: DetectionJob, category: str, closed: bool
+                    ) -> list[tuple[Detection, Statement]]:
+        """This transcript's findings of one category, with what each is about: those that
+        still wait for an officer, or (`closed`) those that an officer has decided."""
+        over = exists().where(Alert.detection_id == Detection.id, Alert.status.in_(CLOSED))
+        query = (
+            select(Detection, DetectionEvidence, TranscriptSegment.text)
+            .join(DetectionEvidence, DetectionEvidence.detection_id == Detection.id)
+            .join(TranscriptSegment, TranscriptSegment.id == DetectionEvidence.segment_id)
+            .where(Detection.transcript_id == job.transcript_id, Detection.category == category,
+                   # An alert closed as unclear is over: what comes later is a new finding.
+                   or_(Detection.status == "reviewed", over) if closed
+                   else and_(Detection.status == "pending_review", ~over))
+            .order_by(Detection.created_at, Detection.id, DetectionEvidence.id))
+        if not closed:  # an officer who decides at this moment comes before or after us
+            query = query.with_for_update(of=Detection)
+        rows = (await s.execute(query)).all()
+        quotes: dict[uuid.UUID, list[Said]] = {}
+        found: dict[uuid.UUID, Detection] = {}
+        for d, e, line in rows:
+            found[d.id] = d
+            quotes.setdefault(d.id, []).append(
+                said(e.segment_id, e.channel, e.quote, line, e.start_ms, e.end_ms))
+        return [(d, Statement(d.target, tuple(quotes[i]))) for i, d in found.items()]
+
     async def _store(self, s: AsyncSession, job: DetectionJob, f: Checked) -> int:
+        about = Statement(f.target, tuple(
+            said(p.line.segment_id, p.line.channel, p.quote, p.line.text, p.start_ms, p.end_ms)
+            for p in f.proofs))
         if await self._judged(s, job, f):
             return 0
-        merge = int(self.cfg.detection_merge_s * 1000)
-        same = await s.scalar(
-            select(Detection).where(
-                Detection.call_id == job.call_id, Detection.category == f.category,
-                Detection.status == "pending_review",
-                # An alert closed as unclear is over: what comes later is a new finding.
-                ~select(Alert.id).where(Alert.detection_id == Detection.id,
-                                        Alert.status.in_(CLOSED)).exists(),
-                Detection.start_ms <= f.end_ms + merge, Detection.end_ms >= f.start_ms - merge)
-            .order_by(Detection.created_at).limit(1).with_for_update())
+        near = int(self.cfg.detection_merge_s * 1000)
+        held = [(d, old) for d, old in await self._held(s, job, f.category, closed=False)
+                if same_statement(about, old, near, one_reply=d.last_job_id == job.id)]
+        # Near in time is not enough: another target, or other words, is another finding.
+        same = max(held, key=lambda h: (not different_targets(about.target, h[1].target),
+                                        overlap(about, h[1])))[0] if held else None
         if same is None:
             found = Detection(
                 call_id=job.call_id, prison_id=job.prison_id, transcript_id=job.transcript_id,
@@ -290,14 +345,17 @@ class WorkerDetections:
                 model_name=job.model_name, prompt_version=job.prompt_version)
             s.add(found)
             await s.flush()
-            await self._evidence(s, job, found, f)
+            await self._evidence(s, job, found, f.proofs)
             await audit.append(s, ACTOR, "detection_created", f"call:{job.call_id}",
                                {"detectionId": str(found.id), "category": f.category,
                                 "severity": f.severity, "jobId": job.id,
                                 "model": job.model_name, "promptVersion": job.prompt_version})
             await raise_alert(s, found, ACTOR)  # Module 4: asks a person to look
             return 1
-        added = await self._evidence(s, job, same, f)
+        # Words that another open finding already holds stay there.
+        others = {(q.segment_id, q.words) for d, old in held if d is not same for q in old.quotes}
+        kept = [p for p in f.proofs if (p.line.segment_id, norm(p.quote)) not in others] or f.proofs
+        added = await self._evidence(s, job, same, kept)
         raised = SEVERITIES.index(f.severity) > SEVERITIES.index(same.severity)
         if raised:  # never lowered automatically
             before = same.severity
@@ -308,7 +366,8 @@ class WorkerDetections:
                 setattr(same, name, getattr(f, name))
             same.provider, same.model_name = job.provider, job.model_name
             same.prompt_version = job.prompt_version
-        same.start_ms, same.end_ms = min(same.start_ms, f.start_ms), max(same.end_ms, f.end_ms)
+        same.start_ms = min(same.start_ms, *(p.start_ms for p in kept))
+        same.end_ms = max(same.end_ms, *(p.end_ms for p in kept))
         same.channels = sorted(set(same.channels) | set(f.channels))
         same.languages = sorted(set(same.languages) | set(f.languages))
         same.incomplete = same.incomplete or f.incomplete
@@ -322,7 +381,11 @@ class WorkerDetections:
                                 "evidenceAdded": added,
                                 "severity": same.severity if raised else "",
                                 "severityBefore": before if raised else ""})
-        await follow_finding(s, same, ACTOR)
+        await follow_finding(s, same, ACTOR, new_words=added > 0)
+        for d, _ in held:  # read again, though the words of another were nearer
+            if d is not same:
+                d.last_job_id, d.times_seen, d.updated_at = job.id, d.times_seen + 1, same.updated_at
+        await s.flush()
         return 0
 
     async def _judged(self, s: AsyncSession, job: DetectionJob, f: Checked) -> bool:
@@ -342,9 +405,9 @@ class WorkerDetections:
                        for line, start, end in seen) for p in f.proofs)
 
     async def _evidence(self, s: AsyncSession, job: DetectionJob, found: Detection,
-                        f: Checked) -> int:
+                        proofs: Sequence[Proof]) -> int:
         added = 0
-        for p in f.proofs:
+        for p in proofs:
             inserted = await s.scalar(upsert(DetectionEvidence).values(
                 detection_id=found.id, prison_id=job.prison_id, segment_id=p.line.segment_id,
                 job_id=job.id, quote=p.quote, channel=p.line.channel, start_ms=p.start_ms,

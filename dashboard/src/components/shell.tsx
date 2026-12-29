@@ -9,7 +9,7 @@ import { useEffect, useState } from "react";
 import { Empty } from "@/components/bits";
 import { Emblem } from "@/components/emblem";
 import { Button } from "@/components/ui/button";
-import { categoryLabel, position, severityLabel, words } from "@/lib/format";
+import { categoryLabel, plural, position, severityLabel, timeSpan, words } from "@/lib/format";
 import { LiveProvider, useLive } from "@/lib/live";
 import type { Notice } from "@/lib/live-core";
 import { mayOpen, reviews } from "@/lib/rules";
@@ -137,6 +137,18 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
 
 const what = (n: Notice) => `${severityLabel(n.severity)}: ${categoryLabel(n.category)}${n.startMs === null ? "" : ` at ${position(n.startMs)} in the call`}`;
 
+/** The words that raised the alert and why. They arrive a moment after the banner. */
+function NoticeWords({ notice: { preview: p } }: { notice: Notice }) {
+  if (!p) return null;
+  return (
+    <span className="mt-1 block text-sm font-normal break-words">
+      {p.words.slice(0, 2).map((w, i) => <span key={i} className="block">{timeSpan(w)} <q lang={w.language ?? undefined} className="font-semibold">{w.quote}</q>{w.translation && ` (${w.translation}${w.translationUnsure ? ", uncertain" : ""})`}</span>)}
+      {p.quotes > 2 && <span className="block">{plural(p.quotes - 2, "more quote")} in the alert.</span>}
+      <span className="line-clamp-2">Why: {p.explanation}</span>
+    </span>
+  );
+}
+
 function Banners() {
   const { notices, hideNotice, health, healthError, connection } = useLive();
   const critical = notices.filter((n) => n.severity === "critical");
@@ -147,20 +159,23 @@ function Banners() {
         ? <Strip>System health cannot be read, so live capture is not confirmed. {healthError.message}</Strip>
         : health && !health.captureAvailable && <Strip>Live capture is not running. Calls are not being monitored or transcribed.</Strip>}
       {connection === "refused" && <Strip>Live alerts are not arriving. The backend refused the connection; open the alert list to check by hand.</Strip>}
+      {health?.faults?.map((f) => <Strip key={f.service}>{f.service} is not working. {f.detail}</Strip>)}
       <div role="alert" className="sr-only">{critical[0] ? what(critical[0]) : ""}</div>
       <div role="status" className="sr-only">{high[0] ? what(high[0]) : ""}</div>
       {critical[0] && (
         <div className="flex flex-wrap items-center gap-3 bg-destructive px-4 py-3 text-white sm:px-6">
           <Siren className="size-5 shrink-0" aria-hidden />
           <p className="min-w-0 flex-1 font-semibold">{what(critical[0])}
-            <span className="block text-sm font-normal">{critical[0].source === "help_button" ? "Pressed on a live call. Check on the person now." : "AI finding, not verified. An officer needs to look at the evidence."}{critical.length > 1 && ` ${critical.length - 1} more critical waiting.`}</span></p>
+            <span className="block text-sm font-normal">{critical[0].source === "help_button" ? "Pressed on a live call. Check on the person now." : "AI finding, not verified. An officer needs to look at the evidence."}{critical.length > 1 && ` ${critical.length - 1} more critical waiting.`}</span>
+            <NoticeWords notice={critical[0]} /></p>
           <Button asChild variant="secondary"><Link href={`/alerts?id=${critical[0].alertId}`}>Open alert</Link></Button>
         </div>
       )}
       {high.length > 0 && (
         <div className="flex flex-wrap items-center gap-3 border-b border-high/40 bg-high-soft px-4 py-2 text-high sm:px-6">
           <Bell className="size-4 shrink-0" aria-hidden />
-          <p className="min-w-0 flex-1 text-sm font-medium">{high.length === 1 ? what(high[0]!) : `${high.length} high-severity alerts are waiting. Newest: ${categoryLabel(high[0]!.category)}`}</p>
+          <p className="min-w-0 flex-1 text-sm font-medium">{high.length === 1 ? what(high[0]!) : `${high.length} high-severity alerts are waiting. Newest: ${categoryLabel(high[0]!.category)}${high[0]!.startMs === null ? "" : ` at ${position(high[0]!.startMs)}`}`}
+            <NoticeWords notice={high[0]!} /></p>
           <Button asChild size="sm" variant="outline"><Link href={high.length === 1 ? `/alerts?id=${high[0]!.alertId}` : "/alerts"}>{high.length === 1 ? "Open alert" : "Open queue"}</Link></Button>
           <Button size="icon-sm" variant="ghost" aria-label="Hide this banner" onClick={() => high.forEach((n) => hideNotice(n.alertId))}><X /></Button>
         </div>

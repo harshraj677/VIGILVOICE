@@ -23,10 +23,10 @@ const Head = ({ children }: { children: React.ReactNode }) => <h4 className="tex
 export const isEnglish = (lang: string | null) => (lang ?? "").toLowerCase().startsWith("en");
 
 /** The words as they were said, and what they mean in English. */
-export function QuoteWords({ quote, translation, unsure, language, className }: { quote: string; translation: string | null; unsure: boolean; language: string | null; className?: string }) {
+export function QuoteWords({ quote, translation, unsure, language, at, className }: { /** When, in the call. */ at?: string; quote: string; translation: string | null; unsure: boolean; language: string | null; className?: string }) {
   return (
     <span className={cn("block", className)}>
-      <q lang={language ?? undefined} className="font-semibold break-words">{quote}</q>
+      {at && <span className="text-muted-foreground tabular-nums">{at} </span>}<q lang={language ?? undefined} className="font-semibold break-words">{quote}</q>
       {translation ? <span className="mt-0.5 block break-words text-muted-foreground">{translation} <span className="text-xs">({languageLabel(language)}, machine translation{unsure && ", uncertain"})</span></span>
         : !isEnglish(language) && <span className="mt-0.5 block text-xs text-muted-foreground">{languageLabel(language)}, no translation yet</span>}
     </span>

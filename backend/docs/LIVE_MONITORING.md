@@ -92,7 +92,7 @@ only. Responses are not cached. The two `/v1/device` requests are the exception:
 | `GET /v1/live-sessions/{id}/transcript` | `afterIndex`, `limit` | Lines so far and gaps |
 | `GET /v1/live/contacts` | | The verified contacts of this prison's inmates, for starting a call. Numbers are cut to the last four digits. Audited |
 | `POST /v1/live/ws-tickets` | | A one-use ticket for the event WebSocket, valid 30 seconds |
-| `GET /v1/live/health` | | `captureAvailable`, the number of live workers, the newest heartbeat and `storageFull` |
+| `GET /v1/live/health` | | `captureAvailable`, the number of live workers, the newest heartbeat, `storageFull`, and `faults`: what a worker cannot do because of its setup |
 | `GET /v1/recordings/{id}/audio` | `Range` | Plays the recording of an ended call. Audited |
 | `GET /v1/recordings/{id}/integrity` | | Hashes the stored recording again and compares it. Audited |
 

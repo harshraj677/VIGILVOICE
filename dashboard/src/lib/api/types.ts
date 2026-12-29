@@ -31,9 +31,13 @@ export interface Alert {
   /** Only when the list was asked for quotes. Null for a help request. */ preview?: AlertPreview | null;
 }
 export type Timing = "word" | "provider" | "estimated";
-export interface AlertPreview {
-  quote: string; language: string | null; quotes: number; translation: string | null; translationUnsure: boolean;
-  speaker: string | null; startMs: number; timing: Timing; explanation: string;
+export interface QuotedWords {
+  quote: string; language: string | null; translation: string | null; translationUnsure: boolean;
+  speaker: string | null; startMs: number; endMs: number; timing: Timing;
+}
+/** The first quote, and every quote of the finding in `words`. */
+export interface AlertPreview extends QuotedWords {
+  quotes: number; words: QuotedWords[]; target: string | null; explanation: string; severityReason: string;
 }
 export interface Finding {
   detectionId: string; callId: string; category: AlertCategory; severity: Severity;
@@ -90,7 +94,11 @@ export interface Line {
 }
 export interface Gap { startMs: number; endMs: number | null; channel?: string | null; reason?: string | null }
 export interface LiveTranscript { status: string | null; segments: Line[]; gaps: Gap[]; nextAfterIndex: number }
-export interface LiveHealth { captureAvailable: boolean; workers: number; lastHeartbeatAt: string | null }
+export interface LiveHealth {
+  captureAvailable: boolean; workers: number; lastHeartbeatAt: string | null;
+  /** What a worker cannot do because of its setup, such as a refused API key. */
+  faults?: { service: string; code: string; detail: string }[];
+}
 
 export interface TranscriptStatus {
   callId: string; callStatus: string; currentVersion: number | null;
@@ -133,7 +141,7 @@ export interface CallReport {
 /** Anything from the event feed. Unknown types are ignored. */
 export interface LiveEvent {
   type: string; eventId?: number; callId?: string; at?: string;
-  alertId?: string; incidentId?: string; severity?: Severity; category?: AlertCategory;
+  alertId?: string; detectionId?: string | null; incidentId?: string; severity?: Severity; category?: AlertCategory;
   status?: string; assignedTo?: string | null; change?: string; source?: string;
   channel?: string; text?: string; language?: string | null; segmentId?: string | number;
   startMs?: number; endMs?: number; reason?: string; code?: string; timing?: string;

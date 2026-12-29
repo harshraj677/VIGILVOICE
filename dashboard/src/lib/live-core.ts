@@ -24,7 +24,7 @@ export class EventGate {
 export const retryDelay = (attempt: number, random = Math.random()) =>
   Math.min(30_000, 1000 * 2 ** Math.min(attempt, 5)) * (0.75 + random * 0.5);
 
-export type Notice = Pick<Alert, "alertId" | "callId" | "category" | "severity" | "startMs"> & { source: string };
+export type Notice = Pick<Alert, "alertId" | "callId" | "category" | "severity" | "startMs" | "preview"> & { source: string };
 const urgent = (s: string | undefined) => s === "critical" || s === "high";
 
 /** The banners after one event: urgent alerts that nobody has taken up yet. */
@@ -33,12 +33,18 @@ export function noticesAfter(current: Notice[], e: LiveEvent): Notice[] {
   const rest = current.filter((n) => n.alertId !== e.alertId);
   if (e.status !== "open" || !urgent(e.severity)) return rest;
   // Assigning an alert, or hiding its banner, must not bring the banner back.
-  const known = rest.length !== current.length;
+  const before = current.find((n) => n.alertId === e.alertId);
+  const known = before !== undefined;
   const fresh = e.type === "alert.created" || e.change === "severity_raised";
   if (!known && !fresh) return current;
-  return [{ alertId: e.alertId, callId: e.callId ?? "", category: e.category!, severity: e.severity!, startMs: e.startMs ?? null, source: e.source ?? "ai" }, ...rest]
+  return [{ alertId: e.alertId, callId: e.callId ?? "", category: e.category!, severity: e.severity!, startMs: e.startMs ?? null, source: e.source ?? "ai", preview: before?.preview }, ...rest]
     .sort((a, b) => Number(b.severity === "critical") - Number(a.severity === "critical"));
 }
+
+/** Does this event bring words that a banner should show? Events carry none themselves. */
+export const bringsWords = (e: LiveEvent) =>
+  Boolean(e.alertId && e.detectionId) && e.status === "open" && urgent(e.severity)
+  && (e.type === "alert.created" || (e.type === "alert.updated" && ["severity_raised", "evidence_added"].includes(e.change ?? "")));
 
 /** Should this event make a sound? */
 export const sounds = (e: LiveEvent) =>

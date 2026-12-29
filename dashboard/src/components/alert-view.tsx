@@ -31,7 +31,7 @@ export function AlertView({ alertId, onChanged }: { alertId: string; onChanged: 
   useLiveEvent((e) => {
     if (e.type.startsWith("alert.") && e.alertId === alertId) {
       refresh();
-      if (e.change === "severity_raised") setStale(true); // new lines may have joined the evidence
+      if (e.change === "severity_raised" || e.change === "evidence_added") setStale(true); // new lines may have joined the evidence
     }
     if (e.type.startsWith("incident.")) alert.reload();
   });

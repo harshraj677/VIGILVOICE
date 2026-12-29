@@ -141,7 +141,7 @@ converted, and wait as `queued`.
 | `GET /v1/live-sessions/{callId}/transcript?afterIndex=&limit=` | | `{ callId, machineTranscript, status, segments: [{ id, index, startMs, endMs, channel, language, text }], gaps, nextAfterIndex }`. `404` for a private call |
 | `GET /v1/live/contacts` | | `{ contacts: [{ inmateId, prisonerNo, inmateName, contactId, relation, phoneEnd, private }] }`, verified contacts of this prison only. Audited |
 | `POST /v1/live/ws-tickets` | | `201 { ticket, expiresInSeconds }`, one use |
-| `GET /v1/live/health` | | `{ captureAvailable, workers, lastHeartbeatAt, storageFull }` |
+| `GET /v1/live/health` | | `{ captureAvailable, workers, lastHeartbeatAt, storageFull, faults: [{ service, code, detail }] }`. `faults`: what a worker cannot do because of its setup, such as a refused API key |
 
 **A party's device.** `Authorization: Bearer <the party's token>`; an officer's cookie is
 ignored. `401` when the token is not valid or older than 2 minutes, `409` when the call is over.

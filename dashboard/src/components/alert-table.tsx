@@ -1,9 +1,10 @@
 "use client";
 import Link from "next/link";
 import { SeverityTag, StatusTag } from "@/components/bits";
+import { QuoteWords } from "@/components/finding-card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { Alert } from "@/lib/api/types";
-import { ago, categoryLabel, position, when } from "@/lib/format";
+import { ago, categoryLabel, position, timeSpan, when } from "@/lib/format";
 import { useLive } from "@/lib/live";
 
 export function AlertTable({ alerts, compact }: { alerts: Alert[]; compact?: boolean }) {
@@ -18,7 +19,9 @@ export function AlertTable({ alerts, compact }: { alerts: Alert[]; compact?: boo
         {alerts.map((a) => (
           <TableRow key={a.alertId}>
             <TableCell className="pl-4"><SeverityTag severity={a.severity} /></TableCell>
-            <TableCell><Link className="font-medium text-primary underline decoration-input underline-offset-3 hover:decoration-primary" href={`/alerts?id=${a.alertId}`}>{categoryLabel(a.category)}</Link></TableCell>
+            <TableCell className={a.preview ? "min-w-64 whitespace-normal" : undefined}><Link className="font-medium text-primary underline decoration-input underline-offset-3 hover:decoration-primary" href={`/alerts?id=${a.alertId}`}>{categoryLabel(a.category)}</Link>
+              {a.preview?.words.map((w, i) => <QuoteWords key={i} className="mt-1 text-sm" at={timeSpan(w)} quote={w.quote} translation={w.translation} unsure={w.translationUnsure} language={w.language} />)}
+              {a.preview && <span className="mt-1 line-clamp-3 text-sm text-muted-foreground">Why: {a.preview.explanation}</span>}</TableCell>
             <TableCell className="tabular-nums">{position(a.startMs)}</TableCell>
             <TableCell><StatusTag status={a.status} /></TableCell>
             {!compact && <><TableCell>{a.assignedTo ? nameOf(a.assignedTo) : "Nobody yet"}</TableCell><TableCell className="pr-4 text-muted-foreground" title={when(a.createdAt)}>{ago(a.createdAt)}</TableCell></>}

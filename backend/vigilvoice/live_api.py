@@ -21,11 +21,14 @@ from sqlalchemy.exc import IntegrityError
 
 from . import audit
 from .auth import Officer, require_monitor
+from .config import Settings
 from .db import transaction
 from .errors import ApiError
+from .heartbeat import latest
 from .live import ApiLive, monitoring
 from .livekit_service import TOKEN_TTL, configured, room_token
 from .models import LiveEvent, LiveSession, Transcript, TranscriptSegment, WsTicket
+from .provider import explain
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/live-sessions")
@@ -365,10 +368,22 @@ async def contacts(request: Request,
                           "private": private} for inmate, contact, private in rows]}
 
 
+def faults(cfg: Settings) -> list[dict[str, str]]:
+    """What a worker cannot do because of its setup, such as a refused key (heartbeat.py)."""
+    found = []
+    for kind, service in (("live", "Live transcription"), ("detection", "AI analysis"),
+                          ("upload", "Transcription of recordings")):
+        beat = latest(cfg.state_path, kind, cfg.worker_stale_s)
+        if beat and beat.fault and beat.alive(datetime.now(UTC), cfg.worker_stale_s):
+            found.append({"service": service, "code": beat.fault, "detail": explain(beat.fault)})
+    return found
+
+
 @general.get("/health")
 async def health(request: Request,
                  officer: Officer = Depends(require_monitor)) -> dict[str, Any]:
     workers, _, last = await workers_of(request)
     return {"captureAvailable": bool(workers), "workers": len(workers),
             "lastHeartbeatAt": last.isoformat() if last else None,
-            "storageFull": await asyncio.to_thread(request.app.state.uploads.store.full)}
+            "storageFull": await asyncio.to_thread(request.app.state.uploads.store.full),
+            "faults": await asyncio.to_thread(faults, request.app.state.settings)}

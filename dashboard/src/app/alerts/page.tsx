@@ -9,7 +9,7 @@ import { QuoteWords } from "@/components/finding-card";
 import { Button } from "@/components/ui/button";
 import { alerts } from "@/lib/api/endpoints";
 import { ALERT_STATUSES, FINDING_CATEGORIES, SEVERITIES } from "@/lib/api/types";
-import { ago, categoryLabel, categoryShort, position, severityLabel, shortId, statusLabel } from "@/lib/format";
+import { ago, categoryLabel, categoryShort, position, severityLabel, shortId, statusLabel, timeSpan } from "@/lib/format";
 import { useLive, useLiveEvent, useRefreshOnReconnect } from "@/lib/live";
 import { usePages } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
@@ -90,7 +90,7 @@ export default function Alerts() {
                   className={cn("block px-3 py-2.5 outline-offset-[-2px] hover:bg-accent/60", a.alertId === id && "bg-accent shadow-[inset_4px_0_0_var(--gold)]")}>
                   <span className="flex items-center gap-2"><SeverityTag severity={a.severity} /><StatusTag status={a.status} /><span className="ml-auto text-xs text-muted-foreground">{ago(a.createdAt)}</span></span>
                   <span className="mt-1.5 block font-medium">{categoryLabel(a.category)}</span>
-                  {a.preview && <QuoteWords className="mt-1 text-sm" quote={a.preview.quote} translation={a.preview.translation} unsure={a.preview.translationUnsure} language={a.preview.language} />}
+                  {a.preview?.words.map((w, i) => <QuoteWords key={i} className="mt-1 text-sm" at={timeSpan(w)} quote={w.quote} translation={w.translation} unsure={w.translationUnsure} language={w.language} />)}
                   {a.preview && <span className="mt-1 line-clamp-2 text-sm text-muted-foreground">Why: {a.preview.explanation}</span>}
                   <span className="mt-1 block text-sm text-muted-foreground">{a.source === "help_button" ? "Help button, live call" : `Call ${shortId(a.callId)} at ${a.preview?.timing === "estimated" ? "about " : ""}${position(a.preview?.startMs ?? a.startMs)}`}{a.preview && a.preview.quotes > 1 && `, ${a.preview.quotes} quotes`}. {a.assignedTo ? nameOf(a.assignedTo) : "Nobody has it yet"}</span>
                 </Link>

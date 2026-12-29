@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useEffectEvent, useM
 import { ApiError } from "@/lib/api/client";
 import { alerts, live } from "@/lib/api/endpoints";
 import type { Assignee, LiveEvent, LiveHealth } from "@/lib/api/types";
-import { EventGate, noticesAfter, retryDelay, sounds, type Notice } from "@/lib/live-core";
+import { EventGate, bringsWords, noticesAfter, retryDelay, sounds, type Notice } from "@/lib/live-core";
 import { reviews } from "@/lib/rules";
 import { useOfficer } from "@/lib/session";
 import { chime, unlockSound } from "@/lib/sound";
@@ -39,6 +39,10 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   const [subscribers] = useState(() => new Set<(e: LiveEvent) => void>());
   const alerted = useRef(new Set<string>()); // urgent alerts already shown, across reconnections
 
+  const showWords = async (detectionId: string) => {
+    const { alerts: [found] } = await alerts.list({ detectionId, quotes: "true", limit: 1 });
+    if (found) setNotices((n) => n.map((x) => (x.alertId === found.alertId ? { ...x, startMs: found.startMs, preview: found.preview } : x)));
+  };
   const announce = useEffectEvent((e: LiveEvent) => {
     setNotices((n) => noticesAfter(n, e));
     if (sounds(e) && e.alertId) {
@@ -46,11 +50,13 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       if (sound) chime(e.severity === "critical");
     }
     subscribers.forEach((fn) => fn(e));
+    // The banner is up at once. The words said, which events never carry, follow it.
+    if (e.detectionId && bringsWords(e)) showWords(e.detectionId).catch(() => {}); // the banner still opens the alert
   });
 
   // Urgent alerts that nobody took up while this screen was closed or disconnected.
   const catchUp = useEffectEvent(async () => {
-    const { alerts: rows } = await alerts.list({ status: "open", severity: ["critical", "high"], sort: "urgent", limit: 20 });
+    const { alerts: rows } = await alerts.list({ status: "open", severity: ["critical", "high"], sort: "urgent", limit: 20, quotes: "true" });
     const missed = rows.filter((a) => !alerted.current.has(a.alertId));
     missed.forEach((a) => alerted.current.add(a.alertId));
     const open = new Set(rows.map((a) => a.alertId));

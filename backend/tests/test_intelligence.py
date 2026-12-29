@@ -292,6 +292,26 @@ def test_the_alert_list_shows_words_only_when_asked_and_records_it(
     assert other["alerts"] == []
 
 
+def test_the_preview_has_every_quote_with_its_times_and_the_reason(
+        cfg: Settings, db: Database, client: TestClient) -> None:
+    call_with(db, [("inmate", f"Tell Ravi that {SAID}.", "en"),
+                   ("inmate", f"I mean it, {SAID}.", "en")])
+
+    def answer(w: Window) -> str:
+        return json.dumps({"findings": [finding(
+            *((f"s{x.segment_id}", SAID) for x in w.lines), category="threat")]})
+
+    run(cfg, Scripted(answer))
+    [a] = client.get("/v1/alerts?quotes=true", headers=DEV).json()["alerts"]
+    p = a["preview"]
+    assert [(x["quote"], x["startMs"], x["endMs"]) for x in p["words"]] == [
+        (SAID, 0, 3500), (SAID, 4000, 7500)]
+    assert p["quotes"] == 2 and p["quote"] == SAID and p["explanation"] and p["severityReason"]
+    [same] = client.get(f"/v1/alerts?quotes=true&detectionId={a['detectionId']}",
+                        headers=DEV).json()["alerts"]
+    assert same["preview"] == p
+
+
 def test_the_evidence_says_where_the_words_are(cfg: Settings, db: Database,
                                                client: TestClient) -> None:
     call_with(db, SPEECH)

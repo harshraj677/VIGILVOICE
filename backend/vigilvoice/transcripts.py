@@ -173,9 +173,14 @@ class WorkerTranscripts:
         else:
             await self._settle_part(run_id, index, attempt, status="failed", error_code=code)
 
-    async def release(self, run_id: UUID, index: int, attempt: int) -> None:
-        """The service refused us, not the audio. Give the attempt back."""
-        await self._settle_part(run_id, index, attempt, status="pending", attempts=attempt - 1)
+    async def release(self, run_id: UUID, index: int, attempt: int, code: str | None = None,
+                      wait: timedelta = timedelta(0)) -> None:
+        """The service refused us, not the audio. Give the attempt back, and the audio too:
+        a refused request is not billed."""
+        await self._settle_part(run_id, index, attempt, status="pending", attempts=attempt - 1,
+                                error_code=code, sent_at=func.trim_array(
+                                    TranscriptionPart.sent_at, 1),
+                                next_attempt_at=func.clock_timestamp() + wait)
 
     async def run_failed(self, run_id: UUID) -> bool:
         """Count an unexpected error. True once the run has no attempts left."""

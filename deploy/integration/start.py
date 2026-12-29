@@ -23,6 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND, API, WEB = ROOT / "backend", 8010, 3010
 OFFICERS = {"INT-MON": "monitor", "INT-SUP": "supervisor", "INT-AUD": "auditor", "INT-ADM": "admin"}
+WORKERS = ("live", "detection", "upload")
 os.chdir(BACKEND)  # .env and var/ are here
 # Google sometimes answers 503 for minutes. With the usual 3 tries an analysis is then given up.
 os.environ.setdefault("DETECTION_MAX_ATTEMPTS", "8")
@@ -81,15 +82,22 @@ def main() -> None:
                 if time.monotonic() > until or running[0].poll() is not None:
                     sys.exit("The API did not start. Its messages are above.")
                 time.sleep(0.3)
-        for kind in ("live", "detection", "upload"):
+        for kind in WORKERS:
             start(sys.executable, "-m", "vigilvoice.worker", kind)
         start(shutil.which("node") or "node", "scripts/serve.mjs", cwd=ROOT / "dashboard",
               PORT=str(WEB), VIGILVOICE_API=f"http://127.0.0.1:{API}")
         print(f"\nDashboard  http://localhost:{WEB}\nCall page  http://127.0.0.1:{API}/call\n"
               "Sign-in    backend/var/integration/sign-in.txt\nCtrl+C stops everything.\n", flush=True)
-        while all(p.poll() is None for p in running):
+        api, *workers, web = running
+        told: set[int] = set()
+        while api.poll() is None and web.poll() is None:
+            for name, process in zip(WORKERS, workers, strict=True):
+                if process.poll() is not None and process.pid not in told:
+                    told.add(process.pid)
+                    print(f"\nThe {name} worker stopped. The rest goes on without it. Its messages "
+                          "are above. Start again once the cause is gone.\n", flush=True)
             time.sleep(0.5)
-        print("A part stopped, so everything is being stopped.")
+        print("The API or the dashboard stopped, so everything is being stopped.")
     except KeyboardInterrupt:
         print("Stopping.")
     finally:

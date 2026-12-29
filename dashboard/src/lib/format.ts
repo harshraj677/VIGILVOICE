@@ -27,6 +27,11 @@ export function position(ms: number | null | undefined): string {
   const m = Math.floor(s / 60);
   return m < 60 ? `${m}:${tail}` : `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}:${tail}`;
 }
+/** When words were said: "0:03 to 0:05". Estimated times are marked. */
+export function timeSpan(w: { startMs: number; endMs: number; timing: string }): string {
+  const [from, to] = [position(w.startMs), position(w.endMs)];
+  return `${w.timing === "estimated" ? "≈ " : ""}${from}${from === to ? "" : ` to ${to}`}`;
+}
 export const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 export const shortId = (id: string) => id.slice(0, 8);
 

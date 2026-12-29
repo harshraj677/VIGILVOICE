@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { toError, withQuery } from "@/lib/api/client";
 import type { Alert, LiveEvent, Line, Monitoring } from "@/lib/api/types";
-import { istDay, monitoringView, position } from "@/lib/format";
-import { EventGate, addLine, noticesAfter, retryDelay, sounds, type Notice } from "@/lib/live-core";
+import { istDay, monitoringView, position, timeSpan } from "@/lib/format";
+import { EventGate, addLine, bringsWords, noticesAfter, retryDelay, sounds, type Notice } from "@/lib/live-core";
 import { alertRules, incidentRules, mayOpen } from "@/lib/rules";
 import { rowsOf } from "@/lib/stats";
 
@@ -36,6 +36,24 @@ describe("live events", () => {
     expect(sounds(event({}))).toBe(true);
     expect(sounds(event({ severity: "low" }))).toBe(false);
     expect(sounds(event({ type: "alert.assigned" }))).toBe(false);
+  });
+  it("fetches the words for an urgent finding, and again when more are quoted", () => {
+    const found = { detectionId: "d" };
+    expect(bringsWords(event(found))).toBe(true);
+    expect(bringsWords(event({ ...found, type: "alert.updated", change: "evidence_added" }))).toBe(true);
+    expect(bringsWords(event({ ...found, type: "alert.assigned" }))).toBe(false);
+    expect(bringsWords(event({ ...found, severity: "low" }))).toBe(false);
+    expect(bringsWords(event({}))).toBe(false); // the help button quotes nothing
+  });
+  it("keeps the words on a banner when its alert changes, and never brings a hidden one back", () => {
+    const preview = { quote: "q" } as Notice["preview"];
+    const n = noticesAfter([], event({})).map((x) => ({ ...x, preview }));
+    expect(noticesAfter(n, event({ type: "alert.updated", change: "evidence_added" }))[0]!.preview).toBe(preview);
+    expect(noticesAfter([], event({ type: "alert.updated", change: "evidence_added" }))).toHaveLength(0);
+  });
+  it("says when words were said, and when that is only an estimate", () => {
+    expect(timeSpan({ startMs: 3000, endMs: 5000, timing: "word" })).toBe(`${position(3000)} to ${position(5000)}`);
+    expect(timeSpan({ startMs: 3000, endMs: 3200, timing: "estimated" })).toBe(`≈ ${position(3000)}`);
   });
   it("waits longer each time, up to a limit", () => {
     expect(retryDelay(0, 0.5)).toBe(1000);

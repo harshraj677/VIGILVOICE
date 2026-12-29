@@ -20,6 +20,7 @@ from google.genai import types
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .config import Settings
+from .provider import read_error, retry_after, setup_fault
 
 log = logging.getLogger(__name__)
 
@@ -289,11 +290,12 @@ class InvalidOutput(Exception):
 
 
 class ProviderFailure(Exception):
-    """kind: rate, auth, refused, blocked or transient. code: no message text."""
+    """kind: rate, setup, refused, blocked or transient. code: no message text.
+    retry_s: how long the provider asked us to wait, if it said."""
 
-    def __init__(self, kind: str, code: str) -> None:
+    def __init__(self, kind: str, code: str, retry_s: float | None = None) -> None:
         super().__init__(code)
-        self.kind, self.code = kind, code
+        self.kind, self.code, self.retry_s = kind, code, retry_s
 
 
 class Classifier(Protocol):
@@ -517,21 +519,17 @@ def check(window: Window, reply: Reply) -> Analysis:
 
 def failure(error: BaseException) -> ProviderFailure:
     """Sort a provider error without keeping its message, which may echo input."""
-    status = getattr(error, "status_code", None)
-    if not isinstance(status, int):
-        status = getattr(error, "code", None) if isinstance(
-            getattr(error, "code", None), int) else None
-    body = getattr(error, "body", None)
-    words = json.dumps(body, default=str).lower() if body is not None else ""
+    status, words = read_error(error)
     if status == 429 or "resource_exhausted" in words:
         daily = "per day" in words or "perday" in words
-        return ProviderFailure("rate", f"rate_limited:{status}{':day' if daily else ''}")
-    if status in (401, 403) or "api key" in words or "permission_denied" in words:
-        return ProviderFailure("auth", f"auth:{status}")
+        return ProviderFailure("rate", f"rate_limited:{status}{':day' if daily else ''}",
+                               retry_after(words))
+    if fault := setup_fault(status, words):  # 401, 403 or 404: no window is to blame
+        return ProviderFailure("setup", fault)
     if any(w in words for w in ('"safety"', "prohibited_content", "blocklist", "jailbreak",
                                 "input blocked")):
         return ProviderFailure("blocked", f"blocked:{status}")
-    if status in (400, 404, 422):
+    if status in (400, 422):
         return ProviderFailure("refused", f"refused:{status}")
     name = type(error).__name__
     return ProviderFailure("transient", f"transient:{status if status else name}")

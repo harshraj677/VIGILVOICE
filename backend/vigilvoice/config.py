@@ -70,6 +70,8 @@ class Settings(BaseSettings):
     # 20 requests a day on the free tier and timed out when tried: see THREAT_DETECTION.md.
     detection_model: str = "gemini-3.5-flash-lite"
     detection_timeout_s: float = Field(default=60, gt=0, le=600)
+    detection_live_timeout_s: float = Field(default=30, gt=0, le=600)  # then a newer window
+    detection_live_lanes: int = Field(default=2, ge=1, le=8)  # live requests at the same time
     detection_window_lines: int = Field(default=40, ge=5, le=200)  # live: the latest lines
     detection_full_lines: int = Field(default=1500, ge=50, le=5000)  # whole call: per request
     detection_debounce_s: float = Field(default=5, ge=0)  # live: at most one window this often

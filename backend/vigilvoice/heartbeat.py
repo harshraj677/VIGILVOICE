@@ -3,13 +3,15 @@
 `python -m vigilvoice.worker <kind>` writes it from the worker's own event loop, so a
 worker that hangs stops beating. The API reads it from the same STATE_PATH. On another
 machine there is no file, and the state of the worker is then unknown, never `running`.
-It holds times only.
+It holds times, and a short code while the setup stops the worker from doing its work
+(provider.py). Never words from a call, a key or a provider's message.
 """
 
 import asyncio
 import json
 import logging
 import os
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
@@ -20,12 +22,23 @@ from .files import write_atomic
 
 log = logging.getLogger(__name__)
 KEEP = timedelta(days=1)  # files of workers that ended are removed after this
+CODE = re.compile(r"[a-z_]{1,40}(:[A-Za-z0-9]{1,20})?")
+_faults: dict[str, str] = {}  # by kind of worker, of this process
+
+
+def fault(kind: str, code: str | None) -> None:
+    """Say what stops this worker, or None when it works again. Shown with the next beat."""
+    if code is None:
+        _faults.pop(kind, None)
+    else:
+        _faults[kind] = code
 
 
 @dataclass(frozen=True)
 class Beat:
     at: datetime
     stopped: bool  # it ended by itself; without this, an old `at` means it died or hangs
+    fault: str | None = None  # what stops it from working, as a code
 
     def alive(self, now: datetime, stale_s: float) -> bool:
         return not self.stopped and now - self.at <= timedelta(seconds=stale_s)
@@ -35,7 +48,9 @@ def _read(path: Path) -> Beat | None:
     try:
         data = json.loads(path.read_text("utf-8"))
         at = datetime.fromisoformat(data["at"])
-        return Beat(at, data["stopped"] is True) if at.tzinfo else None
+        code = data.get("fault")
+        known = code if isinstance(code, str) and CODE.fullmatch(code) else None
+        return Beat(at, data["stopped"] is True, known) if at.tzinfo else None
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -55,7 +70,7 @@ async def beating(state: Path, kind: str, every_s: float) -> AsyncIterator[None]
     def write(stopped: bool) -> None:
         try:
             write_atomic(path, json.dumps({"at": datetime.now(UTC).isoformat(),
-                                           "stopped": stopped}))
+                                           "stopped": stopped, "fault": _faults.get(kind)}))
         except OSError as e:  # never a reason to stop working
             log.warning("could not write the heartbeat: %s", type(e).__name__)
 
@@ -68,6 +83,7 @@ async def beating(state: Path, kind: str, every_s: float) -> AsyncIterator[None]
         beat = _read(old)
         if beat is None or datetime.now(UTC) - beat.at > KEEP:
             old.unlink(missing_ok=True)
+    fault(kind, None)
     write(False)
     task = asyncio.create_task(repeat())
     try:
