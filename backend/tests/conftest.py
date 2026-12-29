@@ -118,7 +118,8 @@ def migrated() -> Iterator[Database]:
 @pytest.fixture
 def db(migrated: Database) -> Database:
     """The shared test database, with no calls and an empty audit log."""
-    for table in ("detection_evidence", "detections", "detection_jobs", "calls",
+    for table in ("officer_sessions", "officer_credentials",
+                  "detection_evidence", "detections", "detection_jobs", "calls",
                   "approved_contacts", "inmates"):
         query(migrated.owner, f"DELETE FROM {table}")
     query(migrated.owner, "ALTER TABLE audit_log DISABLE TRIGGER USER")

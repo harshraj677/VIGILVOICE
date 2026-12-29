@@ -59,7 +59,7 @@ real server.
 
 ### Database
 
-Migrations `0001` to `0007`, in `backend/migrations/versions/`:
+Migrations `0001` to `0009`, in `backend/migrations/versions/`:
 
 | Migration | Adds |
 |---|---|
@@ -70,6 +70,8 @@ Migrations `0001` to `0007`, in `backend/migrations/versions/`:
 | `0005` | `live_workers` (heartbeats), `live_partials` and `ws_tickets` behind row-level security |
 | `0006` | `transcription_streams`; provider sessions refused for calls that may not be transcribed |
 | `0007` | `detection_jobs`, `detections`, `detection_evidence`; jobs only for monitored calls |
+| `0008` | `officer_credentials` (scrypt hashes, lockout) and `officer_sessions` (token hashes); the API cannot set a password |
+| `0009` | `calls.reprocess_requested_at`: a supervisor's request to transcribe a failed recording again |
 
 Two database roles: `vigilvoice_api` (sees only the signed-in officer's prison) and
 `vigilvoice_worker` (all prisons, narrow write rights). Migrations run as the owner.

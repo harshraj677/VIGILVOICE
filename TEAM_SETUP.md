@@ -77,8 +77,8 @@ This starts `vigilvoice-pg` on `127.0.0.1:5433` and `vigilvoice-livekit` on port
 
 ```powershell
 .\.venv\Scripts\python -m vigilvoice.setup_db           # creates the two app roles
-.\.venv\Scripts\python -m alembic upgrade head          # applies 0001 to 0007
-.\.venv\Scripts\python -m alembic current               # should print 0007 (head)
+.\.venv\Scripts\python -m alembic upgrade head          # applies 0001 to 0009
+.\.venv\Scripts\python -m alembic current               # should print 0009 (head)
 .\.venv\Scripts\python -m vigilvoice.setup_db --dev-officer TEST-001 --prison prison-a
 ```
 

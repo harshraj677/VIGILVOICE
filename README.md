@@ -112,7 +112,7 @@ Copy-Item ..\deploy\.env.example ..\deploy\.env  # Docker settings
 ```powershell
 docker compose -f ..\deploy\compose.yaml up -d --wait   # vigilvoice-pg on 127.0.0.1:5433, vigilvoice-livekit on 7880-7882
 .\.venv\Scripts\python -m vigilvoice.setup_db           # creates the two app roles
-.\.venv\Scripts\python -m alembic upgrade head          # migrations 0001 to 0007
+.\.venv\Scripts\python -m alembic upgrade head          # migrations 0001 to 0009
 .\.venv\Scripts\python -m vigilvoice.setup_db --dev-officer TEST-001 --prison prison-a
 ```
 

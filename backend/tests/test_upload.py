@@ -146,10 +146,10 @@ def test_body_limit_without_content_length(client: TestClient, cfg: Settings) ->
     assert stored(cfg) == []
 
 
-def test_sign_in_is_refused_unless_dev_auth(cfg: Settings) -> None:
+def test_without_a_session_or_dev_auth_sign_in_is_asked_for(cfg: Settings) -> None:
     with TestClient(create_app(cfg.model_copy(update={"dev_auth": False})), base_url=LOCAL,
                     client=("127.0.0.1", 1)) as closed:
-        assert send(closed).status_code == 503
+        assert send(closed).status_code == 401
     with TestClient(create_app(cfg), base_url=LOCAL, client=("10.0.0.9", 1)) as remote:
         assert send(remote).status_code == 403
     assert stored(cfg) == []

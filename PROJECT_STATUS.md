@@ -12,11 +12,23 @@ prison call has been processed, and no figure here is real-world accuracy.
 
 | Built and tested | Remaining |
 |---|---|
-| `POST /v1/recordings` with authority reference, legal-call declaration and idempotency key | **Gemini transcription of recordings** (not connected: files wait as `queued`) |
-| Duplicate-audio check per prison, retry without a second record | Search (M1-08), audio link and playback (M1-12) |
-| Upload worker: checks and converts audio (ffmpeg) | Encryption per recording, malware scan, isolated conversion |
-| PostgreSQL records, hash-chained audit log, row-level security by prison | Two-sided stereo (now mixed to mono) |
-| Versioned transcript storage, segments, three reading endpoints, each read audited | A real 12-minute recording and a real 500 MB upload (T1) |
+| `POST /v1/recordings` with authority reference, legal-call declaration, idempotency key, type sniffing and a 500 MB limit | Search (M1-08) |
+| Duplicate-audio check per prison, retry without a second record | Encryption per recording (M1-02), malware scan, isolated conversion (M1-04) |
+| Upload worker: SHA-256 check, ffmpeg conversion, parts of at most 235 s at pauses | Two-sided stereo (now mixed to mono, M1-05) |
+| **Gemini `gemini-transcribe-1`** with word times and speaker labels; retries, rate limits, daily audio budget | A real 12-minute recording with human speakers (M1-14, M1-15) |
+| Versioned transcript storage, segments, three reading endpoints with pagination, each read audited | Dashboard screens (M1-10 to M1-13, Module 5) |
+| `GET /v1/recordings/{id}/audio` with Range support and the stored SHA-256, each request audited | Redis queue against a real server |
+| `POST /v1/recordings/{id}/reprocess` (supervisors) makes a new transcript version for a failed recording | |
+| `python -m vigilvoice.cleanup`: interrupted uploads, unused originals, crashed worker folders | |
+| **Officer sign-in** (shared): scrypt passwords, HttpOnly session cookies, idle and absolute expiry, lockout, audited | A second factor; device sign-in |
+
+**Real Google results, synthetic speech, 29 Dec 2026:** word similarity to the script
+English 0.985, Hindi 0.981, Kannada 0.976 (Kannada came back without speaker labels); a
+279.5 s file went in two parts and was joined in 16.1 s. Parts of 5.5 minutes or more
+were refused with `503` every time, so parts are at most 235 s (gap G24).
+
+**Module 01 is not complete.** Its backend is usable end to end with synthetic audio;
+encryption, search, two-sided files, the screens and tests with human speakers remain.
 
 ## Module 02: live audio monitoring and transcription
 
@@ -72,37 +84,34 @@ Not started. Planned interfaces: [API_CONTRACTS.md](API_CONTRACTS.md#4-planned-c
 
 ## Test status
 
-From the latest checkpoint, 29 December 2026, on the original developer's laptop. Not
-re-run for this publication.
+29 December 2026, on the original developer's laptop, after the Module 01 work.
 
 | Check | Result |
 |---|---|
-| Full suite (380 tests) | **366 passed, 3 failed, 11 skipped** |
-| Skipped | The 11 real-Google tests, which run only with `VIGILVOICE_REAL_GEMINI=1` |
-| Real Google, Module 2 (run separately) | 8 of 8 passed |
-| Real Google, Module 3 (run separately) | 1 of 3 passed; the other 2 failed because Google returned `503` and a timeout |
-| `mypy --strict` | No issues in 59 files |
+| Full suite (438 tests) | **422 passed, 0 failed, 16 skipped** |
+| Skipped | The 16 real-Google tests, which run only with `VIGILVOICE_REAL_GEMINI=1` |
+| Real Google, Module 1 recordings (`test_gemini_file_real.py`, run separately) | 5 of 5 passed |
+| Real Google, Module 2 (run separately, earlier) | 8 of 8 passed |
+| Real Google, Module 3 (run separately, earlier) | 1 of 3 passed; the other 2 failed because Google returned `503` and a timeout |
+| `mypy --strict` on the whole backend | No issues in 72 files |
 
 ### Known test failures
 
-These three tests time audio against the clock. Each failed at least once and passed at
-least once when run alone three times. They passed in the previous full run, their code
-did not change, and they use no Module 3 code. The laptop was on battery at 1.2 GHz.
-**The cause is not proven and they are not fixed.**
+Three Module 2 tests time audio against the clock and have failed intermittently. All
+three passed in the two latest full runs.
 
-| Test | What failed |
-|---|---|
-| `tests/test_gemini_live.py::test_two_sides_stay_separate_and_in_order` | An estimated line end was 3000 to 3500 ms instead of about 1500 ms |
-| `tests/test_gemini_live.py::test_a_dropped_session_is_resumed_without_losing_or_repeating` | No line was stored before the stream timed out |
-| `tests/test_livekit_integration.py::test_separate_audio_from_both_sides_reaches_the_pipeline` | One pitch reading on one side was close to the other side's tone |
-
-Next step: run them again on mains power, then decide whether the tests need more
-tolerance or the code has a real timing fault.
+| Test | What failed | Finding |
+|---|---|---|
+| `tests/test_gemini_live.py::test_two_sides_stay_separate_and_in_order` | An estimated line end was 3000 to 3500 ms instead of about 1500 ms | **Cause found:** when the provider's answer arrives after the next sound was sent, the estimated end runs into it. Reproduced on demand with a fake answer 0.15 s late. A 0.3 s delay also **lost a line** at the end of a session. Being fixed on `feature/live-audio` |
+| `tests/test_gemini_live.py::test_a_dropped_session_is_resumed_without_losing_or_repeating` | No line was stored before the stream timed out | Not yet investigated |
+| `tests/test_livekit_integration.py::test_separate_audio_from_both_sides_reaches_the_pipeline` | One pitch reading on one side was close to the other side's tone | Not yet investigated |
 
 ## Security and privacy
 
-- **Development sign-in only** (`x-dev-officer`, this machine only). Not
-  authentication (G7).
+- **Officer sign-in exists** (passwords and session cookies, migration 0008) but has
+  **no second factor** and no limit by network address. Devices (the calling app)
+  still have no sign-in (G7). The `x-dev-officer` stand-in remains for development on
+  one machine only, and is not authentication.
 - The audit log is append-only for the app roles, but not immutable.
 - No real calls. Free-tier Gemini may use what is sent; use synthetic or acted data
   only.

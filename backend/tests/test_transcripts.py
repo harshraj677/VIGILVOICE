@@ -218,7 +218,7 @@ def test_transient_errors_back_off_and_stop_at_five(
         assert work(cfg, transcriber) == ["waiting"]
         [part] = parts(db)
         assert (part.status, part.attempts, part.error_code) == (
-            "pending", attempt, "error_TransientError")
+            "pending", attempt, "transient")
         assert seconds * 0.9 < float(part.wait) <= seconds * 1.2
         with monkeypatch.context() as m:  # nothing is converted or sent before its time
             m.setattr(Worker, "_convert", None)

@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 
 from google import genai
+from google.genai.interactions import Interaction
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from vigilvoice.config import Settings  # noqa: E402
@@ -38,6 +39,8 @@ async def speak(client: genai.Client, text: str, voice: str) -> bytes:
         # on 29 December 2026, though the page lists it; the test converts the rate.
         response_format={"type": "audio"},
         generation_config={"speech_config": [{"voice": voice}]})
+    if not isinstance(interaction, Interaction):  # not streamed, so never a stream
+        raise RuntimeError("an unexpected answer type")
     audio = interaction.output_audio
     if audio is None or not audio.data:
         raise RuntimeError(f"no audio returned (status {interaction.status})")

@@ -51,9 +51,13 @@ row-level security, the audit log, database migrations, and the severity rules.
 
 ## Database migrations
 
-- Migrations live in `backend/migrations/versions/`, numbered `0001` to `0007` so far.
-- **Claim the next number with the team before writing one.** `PROPOSED`: `0008` is
-  reserved for Module 4 (alerts). Anyone else asks first.
+- Migrations live in `backend/migrations/versions/`, numbered `0001` to `0009` so far.
+  `0008` (officer sign-in) and `0009` (Module 1 reprocessing) are on
+  `feature/recorded-audio` until it is merged.
+- **Claim the next number with the team before writing one.** `PROPOSED`: `0010` is
+  reserved for Module 4 (alerts), which was offered `0008` before sign-in needed it.
+  Anyone else asks first. If two branches pick the same number, the second to merge
+  renumbers and sets its `down_revision` to the other.
 - Never edit a migration that is already on `main`. Add a new one.
 - Each migration needs an upgrade, a downgrade (or a downgrade that refuses safely,
   as `0006` and `0007` do), and a test.

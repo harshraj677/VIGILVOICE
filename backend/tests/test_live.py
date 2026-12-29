@@ -25,6 +25,7 @@ from starlette.websockets import WebSocketDisconnect
 from conftest import DEV, LOCAL, Database, make_database, query, run_sql
 from vigilvoice.api import create_app
 from vigilvoice.config import Settings
+from vigilvoice.officers import set_password
 from vigilvoice.db import WORKER_ROLE, make_app_engine, make_sessions
 from vigilvoice.db import API_ROLE
 from vigilvoice.live import ApiLive, WorkerLive
@@ -397,8 +398,17 @@ def test_party_tokens_need_development_mode(live_cfg: Settings, rooms: FakeRooms
     app = create_app(live_cfg, rooms=rooms)
     with TestClient(app, base_url=LOCAL, client=("127.0.0.1", 5000)) as c:
         sid = start(c, person(db)).json()["sessionId"]
-        app.state.settings = live_cfg.model_copy(update={"app_env": "production"})
-        assert post(c, sid, "tokens", {"role": "inmate"}).status_code == 503  # no sign-in
+        # A real officer session, as the dev header is refused in production.
+        signin = live_cfg.model_copy(update={"migration_database_url": db.owner})
+        asyncio.run(set_password(signin, "MON-A", "a long test passphrase"))
+        assert c.post("/v1/auth/login", json={"staffNo": "MON-A",
+                                              "password": "a long test passphrase"}).is_success
+        app.state.settings = live_cfg.model_copy(update={"app_env": "production",
+                                                         "dev_auth": False})
+        answer = c.post(f"/v1/live-sessions/{sid}/tokens", json={"role": "inmate"})
+        assert answer.status_code == 503  # no device sign-in, even for a signed-in officer
+        assert c.post(f"/v1/live-sessions/{sid}/tokens",  # signed in; no notice yet
+                      json={"role": "listener"}).status_code == 409
 
 
 def test_livekit_settings_are_required_and_safe(client: TestClient, db: Database,
@@ -918,7 +928,7 @@ def test_tickets_need_a_permitted_officer_and_a_sign_in(api: TestClient, db: Dat
     production = live_cfg.model_copy(update={"app_env": "production", "dev_auth": False})
     with TestClient(create_app(production, rooms=rooms), base_url=LOCAL,
                     client=("127.0.0.1", 5000)) as c:
-        assert c.post("/v1/live/ws-tickets", headers=DEV).status_code == 503
+        assert c.post("/v1/live/ws-tickets", headers=DEV).status_code == 401
 
 
 def test_a_connection_must_sign_in_again(live_cfg: Settings, rooms: FakeRooms,
