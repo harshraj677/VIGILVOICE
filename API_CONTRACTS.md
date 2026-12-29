@@ -33,6 +33,7 @@ first (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 | Segment ID | `bigint` | **string** | `"1042"` | Sent as text so JavaScript keeps it exact |
 | Detection ID | `uuid` | string | | Stable; Module 4 should keep it on each alert |
 | Detection job ID | `bigint` | string | | |
+| Alert, incident ID | `uuid` | string | | |
 | Event ID | `bigint` | **number** | `5812` | Ordered within the whole database; used to resume the event feed |
 
 Times are ISO 8601 with a time zone (`2026-12-29T10:15:00.123456+00:00`). Positions in a
@@ -179,6 +180,157 @@ It never changes a reviewed detection.
 `{ segmentId, quote, channel, startMs, endMs, language, timing: "provider|estimated" }`.
 Every quote has been checked to occur, as whole words, in the stored line it cites.
 
+### Module 4: alerts and incidents
+
+Every endpoint needs a `monitor` or `supervisor` (see [Authentication](#authentication-implemented-as-a-stand-in)),
+and answers only about that officer's prison. Something in another prison gives the
+same `404` as something that does not exist. Reads, changes and refusals (`403`,
+`404`) are written to the audit log. Bodies are JSON; unknown fields are refused.
+Notes and reasons are 3 to 2000 characters.
+
+| Method and path | Request | Response |
+|---|---|---|
+| `GET /v1/alerts` | Filters below | `{ notice, alerts: [alert], nextCursor }` |
+| `GET /v1/alerts/assignees` | | `{ officers: [{ officerId, name, role }] }`: who an alert here can go to |
+| `POST /v1/alerts/process-detections` | `{ detectionIds?: [uuid], up to 200 }` | `{ created: [alertId], skipped }`. For findings older than Module 4: new findings get an alert by themselves. Safe to repeat. Without IDs, takes up to 200 findings at a time |
+| `GET /v1/alerts/{alertId}` | | Alert plus `finding` (the whole detection object, or `null`), `transcriptId`, `evidence: [{ segmentId, channel, startMs, endMs }]`, `incidentIds` |
+| `GET /v1/alerts/{alertId}/evidence?context=0..10` | | `{ notice, alertId, callId, detectionId, evidence, context }`, in Module 3's shapes. **Opening it is recorded, and required before a decision** |
+| `GET /v1/alerts/{alertId}/history` | | `{ alertId, history: [entry] }`, oldest first |
+| `POST /v1/alerts/{alertId}/acknowledge` | | Alert. Assigns it to the officer if nobody has it |
+| `POST /v1/alerts/{alertId}/assign` | `{ officerId, note? }` | Alert |
+| `POST /v1/alerts/{alertId}/start-review` | | Alert |
+| `POST /v1/alerts/{alertId}/notes` | `{ note }` | Alert |
+| `POST /v1/alerts/{alertId}/escalate` | `{ reason }` | Alert |
+| `POST /v1/alerts/{alertId}/resolve` | `{ assessment: "confirmed" \| "unclear", reason }` | Alert |
+| `POST /v1/alerts/{alertId}/dismiss` | `{ reason }` | Alert, with assessment `false_alarm` |
+| `POST /v1/live-sessions/{callId}/help` | `{ eventId: uuid }` | `201` alert; `200` if this event already raised it. **Development stand-in**, see below |
+| `POST /v1/incidents` | `{ title, description, alertIds: [1 to 50], category?, severity?, assignedTo? }` | `201` incident detail |
+| `GET /v1/incidents` | Filters below | `{ incidents: [incident], nextCursor }`, newest first |
+| `GET /v1/incidents/{incidentId}` | | Incident plus `notice`, `alerts: [alert]`, `callIds`, `evidence: [{ detectionId, segmentId, channel, startMs, endMs }]` |
+| `GET /v1/incidents/{incidentId}/history` | | `{ incidentId, history: [entry] }` |
+| `POST /v1/incidents/{incidentId}/update` | Any of `{ title, description, category, severity }` | Incident detail |
+| `POST /v1/incidents/{incidentId}/alerts` | `{ alertIds: [1 to 50] }` | Incident detail. Linking twice changes nothing |
+| `POST /v1/incidents/{incidentId}/assign` | `{ officerId, note? }` | Incident detail |
+| `POST /v1/incidents/{incidentId}/notes` | `{ note }` | Incident detail; the note is in the history |
+| `POST /v1/incidents/{incidentId}/status` | `{ status: "in_progress" \| "resolved" \| "closed", reason? }` | Incident detail |
+
+**Filters and pages.** Alerts: `severity` and `status` (repeat for several), `category`,
+`source`, `callId`, `detectionId`, `assignedTo` (an officer ID, `me` or `none`),
+`prisonId` (only the officer's own; any other gives `403 other_prison`), `limit` (1 to
+200, default 50), `sort=newest` (default) or `urgent` (most severe, then newest).
+Incidents: `severity`, `status`, `category`, `alertId`, `assignedTo` (ID or `me`),
+`prisonId`, `limit`. Send `nextCursor` back as `cursor`, URL-encoded, with the same
+filters and sort.
+
+**The alert object:**
+
+```json
+{
+  "alertId": "uuid", "prisonId": "prison-a", "callId": "uuid",
+  "source": "ai", "detectionId": "uuid",
+  "category": "threat", "severity": "high", "startMs": 4000, "endMs": 7500,
+  "sourceAt": "…", "status": "resolved", "requiresHumanReview": false,
+  "assignedTo": "officer uuid or null", "assignedAt": "…", "acknowledgedAt": "…",
+  "reviewStartedAt": "…", "escalatedAt": null,
+  "closure": { "assessment": "confirmed", "reason": "…", "closedBy": "officer uuid", "closedAt": "…" },
+  "createdAt": "…", "updatedAt": "…"
+}
+```
+
+`closure` is `null` until the alert is closed. `sourceAt` is when the finding was stored
+or help was asked for; `startMs` is the place in the call. `category` is a detection
+category or `help_request`. `source` is `ai` or `help_button`; a help alert has no
+`detectionId`, `startMs`, `endMs` or `finding`. `confirmed` means an officer agrees the
+passage needs attention. **It is not a finding of guilt.**
+
+**The incident object:**
+
+```json
+{
+  "incidentId": "uuid", "prisonId": "prison-a", "title": "…", "description": "…",
+  "category": "threat", "severity": "high", "status": "open",
+  "assignedTo": "officer uuid", "createdBy": "officer uuid",
+  "closureReason": null, "resolvedAt": null, "closedAt": null,
+  "createdAt": "…", "updatedAt": "…"
+}
+```
+
+`category` may also be `help_request` or `other`. Left out, category and severity come from the most
+severe alert. An officer may change an incident's severity; an alert's always follows
+the rules in Module 3.
+
+**A history entry:**
+`{ historyId, action, actor, officerId, fromStatus, toStatus, note, detail, at }`.
+`officerId` is `null` when the system acted. Assignments are the entries with action
+`assigned`, with `detail.assignedFrom` and `detail.assignedTo`.
+
+**Alert lifecycle.** The database refuses any other change.
+
+| From | To | Who |
+|---|---|---|
+| `open` | `acknowledged` | Any officer, or only the assigned one if it has one |
+| `acknowledged` | `under_review` | The assigned officer |
+| `open`, `acknowledged`, `under_review` | `escalated` | The assigned officer, or a supervisor |
+| `escalated` | `under_review` | A supervisor, who then has the alert |
+| `under_review` | `resolved`, `dismissed` | The assigned officer, after opening the evidence |
+| `escalated` | `resolved`, `dismissed` | A supervisor, after opening the evidence |
+
+`resolved` and `dismissed` are final. There is no reopening (G4).
+
+**Incident lifecycle.** `open` → `in_progress` → `resolved` → `closed`. `open` and
+`in_progress` can also go straight to `resolved` or `closed`. A supervisor can take
+`resolved` back to `in_progress`. `closed` is final. `resolved`, `closed` and reopening
+need a `reason`.
+
+**Who may do what:**
+
+| Action | Monitor | Supervisor |
+|---|---|---|
+| Read alerts and incidents | Yes | Yes |
+| Assign an alert | To themselves, if nobody has it | To any active monitor or supervisor here. An escalated one only to a supervisor |
+| Add notes to an alert | Their own | Any |
+| Open an incident | Yes, for themselves | Yes, for anyone here |
+| Change, link, note, start or resolve an incident | Their own | Any |
+| Assign, close or reopen an incident | No | Yes |
+
+**Refusals** use the shape in [Errors](#errors):
+
+```json
+{ "detail": "This alert is open. Refresh and try again.", "code": "invalid_transition" }
+```
+
+| Status | `code` |
+|---|---|
+| `403` | `not_assigned`, `needs_supervisor`, `other_prison` |
+| `409` | `invalid_transition`, `alert_closed`, `incident_closed`, `already_assigned`, `alert_not_acknowledged`, `alert_dismissed`, `event_reused`, `call_ended` |
+| `422` | `evidence_not_reviewed`, `unknown_officer`, `needs_supervisor`, `unknown_alert`, `reason_required`, `too_many_alerts`; or FastAPI's list of invalid fields, without a `code` |
+
+`401` (not signed in), `404` and `503` have no `code`.
+
+**Example:**
+
+```text
+POST /v1/alerts/3f2a…/dismiss
+x-dev-officer: TEST-001
+{ "reason": "A figure of speech; the next line is a joke." }
+
+200 { "alertId": "3f2a…", "status": "dismissed", "closure": { "assessment": "false_alarm", … }, … }
+```
+
+**How it fits Module 3.** The detection worker raises the alert in the transaction that
+stores the finding, so there is one alert per finding. While the alert is not closed, it follows the
+finding if a later window raises the severity. Closing an alert as `confirmed` or
+`false_alarm` also records Module 3's own review (`concern` or `no_concern`) unless
+someone already did. `unclear` does not, because Module 3 has no such outcome: the
+finding stays `pending_review`. `POST /v1/detections/{id}/review` still works and does
+**not** close the alert. The dashboard should use the alert endpoints.
+
+**Help requests.** Implemented for the backend only. **No calling app exists.** When it
+does, it should send one `eventId` per press and repeat it on retry. The alert is
+`critical`, is marked `help_button`, and says only that help was asked for, also on a
+private call. Until devices can sign in (G7) a development officer stands in for the
+device, and the endpoint gives `503` outside development.
+
 ---
 
 ## 3. WebSocket events (implemented)
@@ -193,7 +345,8 @@ WS /v1/live/events?after=<eventId>
 3. A browser's `Origin` must equal `DASHBOARD_ORIGIN`. Refusals close with `1008`.
    After `WS_MAX_MINUTES` the server closes with `4001`: get a new ticket.
 
-Every stored event has `type`, `eventId`, `callId` and `at`, plus the fields below.
+Every stored event has `type`, `eventId` and `at`, plus the fields below. All but
+incident events have `callId`.
 Events of other prisons are never sent. Reconnect with `?after=<last eventId>` to
 receive what was missed.
 
@@ -207,7 +360,24 @@ receive what was missed.
 | `transcript.final` | `segmentId`, `channel`, `startMs`, `endMs`; on the WebSocket also `text`, `language` | Yes |
 | `transcript.gap` | `channel`, `startMs`, `endMs`, `reason` | Yes |
 | `transcript.partial` | `callId`, `channel`, `startMs`, `text`. No `eventId`; may still change | No |
+| `alert.created` | The alert fields below | Yes |
+| `alert.assigned`, `alert.acknowledged`, `alert.escalated` | `change` and the alert fields | Yes |
+| `alert.updated` | `change`: `review_started`, `resolved`, `dismissed` or `severity_raised`; and the alert fields | Yes |
+| `incident.created`, `incident.status_changed` | `change` and the incident fields below | Yes |
+| `incident.updated` | `change`: `updated`, `alert_linked` or `assigned`; and the incident fields | Yes |
 | `ping` | | After 10 s of quiet |
+
+Alert fields: `alertId`, `callId`, `detectionId`, `source`, `category`, `severity`,
+`startMs`, `status`, `assignedTo`. Incident fields: `incidentId`, `category`, `severity`,
+`status`, `assignedTo`. They never carry names, notes, reasons, titles or transcript
+words. Notes send no event. Alert and incident events are not in
+`GET /v1/live-sessions/{callId}/events`.
+
+```json
+{ "type": "alert.created", "eventId": 5813, "at": "…", "alertId": "uuid", "callId": "uuid",
+  "detectionId": "uuid", "source": "ai", "category": "threat", "severity": "high",
+  "startMs": 4000, "status": "open", "assignedTo": null }
+```
 
 Clients must ignore types they do not know.
 
@@ -215,40 +385,26 @@ Clients must ignore types they do not know.
 `/v1/live/events`, not `/v1/events`; sign-in is a one-use ticket, not a cookie; events
 come from PostgreSQL, not Redis Streams; `transcript.final` is the specification's
 `segment.final`, `transcript.partial` its `caption.interim`, and `transcript.gap` its
-`call.gap`. **`alert.created`, `alert.updated` and `system.health` are not sent yet.**
+`call.gap`. **`system.health` is not sent yet.**
 
 ---
 
 ## 4. Planned contracts (not built)
 
-### Module 4: alerts (consumes detections)
+### Module 4: what is left
 
-`PROPOSED`, from the specification's alert schema, adapted to the detection data that
-exists:
+Alerts and incidents are [implemented](#module-4-alerts-and-incidents). They follow the
+Module 4 brief, which differs from the specification. **The team should confirm these:**
 
-- An alert is created **from a detection**, by the Module 4 code, never by the model.
-  Keep `detectionId` on the alert so evidence and review history stay linked.
-- `alertId`: `uuid`.
-- `severity`: the four values above, copied from the detection.
-- `state`: `new`, `acknowledged`, `in_review`, `escalated`, `closed` (specification).
-- `outcome` when closed: `confirmed`, `false_alarm`, `unclear` (specification).
-- Events, sent on `/v1/live/events` with an `eventId`:
-  - `alert.created { alertId, detectionId, callId, category, severity, startMs }`
-  - `alert.updated { alertId, state, assignedTo }`
-- Endpoints (specification): `GET /v1/alerts`, `POST /v1/alerts/{id}/acknowledge`,
-  `/playback`, `/close`, `/escalate`.
-- Open decisions before building: G3 (automatic actions have no officer), G4
-  (reopening), G5 (play before acknowledging), G6 (help-button alerts), G9 (blind
-  samples and invalid output), G17 (who is on duty), G21 (reliable events). See
-  `VIGILVOICE_DOCS/PROJECT_STATUS.md`.
-- **To decide:** whether `POST /v1/detections/{id}/review` stays once alerts exist,
-  or the alert workflow replaces it.
+| Specification | Built |
+|---|---|
+| States `new`, `in_review`, `closed` | `open`, `under_review`, and `resolved` or `dismissed` |
+| No separate incident: an alert is the incident | An incident entity that groups alerts |
+| Play the audio before closing | Open the transcript evidence before closing. Audio playback does not exist (M1-12) |
+| Escalates by itself when nobody acknowledges in time | **Not built.** Needs the team's answer on who is on duty (G17) |
+| Reopen a closed alert | **Not built** (G4). An incident can be reopened before it is closed |
 
-### Incidents
-
-The specification has **no separate incident entity**: an alert's lifecycle
-(`VIGILVOICE_DOCS/04_MODULE_4_ALERT_INCIDENT/INCIDENT_LIFECYCLE.md`) is the incident.
-An `incidentId` should not be introduced without a team decision.
+Also not built: blind samples and windows whose AI output was invalid (G9).
 
 ### Module 5: dashboard (displays)
 

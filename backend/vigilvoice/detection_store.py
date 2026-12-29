@@ -16,10 +16,11 @@ from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import audit
+from .alerts import CLOSED, EVENTS, follow_finding, raise_alert
 from .config import Settings
 from .db import Sessions, transaction
 from .detection import SEVERITIES, Analysis, Checked, Classifier, Gap, Line, Reply, Window
-from .models import (Call, Detection, DetectionEvidence, DetectionJob, LiveEvent, Transcript,
+from .models import (Alert, Call, Detection, DetectionEvidence, DetectionJob, LiveEvent, Transcript,
                      TranscriptSegment)
 from .records import lock
 
@@ -223,6 +224,8 @@ class WorkerDetections:
             row = await self._owned(s, job, owner)
             if row is None:
                 return 0
+            if analysis.findings:  # each may raise an alert: events before the audit log
+                await lock(s, EVENTS, job.prison_id)
             new = 0
             for finding in analysis.findings:
                 new += await self._store(s, row, finding)
@@ -251,6 +254,9 @@ class WorkerDetections:
             select(Detection).where(
                 Detection.call_id == job.call_id, Detection.category == f.category,
                 Detection.status == "pending_review",
+                # An alert closed as unclear is over: what comes later is a new finding.
+                ~select(Alert.id).where(Alert.detection_id == Detection.id,
+                                        Alert.status.in_(CLOSED)).exists(),
                 Detection.start_ms <= f.end_ms + merge, Detection.end_ms >= f.start_ms - merge)
             .order_by(Detection.created_at).limit(1).with_for_update())
         if same is None:
@@ -269,6 +275,7 @@ class WorkerDetections:
                                {"detectionId": str(found.id), "category": f.category,
                                 "severity": f.severity, "jobId": job.id,
                                 "model": job.model_name, "promptVersion": job.prompt_version})
+            await raise_alert(s, found, ACTOR)  # Module 4: asks a person to look
             return 1
         added = await self._evidence(s, job, same, f)
         raised = SEVERITIES.index(f.severity) > SEVERITIES.index(same.severity)
@@ -290,6 +297,7 @@ class WorkerDetections:
                                 "evidenceAdded": added,
                                 "severity": same.severity if raised else "",
                                 "severityBefore": before if raised else ""})
+        await follow_finding(s, same, ACTOR)
         return 0
 
     async def _evidence(self, s: AsyncSession, job: DetectionJob, found: Detection,

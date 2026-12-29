@@ -49,7 +49,7 @@ be missed, while most calls are ordinary family conversations.
 | 1. Recorded audio analysis | Upload, checks, conversion, transcript storage and reading | Partly built. **Recordings are not yet sent to Gemini**; no search or playback |
 | 2. Live monitoring and transcription | LiveKit calls, each side captured separately, Gemini live transcription, events | Backend partly built and tested with synthetic speech. **Not complete** |
 | 3. AI threat detection | Analysis of transcripts into evidence-backed findings for review | Backend built and tested on invented text. Not real-world accuracy |
-| 4. Alerts and incidents | Alert queue, acknowledge, escalate, close | Not started |
+| 4. Alerts and incidents | Alert queue, assignment, review, escalation, incidents | Backend built and tested with a fake model. No timed escalation; no real sign-in |
 | 5. Officer dashboard | Screens, reports, analytics | Not started |
 
 Details: [PROJECT_STATUS.md](PROJECT_STATUS.md).
@@ -112,7 +112,7 @@ Copy-Item ..\deploy\.env.example ..\deploy\.env  # Docker settings
 ```powershell
 docker compose -f ..\deploy\compose.yaml up -d --wait   # vigilvoice-pg on 127.0.0.1:5433, vigilvoice-livekit on 7880-7882
 .\.venv\Scripts\python -m vigilvoice.setup_db           # creates the two app roles
-.\.venv\Scripts\python -m alembic upgrade head          # migrations 0001 to 0007
+.\.venv\Scripts\python -m alembic upgrade head          # migrations 0001 to 0008
 .\.venv\Scripts\python -m vigilvoice.setup_db --dev-officer TEST-001 --prison prison-a
 ```
 

@@ -51,12 +51,12 @@ row-level security, the audit log, database migrations, and the severity rules.
 
 ## Database migrations
 
-- Migrations live in `backend/migrations/versions/`, numbered `0001` to `0007` so far.
-- **Claim the next number with the team before writing one.** `PROPOSED`: `0008` is
-  reserved for Module 4 (alerts). Anyone else asks first.
+- Migrations live in `backend/migrations/versions/`, numbered `0001` to `0008` so far.
+- **Claim the next number with the team before writing one.** `0008` is
+  Module 4 (alerts and incidents).
 - Never edit a migration that is already on `main`. Add a new one.
 - Each migration needs an upgrade, a downgrade (or a downgrade that refuses safely,
-  as `0006` and `0007` do), and a test.
+  as `0006` to `0008` do), and a test.
 - Give new tables row-level security by `prison_id`, and grant the API and worker
   roles only what they need.
 

@@ -64,9 +64,12 @@ class Feed:
                                         .order_by(LiveEvent.seq).limit(BATCH)))
             opened: set[str] = set()
             for row in rows:
-                call_id = str(row.call_id)
                 message = {**row.payload, "type": row.type, "eventId": row.seq,
-                           "callId": call_id, "at": row.created_at.isoformat()}
+                           "at": row.created_at.isoformat()}
+                if row.call_id is None:  # an alert or incident: the payload says which call
+                    messages.append(message)
+                    continue
+                message["callId"] = call_id = str(row.call_id)
                 if row.type == "transcript.final":
                     segment = await s.get(TranscriptSegment, int(row.payload["segmentId"]))
                     if segment is not None:

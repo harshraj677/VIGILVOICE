@@ -44,13 +44,13 @@ was not found.
 
 | Built and tested | Remaining |
 |---|---|
-| Detection worker with PostgreSQL job leases, live windows (last 40 lines) and whole-call analysis | `alert.created` and the alert workflow (Module 4) |
+| Detection worker with PostgreSQL job leases, live windows (last 40 lines) and whole-call analysis | |
 | Gemini `gemini-3.5-flash-lite` with a strict JSON schema; every reply validated with Pydantic | A warning when rejected quotes rise (M3-09) |
 | Seven categories: threat, abuse, coercion, planned violence, escape, prohibited activity, distress | Scripted and recorded test calls with consenting speakers (M3-10, M3-11, M3-13) |
 | **Evidence validation**: each quote must occur, as whole words, in the line it cites (Kannada, Hindi, English) | Expected times in the test set (M3-14) |
 | **Severity** low, medium, high, critical from fixed rules; capped at medium when uncertain or words are missing (except distress) | Ten unbroken repeats of the demo pair (M3-18) |
 | Migration `0007`: jobs only for monitored calls (database trigger), **row-level security by prison**, column-level grants | The real model on live windows during a call |
-| **Officer review**: once per finding, own prison only, audited; it starts nothing | Decision on whether review moves into Module 4 alerts |
+| **Officer review**: once per finding, own prison only, audited; it starts nothing | The team to confirm: closing an alert also records this review |
 
 **Synthetic evaluation, not real-world accuracy:** 25 invented, typed conversations
 (15 concerning, 9 harmless, 1 with missing words). First run: 24 of 25 matched their
@@ -66,14 +66,39 @@ a Hindi-English threat to a witness's family that the model called coercion. Res
 Migration `0007` was reviewed, and applied to the original developer's development
 database after a verified backup. It changed no existing rows.
 
-## Modules 04 and 05, calling app
+## Module 04: alerts and incidents
+
+| Built and tested | Remaining |
+|---|---|
+| **One alert for each new finding**, in the transaction that stores it; a repeat never makes a second | A run with real Gemini findings: tests use the real worker with a fake model |
+| Lifecycle `open`, `acknowledged`, `under_review`, `escalated`, `resolved`, `dismissed`, enforced by the API and by a database trigger | Escalation by itself when nobody acknowledges in time (M4-05, G17) |
+| Assignment, notes, evidence that must be opened before deciding, full history | Playing the audio before closing: there is no playback (M1-12) |
+| Incidents from one or more alerts: details, assignment, notes, status, history | Reopening an alert (G4) |
+| Eight alert and incident events on the existing WebSocket feed, by prison, without words or notes | A dashboard to show them (Module 5) |
+| Help-request endpoint, marked apart from AI findings | A calling app to press the button, and device sign-in (G7) |
+| Migration `0008`: row-level security by prison, column-level grants, nothing can be deleted by the app roles; refused access is audited (G12, Module 4 only) | Real officer sign-in (G7). **Not production security** |
+
+It follows the Module 4 brief, which differs from the specification in state names and in
+having incidents. The differences for the team to confirm are in
+[API_CONTRACTS.md](API_CONTRACTS.md#module-4-what-is-left).
+
+Changes outside Module 4: the detection worker raises alerts and starts a new finding
+once an alert on the old one is closed; `live_events.call_id` may be null; and the live worker
+takes the event lock before the audit lock when it starts a transcript, as the rest of the code does, to
+avoid a deadlock.
+
+## Module 05, calling app
 
 Not started. Planned interfaces: [API_CONTRACTS.md](API_CONTRACTS.md#4-planned-contracts-not-built).
 
 ## Test status
 
-From the latest checkpoint, 29 December 2026, on the original developer's laptop. Not
-re-run for this publication.
+**With Module 4, 29 December 2026, on a teammate's Mac (macOS, Python 3.13):** **430 passed,
+0 failed, 11 skipped** (the real-Google tests, not run). Of these, 61 are Module 4 tests.
+`mypy --strict` found no issues in 66 files. The files were run in groups, some at the same time. The three
+timing tests below passed there.
+
+The earlier checkpoint, 29 December 2026, on the original developer's laptop:
 
 | Check | Result |
 |---|---|

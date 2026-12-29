@@ -11,6 +11,8 @@ from pydantic import BaseModel
 from starlette.datastructures import UploadFile
 from starlette.middleware.base import RequestResponseEndpoint
 
+from .alert_api import help_router
+from .alert_api import router as alert_router
 from .auth import Officer, require_uploader
 from .body_limit import BodyLimit
 from .config import Settings
@@ -18,6 +20,7 @@ from .db import API_ROLE, make_app_engine, make_sessions, verify
 from .errors import ApiError
 from .detection_api import calls_router as detection_calls_router
 from .detection_api import router as detection_router
+from .incident_api import router as incident_router
 from .live import ApiLive
 from .live_api import general as live_general_router
 from .live_api import router as live_router
@@ -100,11 +103,15 @@ def create_app(settings: Settings | None = None, queue: JobQueue | None = None,
     app.include_router(live_general_router)
     app.include_router(detection_router)
     app.include_router(detection_calls_router)
+    app.include_router(alert_router)
+    app.include_router(help_router)
+    app.include_router(incident_router)
 
     @app.middleware("http")
     async def no_store(request: Request, call_next: RequestResponseEndpoint) -> Response:
         response = await call_next(request)
-        if "/transcript" in request.url.path or request.url.path.startswith("/v1/live"):  # evidence is never cached
+        if "/transcript" in request.url.path or request.url.path.startswith(
+                ("/v1/live", "/v1/alerts", "/v1/incidents")):  # evidence is never cached
             response.headers["Cache-Control"] = "no-store"
         return response
 

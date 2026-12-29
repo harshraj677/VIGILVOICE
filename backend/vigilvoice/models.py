@@ -298,7 +298,7 @@ class LiveEvent(Base):
                       Index("live_events_call_id_seq_idx", "call_id", "seq"))
     seq: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     prison_id: Mapped[str]
-    call_id: Mapped[uuid.UUID]
+    call_id: Mapped[uuid.UUID | None]  # none: an alert or incident event
     type: Mapped[str]
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
@@ -485,4 +485,140 @@ class DetectionEvidence(Base):
     end_ms: Mapped[int]
     lang: Mapped[str | None]
     timing: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+def _officer_fk(table: str, column: str) -> ForeignKeyConstraint:
+    return ForeignKeyConstraint([column, "prison_id"], ["officers.id", "officers.prison_id"],
+                                name=f"{table}_{column}_fkey")
+
+
+class Alert(Base):
+    """Asks a person to look at one finding, or one help request. Never proof.
+    Checks, triggers and policies are in migration 0008."""
+
+    __tablename__ = "alerts"
+    __table_args__ = (
+        UniqueConstraint("id", "prison_id", name="alerts_id_prison_key"),
+        UniqueConstraint("detection_id", name="alerts_detection_key"),
+        UniqueConstraint("prison_id", "source_event_id", name="alerts_source_event_key"),
+        ForeignKeyConstraint(["detection_id", "prison_id"],
+                             ["detections.id", "detections.prison_id"],
+                             name="alerts_detection_fkey"),
+        ForeignKeyConstraint(["call_id", "prison_id"], ["calls.id", "calls.prison_id"],
+                             name="alerts_call_fkey"),
+        _officer_fk("alerts", "assigned_to"), _officer_fk("alerts", "closed_by"),
+        Index("alerts_prison_created_idx", "prison_id", "created_at"),
+        Index("alerts_prison_status_idx", "prison_id", "status"),
+        Index("alerts_assigned_to_idx", "assigned_to"),
+        Index("alerts_call_id_idx", "call_id"))
+    id: Mapped[uuid.UUID] = uuid_pk()
+    prison_id: Mapped[str]
+    source: Mapped[str]  # ai or help_button
+    detection_id: Mapped[uuid.UUID | None]
+    source_event_id: Mapped[uuid.UUID | None]  # one press of a help button
+    call_id: Mapped[uuid.UUID]
+    category: Mapped[str]
+    severity: Mapped[str]
+    start_ms: Mapped[int | None]
+    end_ms: Mapped[int | None]
+    source_at: Mapped[datetime]  # when the finding was made, or help was asked for
+    status: Mapped[str] = mapped_column(server_default=sql_text("'open'"))
+    assigned_to: Mapped[uuid.UUID | None]
+    assigned_at: Mapped[datetime | None]
+    acknowledged_at: Mapped[datetime | None]
+    review_started_at: Mapped[datetime | None]
+    escalated_at: Mapped[datetime | None]
+    closed_at: Mapped[datetime | None]
+    closed_by: Mapped[uuid.UUID | None]
+    assessment: Mapped[str | None]
+    closure_reason: Mapped[str | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class AlertHistory(Base):
+    """Append-only: the app roles may add rows, never change them."""
+
+    __tablename__ = "alert_history"
+    __table_args__ = (
+        ForeignKeyConstraint(["alert_id", "prison_id"], ["alerts.id", "alerts.prison_id"],
+                             name="alert_history_alert_id_fkey"),
+        _officer_fk("alert_history", "officer_id"),
+        Index("alert_history_alert_id_idx", "alert_id", "id"))
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    alert_id: Mapped[uuid.UUID]
+    prison_id: Mapped[str]
+    actor: Mapped[str]
+    officer_id: Mapped[uuid.UUID | None]  # none: the system acted
+    action: Mapped[str]
+    from_status: Mapped[str | None]
+    to_status: Mapped[str | None]
+    note: Mapped[str | None]
+    detail: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Incident(Base):
+    """Opened by an officer from alerts a person has already taken up."""
+
+    __tablename__ = "incidents"
+    __table_args__ = (
+        UniqueConstraint("id", "prison_id", name="incidents_id_prison_key"),
+        _officer_fk("incidents", "assigned_to"), _officer_fk("incidents", "created_by"),
+        Index("incidents_prison_created_idx", "prison_id", "created_at"),
+        Index("incidents_prison_status_idx", "prison_id", "status"),
+        Index("incidents_assigned_to_idx", "assigned_to"))
+    id: Mapped[uuid.UUID] = uuid_pk()
+    prison_id: Mapped[str]
+    title: Mapped[str]
+    description: Mapped[str]
+    category: Mapped[str]
+    severity: Mapped[str]
+    status: Mapped[str] = mapped_column(server_default=sql_text("'open'"))
+    assigned_to: Mapped[uuid.UUID]
+    created_by: Mapped[uuid.UUID]
+    closure_reason: Mapped[str | None]
+    resolved_at: Mapped[datetime | None]
+    closed_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class IncidentAlert(Base):
+    __tablename__ = "incident_alerts"
+    __table_args__ = (
+        PrimaryKeyConstraint("incident_id", "alert_id"),
+        ForeignKeyConstraint(["incident_id", "prison_id"],
+                             ["incidents.id", "incidents.prison_id"],
+                             name="incident_alerts_incident_fkey"),
+        ForeignKeyConstraint(["alert_id", "prison_id"], ["alerts.id", "alerts.prison_id"],
+                             name="incident_alerts_alert_fkey"),
+        _officer_fk("incident_alerts", "linked_by"),
+        Index("incident_alerts_alert_id_idx", "alert_id"))
+    incident_id: Mapped[uuid.UUID]
+    alert_id: Mapped[uuid.UUID]
+    prison_id: Mapped[str]
+    linked_by: Mapped[uuid.UUID]
+    linked_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class IncidentHistory(Base):
+    __tablename__ = "incident_history"
+    __table_args__ = (
+        ForeignKeyConstraint(["incident_id", "prison_id"],
+                             ["incidents.id", "incidents.prison_id"],
+                             name="incident_history_incident_id_fkey"),
+        _officer_fk("incident_history", "officer_id"),
+        Index("incident_history_incident_id_idx", "incident_id", "id"))
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    incident_id: Mapped[uuid.UUID]
+    prison_id: Mapped[str]
+    actor: Mapped[str]
+    officer_id: Mapped[uuid.UUID | None]
+    action: Mapped[str]
+    from_status: Mapped[str | None]
+    to_status: Mapped[str | None]
+    note: Mapped[str | None]
+    detail: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())

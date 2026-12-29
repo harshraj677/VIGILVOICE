@@ -53,6 +53,10 @@ async def require_monitor(request: Request) -> Officer:
     return await _officer(request, "Your role cannot monitor calls.")
 
 
+async def require_alerts(request: Request) -> Officer:
+    return await _officer(request, "Your role cannot manage alerts.")
+
+
 async def _officer(request: HTTPConnection, denied: str) -> Officer:
     """Monitors and supervisors. Both actions allow the same roles."""
     settings = request.app.state.settings

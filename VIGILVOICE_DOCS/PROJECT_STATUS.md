@@ -48,7 +48,7 @@ Stages are defined in [Development roadmap](10_TEAM_PROJECT_MANAGEMENT/DEVELOPME
 | 1 | FastAPI, database, login, roles, audit log | Partly built. See below. No login |
 | 2 | Upload, transcription, transcript viewer, player | Upload, preparation, transcript storage and reading built. No Gemini, search, playback or screens |
 | 3 | Detection | Backend built: jobs, findings, evidence, review, API. Tested with the real model on invented text. M3-10 to M3-13 (scripted calls with people) not done |
-| 4 | Alerts | Not started |
+| 4 | Alerts | Backend built and tested with a fake model, 29 December: see [the summary](../PROJECT_STATUS.md#module-04-alerts-and-incidents). No timed escalation, playback rule or reopening |
 | 5 | Live calls | Backend built and tested with real speech-to-text. No recording, notice audio, phone line, browser client or call page. T4 to T6 not run |
 | 6, 7 | Dashboard, app | Not started |
 
