@@ -34,6 +34,10 @@ export interface Finding {
   explanation: string; innocentReading: string | null; startMs: number | null; endMs: number | null;
   channels: string[]; languages: string[]; certainty: string; specificity: string; immediacy: string;
   transcriptIncomplete: boolean; timesSeen: number;
+  /** Null when no words in the transcript support a harmless reading, or, in older findings, when none was given. */
+  innocentReadingSupported?: boolean;
+  interpretation?: string | null; indicators?: string[]; spokenLanguage?: string | null; scripts?: string[];
+  foundBy?: "model" | "rules"; reviewPriority?: "immediate" | "high" | "standard" | "routine";
   model: { provider: string; name: string; promptVersion: string };
   status: "pending_review" | "reviewed";
   review: { outcome: "concern" | "no_concern"; reviewedBy: string; reviewedAt: string | null; note: string | null } | null;
@@ -48,7 +52,11 @@ export interface ContextLine {
   segmentId: string; index: number; channel: string | null; startMs: number; endMs: number;
   text: string; language: string | null; timing: "provider" | "estimated"; quoted: boolean;
 }
-export interface Evidence { notice: string; evidence: Quote[]; context: ContextLine[] }
+export interface Mark { segmentId: string; quote: string }
+export interface Evidence {
+  notice: string; evidence: Quote[]; context: ContextLine[];
+  indicatorEvidence?: { indicators: (Mark & { kind: string; source: "model" | "rules" })[]; innocentEvidence: Mark | null } | null;
+}
 export interface HistoryEntry {
   historyId: string; action: string; actor: string; officerId: string | null;
   fromStatus: string | null; toStatus: string | null; note: string | null;
@@ -86,6 +94,7 @@ export interface LiveHealth { captureAvailable: boolean; workers: number; lastHe
 
 export interface TranscriptStatus {
   callId: string; callStatus: string; currentVersion: number | null;
+  failureReason: string | null; waitingReason: string | null;
   transcription: { status: string; version: number; errorCode: string | null; waitingToRetry: boolean } | null;
 }
 export interface Transcript {

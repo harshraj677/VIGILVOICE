@@ -19,6 +19,8 @@ from sqlalchemy.exc import ArgumentError
 from .config import Settings
 from .db import API_ROLE, WORKER_ROLE, make_engine
 from .livekit_service import check_origin, check_url, configured
+from .providers import Task, chosen, model_of, usable
+from .providers import configured as set_up
 
 VERSIONS = Path(__file__).parent.parent / "migrations" / "versions"
 EXAMPLE = "CHANGE_ME"
@@ -56,20 +58,29 @@ def worker_problems(cfg: Settings) -> list[str]:
     return _database("WORKER_DATABASE_URL", cfg.worker_database_url, WORKER_ROLE)
 
 
+def missing(cfg: Settings, provider: str, task: Task) -> str:
+    """Which setting to look at. Never its value."""
+    switch = "DETECTION_ENABLED" if task == "detection" else f"{provider}_{task.upper()}_ENABLED"
+    on = getattr(cfg, switch.lower())
+    return f"{switch} is off." if not on else f"{provider}_API_KEY is empty."
+
+
 def notes(cfg: Settings) -> list[str]:
     found = []
-    key = cfg.gemini_api_key.get_secret_value()
     if not configured(cfg):
         found.append("LiveKit is not set up: no live calls.")
     if not cfg.dashboard_origin:
         found.append("DASHBOARD_ORIGIN is empty: no browser can use live updates.")
-    for name, on in (("GEMINI_LIVE_ENABLED", cfg.gemini_live_enabled),
-                     ("DETECTION_ENABLED", cfg.detection_enabled),
-                     ("GEMINI_FILE_ENABLED", getattr(cfg, "gemini_file_enabled", None))):
-        if on and not key:
-            found.append(f"{name} is on but GEMINI_API_KEY is empty.")
-        elif on is False:
-            found.append(f"{name} is off.")
+    tasks: tuple[tuple[Task, str], ...] = (
+        ("live", "Live transcription"), ("file", "Transcription of recordings"),
+        ("detection", "Threat detection"))
+    for task, what in tasks:
+        names, first = usable(cfg, task), chosen(cfg, task)
+        if not set_up(cfg, first, task):
+            found.append(f"{what}: {first} is not set up. {missing(cfg, first, task)}")
+        if names:
+            found.append(f"{what}: " + ", then ".join(
+                f"{n} ({model_of(cfg, task, n)})" for n in names) + ".")
     if shutil.which(cfg.ffmpeg_path) is None:
         found.append("ffmpeg was not found: recordings cannot be converted.")
     if cfg.dev_auth:

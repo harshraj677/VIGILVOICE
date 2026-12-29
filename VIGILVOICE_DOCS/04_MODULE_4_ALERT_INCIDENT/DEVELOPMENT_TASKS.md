@@ -17,6 +17,8 @@
 - [x] M4-08 Log refused access, [G12](../PROJECT_STATUS.md#known-gaps-in-the-specification)
 - [x] M4-09 Script that checks the audit chain
 
+- [x] Findings from Sarvam raise alerts the same way; nothing in this module changed (`test_sarvam.py`)
+
 ## Tests
 
 - [ ] M4-10 T8: closing without playing is refused

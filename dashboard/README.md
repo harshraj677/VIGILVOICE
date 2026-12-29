@@ -29,6 +29,8 @@ npm run build && npm start     # the built files, as they would be deployed
 ```
 
 Open `http://localhost:3000`, not `127.0.0.1`: the backend compares the address exactly.
+`npm run dev` also prints the address of Next.js itself, port 3001 (`NEXT_PORT`). That one is
+internal, has no `/v1`, and sends a page opened there to port 3000.
 
 | Setting | Default | Meaning |
 |---|---|---|

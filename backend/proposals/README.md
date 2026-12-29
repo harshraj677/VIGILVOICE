@@ -4,7 +4,7 @@
 
 | File | Changes | Who approves |
 |---|---|---|
-| `dashboard_access.py` | Migration `0012`, after `0008`: the audit log viewer and closing accounts. Until then, those two screens say what is missing | Shared backend |
+| `dashboard_access.py` | Migration `0012`, after `0014`: the audit log viewer and closing accounts. Until then, those two screens say what is missing | Shared backend |
 | `4_sign_out_ends_feed.patch` | Live updates end within 30 seconds after an officer's last session ends | Module 02 |
 | `5_quiet_session_close.patch` | When Google closes a quiet session, only that session is replaced. Today transcription stops for **every** call for 10 minutes | Module 02 |
 
@@ -20,7 +20,7 @@ cp backend/proposals/dashboard_access.py backend/migrations/versions/0012_dashbo
 
 ## Existing development databases
 
-The order is `0001` to `0007`, `0009` to `0011`, then `0008`. Stop VIGILVOICE and back up first.
+The order is `0001` to `0007`, `0009` to `0011`, then `0008`, `0013` and `0014`. Stop VIGILVOICE and back up first.
 
 - **From `main`:** `python -m alembic upgrade head`.
 - **From Module 04 before it took in `main`** (`0008`, no sign-in tables): run `python -m alembic downgrade 0007`

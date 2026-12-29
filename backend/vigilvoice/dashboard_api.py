@@ -37,6 +37,7 @@ from .live import ApiLive, monitoring
 from .models import (Alert, ApprovedContact, Call, Inmate, LiveSession, Transcript,
                      TranscriptSegment)
 from .models import Officer as OfficerRow
+from .providers import model_of, switched_on
 
 log = logging.getLogger(__name__)
 ZONE = "Asia/Kolkata"
@@ -654,9 +655,12 @@ async def settings(request: Request,
         "settings": {
             "environment": cfg.app_env, "developmentSignIn": cfg.dev_auth,
             "passwordSignIn": hasattr(auth, "signed_in"),
-            "recordedTranscription": getattr(cfg, "gemini_file_enabled", None),
-            "liveTranscription": cfg.gemini_live_enabled, "liveModel": cfg.gemini_live_model,
-            "detection": cfg.detection_enabled, "detectionModel": cfg.detection_model,
+            "recordedTranscription": switched_on(cfg, "file"),
+            "recordedModel": model_of(cfg, "file"),
+            "liveTranscription": switched_on(cfg, "live"), "liveModel": model_of(cfg, "live"),
+            "detection": switched_on(cfg, "detection"),
+            "detectionModel": model_of(cfg, "detection"),
+            "fallbackProvider": cfg.ai_fallback_provider or None,
             "maxUploadMb": cfg.max_upload_bytes // (1024 * 1024),
             "maxCallMinutes": cfg.live_max_minutes,
             "sessionIdleMinutes": getattr(cfg, "session_idle_minutes", None)},
@@ -833,21 +837,21 @@ async def health(request: Request, officer: Officer = allow(*ANYONE)) -> dict[st
                     else "No heartbeat, and no work in the last 5 minutes.")
         return service(name, state, f"{said} {more}".strip(), at)
 
-    file_on = getattr(cfg, "gemini_file_enabled", None)
+    file_on = switched_on(cfg, "file")
     waiting = f"{w['uploads']} waiting." if w["uploads"] else "None waiting."
     if not file_on:
-        upload = service("Upload worker", "offline" if file_on is False else "unknown",
-                         f"Transcription of recordings is {'switched off' if file_on is False else 'not part of this version'}. {waiting}",
+        upload = service("Upload worker", "offline",
+                         f"Transcription of recordings is switched off. {waiting}",
                          w["upload_at"])
     else:
         upload = worker("Upload worker", "upload", w["upload_at"], 0, w["upload_failed"], waiting)
-    if not cfg.detection_enabled:
+    if not switched_on(cfg, "detection"):
         detection = service("Detection worker", "offline", "Switched off in the settings.",
                             w["detected_at"])
     else:
         detection = worker("Detection worker", "detection", w["detected_at"], w["overdue"],
                            w["detect_failed"])
-    if not cfg.gemini_live_enabled:
+    if not switched_on(cfg, "live"):
         speech = service("Live transcription", "offline", "Switched off in the settings.",
                          w["stream_at"])
     elif w["stream_failed"] or w["stream_ok"]:

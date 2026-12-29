@@ -1,5 +1,6 @@
 """Reading transcripts. Monitors and supervisors, their own prison only."""
 
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -8,9 +9,13 @@ from sqlalchemy import func, select
 
 from . import audit
 from .auth import Officer, require_reader
+from .config import Settings
 from .db import transaction
 from .errors import ApiError
+from .providers import usable
+from .heartbeat import latest, problem
 from .models import Call, Transcript, TranscriptSegment
+from .records import WAITING
 from .transcripts import OPEN, SHOWN, ApiTranscripts
 
 router = APIRouter(prefix="/v1/recordings/{call_id}/transcript")
@@ -20,6 +25,17 @@ NOT_FOUND = "Not found"
 
 def unavailable() -> ApiError:
     return ApiError(503, "The service is unavailable. Try again.")
+
+
+def waiting_reason(cfg: Settings) -> str | None:
+    """Why no worker will take a waiting recording now. None: one is at work, so the
+    recording only waits for its turn or its next try."""
+    beat = latest(cfg.state_path, "upload", cfg.worker_stale_s)
+    if beat is not None and beat.alive(datetime.now(UTC), cfg.worker_stale_s):
+        return None
+    if not usable(cfg, "file"):
+        return "transcription_off"
+    return problem(cfg.state_path, "upload") or "worker_not_running"
 
 
 @router.get("/status")
@@ -32,8 +48,11 @@ async def status(call_id: UUID, request: Request,
         raise unavailable() from None
     if found is None:
         raise ApiError(404, NOT_FOUND)
-    call_status, run, current = found
-    return {"callId": str(call_id), "callStatus": call_status, "currentVersion": current,
+    call, run, current = found
+    waits = call.source == "upload" and call.status in WAITING
+    return {"callId": str(call_id), "callStatus": call.status, "currentVersion": current,
+            "failureReason": call.failure_reason,
+            "waitingReason": waiting_reason(request.app.state.settings) if waits else None,
             "transcription": None if run is None else {
                 "status": run.status, "version": run.version, "errorCode": run.error_code,
                 "waitingToRetry": run.status in OPEN and run.failures > 0}}

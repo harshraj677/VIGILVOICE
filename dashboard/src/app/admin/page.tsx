@@ -86,7 +86,7 @@ function Settings() {
     <div className="grid items-start gap-4 lg:grid-cols-2">
       <Panel title="How the system is set up" note="Read only. An operator changes these on the server.">
         {got.error ? <ErrorNote error={got.error} retry={got.reload} /> : !s ? <Loading rows={3} /> : <Facts items={[["Environment", words(String(s.environment))], ["Password sign-in", yes(s.passwordSignIn)], ["Development sign-in", yes(s.developmentSignIn)], ["Signed out when idle for", s.sessionIdleMinutes === null ? "Not part of this version" : `${s.sessionIdleMinutes} min`],
-          ["Transcription of recordings", yes(s.recordedTranscription)], ["Live transcription", yes(s.liveTranscription)], ["Live speech model", String(s.liveModel)], ["AI detection", yes(s.detection)], ["Detection model", String(s.detectionModel)], ["Largest upload", `${s.maxUploadMb} MB`], ["Longest call", `${s.maxCallMinutes} min`]]} />}
+          ["Transcription of recordings", yes(s.recordedTranscription)], ["Recording speech model", String(s.recordedModel ?? "Not known")], ["Live transcription", yes(s.liveTranscription)], ["Live speech model", String(s.liveModel)], ["AI detection", yes(s.detection)], ["Detection model", String(s.detectionModel)], ["Fallback AI provider", s.fallbackProvider ? words(String(s.fallbackProvider).toLowerCase()) : "None"], ["Largest upload", `${s.maxUploadMb} MB`], ["Longest call", `${s.maxCallMinutes} min`]]} />}
       </Panel>
       <Panel title="Monitoring authorities in use" note="The order or approval number given for each call. It cannot be changed here." flush>
         {got.error ? <div className="p-4"><ErrorNote error={got.error} retry={got.reload} /></div> : !got.data ? <Loading rows={3} /> : got.data.authorities.length ? (

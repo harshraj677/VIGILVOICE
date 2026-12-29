@@ -9,7 +9,7 @@ import { LineTime } from "@/components/transcript";
 import { Button } from "@/components/ui/button";
 import { alerts } from "@/lib/api/endpoints";
 import type { Alert, Evidence } from "@/lib/api/types";
-import { assessmentLabel, categoryLabel, languageLabel, position, shortId, sideLabel, when, words } from "@/lib/format";
+import { assessmentLabel, categoryLabel, indicatorLabel, innocentView, languageLabel, position, shortId, sideLabel, when, words } from "@/lib/format";
 import { useLive, useLiveEvent, useRefreshOnReconnect } from "@/lib/live";
 import { alertRules, type Rule } from "@/lib/rules";
 import { useOfficer } from "@/lib/session";
@@ -118,10 +118,16 @@ export function AlertView({ alertId, onChanged }: { alertId: string; onChanged: 
         <Panel title="What the AI noticed" actions={<SourceTag kind="machine" />}>
           <div className="grid gap-5 md:grid-cols-2">
             <div><h3 className="text-sm font-semibold">Why it was flagged</h3><p className="mt-1">{f.explanation}</p></div>
-            <div><h3 className="text-sm font-semibold">How it could be innocent</h3><p className="mt-1">{f.innocentReading ?? "The AI gave no innocent reading. Consider one yourself."}</p></div>
+            {f.interpretation && <div className="md:order-first"><h3 className="text-sm font-semibold">What the words mean in English</h3><p className="mt-1">{f.interpretation}</p></div>}
+            <div><h3 className="text-sm font-semibold">How it could be innocent</h3><p className="mt-1">{innocentView(f)}</p></div>
           </div>
+          {f.indicators && f.indicators.length > 0 && (
+            <div className="mt-5"><h3 className="text-sm font-semibold">What was found together</h3>
+              <ul className="mt-1 flex flex-wrap gap-2">{f.indicators.map((k) => <li key={k} className="rounded-md bg-muted px-2 py-1 text-sm">{indicatorLabel(k)}</li>)}</ul>
+            </div>
+          )}
           <div className="mt-4 border-t pt-4">
-            <Facts items={[["AI certainty", words(f.certainty)], ["Specific detail", words(f.specificity)], ["How soon", f.immediacy === "none" ? "No time given" : f.immediacy === "now" ? "Now" : "Within days"], ["Heard from", f.channels.map(sideLabel).join(", ") || "Not identified"], ["Languages", f.languages.map(languageLabel).join(", ") || "Not identified"], ["Model", f.model.name]]} />
+            <Facts items={[...(f.reviewPriority ? [["Review priority", words(f.reviewPriority)] as [string, string]] : []), ["AI certainty of the words", words(f.certainty)], ["Specific detail", words(f.specificity)], ["How soon", f.immediacy === "none" ? "No time given" : f.immediacy === "now" ? "Now" : "Within days"], ["Heard from", f.channels.map(sideLabel).join(", ") || "Not identified"], ["Languages", f.spokenLanguage ? words(f.spokenLanguage).replace("_", " and ") : f.languages.map(languageLabel).join(", ") || "Not identified"], ["Model", f.model.name]]} />
           </div>
           {f.transcriptIncomplete && <p className="mt-3 rounded-md bg-gold-soft px-3 py-2 text-sm text-gold-ink">Part of this call was not transcribed, so words that change the meaning may be missing.</p>}
         </Panel>

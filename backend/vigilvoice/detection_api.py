@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from .auth import Officer, require_reader
-from .detection import CATEGORIES, SEVERITIES
+from .detection import CATEGORIES, NO_ALTERNATIVE, PRIORITY, SEVERITIES
 from .detection_store import ApiDetections
 from .errors import ApiError
 from .models import Detection, DetectionEvidence, DetectionJob, TranscriptSegment
@@ -47,10 +47,18 @@ def repo(request: Request) -> ApiDetections:
 
 
 def summary(d: Detection) -> dict[str, Any]:
+    """No words of the call here: they are in the evidence, whose opening is audited."""
+    more = d.details or {}
     return {
         "detectionId": str(d.id), "callId": str(d.call_id), "prisonId": d.prison_id,
         "category": d.category, "severity": d.severity, "explanation": d.explanation,
-        "innocentReading": d.innocent_reading, "startMs": d.start_ms, "endMs": d.end_ms,
+        "innocentReading": None if d.innocent_reading == NO_ALTERNATIVE else d.innocent_reading,
+        "innocentReadingSupported": bool(more.get("alternative")),
+        "interpretation": more.get("interpretation") or None,
+        "indicators": sorted({i["kind"] for i in more.get("indicators", [])}),
+        "spokenLanguage": more.get("language"), "scripts": more.get("scripts", []),
+        "foundBy": more.get("source", "model"), "reviewPriority": PRIORITY[d.severity],
+        "startMs": d.start_ms, "endMs": d.end_ms,
         "channels": d.channels, "languages": d.languages,
         "certainty": d.certainty, "specificity": d.specificity, "immediacy": d.immediacy,
         "transcriptIncomplete": d.incomplete, "timesSeen": d.times_seen,
@@ -69,6 +77,12 @@ def evidence(e: DetectionEvidence) -> dict[str, Any]:
     return {"segmentId": str(e.segment_id), "quote": e.quote, "channel": e.channel,
             "startMs": e.start_ms, "endMs": e.end_ms, "language": e.lang,
             "timing": e.timing}
+
+
+def marks(d: Detection) -> dict[str, Any]:
+    """The exact words behind each indicator, and behind the harmless reading if any."""
+    more = d.details or {}
+    return {"indicators": more.get("indicators", []), "innocentEvidence": more.get("alternative")}
 
 
 def line(s: TranscriptSegment) -> dict[str, Any]:
@@ -116,7 +130,8 @@ async def detail(detection_id: UUID, request: Request,
     if found is None:
         raise ApiError(404, NOT_FOUND)
     d, quotes, _ = found
-    return {"notice": NOTICE, **summary(d), "evidence": [evidence(e) for e in quotes]}
+    return {"notice": NOTICE, **summary(d), "evidence": [evidence(e) for e in quotes],
+            "indicatorEvidence": marks(d)}
 
 
 @router.get("/{detection_id}/evidence")
@@ -132,7 +147,7 @@ async def supporting(detection_id: UUID, request: Request,
     d, quotes, around = found
     quoted = {e.segment_id for e in quotes}
     return {"notice": NOTICE, "detectionId": str(d.id), "callId": str(d.call_id),
-            "evidence": [evidence(e) for e in quotes],
+            "evidence": [evidence(e) for e in quotes], "indicatorEvidence": marks(d),
             "context": [{**line(s), "quoted": s.id in quoted} for s in around]}
 
 

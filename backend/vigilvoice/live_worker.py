@@ -20,14 +20,13 @@ from livekit import rtc
 
 from .config import Settings
 from .db import WORKER_ROLE, make_app_engine, make_sessions, verify
-from .gemini_live import GeminiLiveTranscriber, gemini_configured
 from .live import WorkerLive
-from .live_pipeline import (RATE, Health, LiveResult, LiveTranscriber, PendingLiveTranscriber,
-                            SidePipeline)
+from .live_pipeline import RATE, Health, LiveResult, LiveTranscriber, SidePipeline
 from .live_recording import LiveRecorder, complete
 from .livekit_service import (AGENT, SIDES, LiveKitRooms, Rooms, check_url, configured,
                               room_token)
 from .models import LiveSession
+from .providers import make_live, model_of, usable
 from .storage import LocalAudioStore
 
 log = logging.getLogger("vigilvoice.live_worker")
@@ -54,7 +53,8 @@ class DatabaseSink:
     async def final(self, side: str, result: LiveResult) -> None:
         await self.repo.add_segment(
             self.call_id, side, result.start_ms, result.end_ms, result.text.strip(),
-            result.language, self.transcriber.provider, self.transcriber.model_name,
+            result.language, result.provider or self.transcriber.provider,
+            result.model_name or self.transcriber.model_name,
             result.timing, result.stream_id, result.seq)
 
     async def gap(self, side: str, start_ms: int, end_ms: int, reason: str) -> None:
@@ -414,11 +414,10 @@ async def main() -> None:
     await verify(engine)
     rooms = LiveKitRooms(cfg)
     repo = WorkerLive(make_sessions(engine))
-    transcriber: LiveTranscriber = PendingLiveTranscriber()
-    if gemini_configured(cfg):
-        transcriber = GeminiLiveTranscriber(cfg, repo)
+    transcriber = make_live(cfg, repo)
+    if names := usable(cfg, "live"):
         log.warning("live transcription: %s. Send synthetic or acted audio only",
-                    cfg.gemini_live_model)
+                    ", then ".join(model_of(cfg, "live", n) for n in names))
     else:
         log.warning("transcription is not connected: calls are marked with gaps")
     try:

@@ -599,9 +599,12 @@ def test_migration_0008_reverses_but_not_once_there_are_alerts(cfg: Settings) ->
         assert query(scratch.owner, CATALOG) == before
         command.upgrade(scratch.alembic(), "0008")
         assert query(scratch.owner, "SELECT id::text FROM calls") == [(call_id,)]
+        command.upgrade(scratch.alembic(), "head")  # the worker needs the newest tables
         run(cfg.model_copy(update={"worker_database_url": scratch.worker}),
             Scripted(quoting(WORDS, "threat")))
         assert query(scratch.owner, "SELECT count(*) FROM alerts") == [(1,)]
+        query(scratch.owner, "UPDATE detections SET details=NULL")  # or 0013 refuses first
+        command.downgrade(scratch.alembic(), "0008")
         with pytest.raises(Exception, match="there are alerts"):
             command.downgrade(scratch.alembic(), "0007")
         assert query(scratch.owner, "SELECT version_num FROM alembic_version") == [("0008",)]

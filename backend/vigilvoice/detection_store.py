@@ -41,6 +41,7 @@ class Job:
     last_index: int
     attempts: int
     invalid_outputs: int
+    error_code: str | None = None  # why it was queued again
 
 
 async def _now(s: AsyncSession) -> datetime:
@@ -150,7 +151,8 @@ class WorkerDetections:
                     await self._settle(s, row, "failed", row.error_code or "attempts_spent")
                     continue
                 return Job(row.id, row.call_id, row.prison_id, row.transcript_id, row.kind,
-                           row.first_index, row.last_index, row.attempts, row.invalid_outputs)
+                           row.first_index, row.last_index, row.attempts, row.invalid_outputs,
+                           row.error_code)
 
     async def window(self, job: Job) -> Window:
         """Final lines only: interim captions are never read here."""
@@ -217,18 +219,30 @@ class WorkerDetections:
                 await self._settle(s, row, "queued", code, next_attempt_at=await _now(s)
                                    + timedelta(seconds=retry_s))
 
-    async def save(self, job: Job, owner: str, analysis: Analysis, reply: Reply) -> int:
-        """Store checked findings, merged with ones awaiting review. Returns how many new."""
+    async def save(self, job: Job, owner: str, analysis: Analysis, reply: Reply,
+                   again: bool = False, by: Classifier | None = None) -> int:
+        """Store checked findings, merged with ones awaiting review. Returns how many new.
+        again: keep what was checked, and queue the window for one more request.
+        by: who answered, if not the one the job was queued for."""
         async with transaction(self.sessions) as s:
             await lock(s, LOCK, str(job.call_id))
             row = await self._owned(s, job, owner)
             if row is None:
                 return 0
+            if by and (row.provider, row.model_name, row.prompt_version) != (
+                    by.provider, by.model_name, by.prompt_version):
+                row.provider, row.model_name = by.provider, by.model_name
+                row.prompt_version = by.prompt_version
             if analysis.findings:  # each may raise an alert: events before the audit log
                 await lock(s, EVENTS, job.prison_id)
             new = 0
             for finding in analysis.findings:
                 new += await self._store(s, row, finding)
+            if again:
+                await self._settle(s, row, "queued", "quote_not_found",
+                                   rejected=analysis.rejected, next_attempt_at=await _now(s)
+                                   + timedelta(seconds=self.cfg.detection_retry_s))
+                return new
             await self._settle(s, row, "done", None, findings=len(analysis.findings),
                                rejected=analysis.rejected,
                                provider_request_id=reply.request_id,
@@ -267,7 +281,8 @@ class WorkerDetections:
                 explanation=f.explanation, innocent_reading=f.innocent_reading,
                 start_ms=f.start_ms, end_ms=f.end_ms, channels=f.channels,
                 languages=f.languages, incomplete=f.incomplete, provider=job.provider,
-                model_name=job.model_name, prompt_version=job.prompt_version)
+                model_name=job.model_name, prompt_version=job.prompt_version,
+                details=f.details)
             s.add(found)
             await s.flush()
             await self._evidence(s, job, found, f)
@@ -283,6 +298,12 @@ class WorkerDetections:
             before = same.severity
             same.severity, same.specificity = f.severity, f.specificity
             same.immediacy, same.certainty = f.immediacy, f.certainty
+        explained = raised or (same.details is None and f.severity == same.severity)
+        if explained:  # the reason shown must be the reason for this severity
+            same.explanation, same.innocent_reading = f.explanation, f.innocent_reading
+            same.provider, same.model_name = job.provider, job.model_name
+            same.prompt_version = job.prompt_version
+            same.details = f.details
         same.start_ms, same.end_ms = min(same.start_ms, f.start_ms), max(same.end_ms, f.end_ms)
         same.channels = sorted(set(same.channels) | set(f.channels))
         same.languages = sorted(set(same.languages) | set(f.languages))
@@ -291,12 +312,13 @@ class WorkerDetections:
         same.last_job_id = job.id
         same.updated_at = await _now(s)
         await s.flush()
-        if added or raised:
+        if added or explained:
             await audit.append(s, ACTOR, "detection_updated", f"call:{job.call_id}",
                                {"detectionId": str(same.id), "jobId": job.id,
                                 "evidenceAdded": added,
                                 "severity": same.severity if raised else "",
-                                "severityBefore": before if raised else ""})
+                                "severityBefore": before if raised else "",
+                                "promptVersion": same.prompt_version if explained else ""})
         await follow_finding(s, same, ACTOR)
         return 0
 

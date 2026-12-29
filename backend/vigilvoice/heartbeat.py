@@ -4,6 +4,9 @@
 worker that hangs stops beating. The API reads it from the same STATE_PATH. On another
 machine there is no file, and the state of the worker is then unknown, never `running`.
 It holds times only.
+
+`set_problem` keeps, as a short code, why a worker stopped by itself, so that the API can
+tell an officer what a waiting recording waits for.
 """
 
 import asyncio
@@ -45,6 +48,30 @@ def latest(state: Path, kind: str, stale_s: float = 10) -> Beat | None:
     now = datetime.now(UTC)
     beats = [b for p in (state / "workers").glob(f"{kind}-*.json") if (b := _read(p))]
     return max(beats, key=lambda b: (b.alive(now, stale_s), b.at), default=None)
+
+
+def _problem_file(state: Path, kind: str) -> Path:
+    return state / "workers" / f"problem-{kind}.json"
+
+
+def set_problem(state: Path, kind: str, code: str | None) -> None:
+    """Why this kind of worker cannot work, or None once it can."""
+    path = _problem_file(state, kind)
+    try:
+        if code is None:
+            path.unlink(missing_ok=True)
+        else:
+            write_atomic(path, json.dumps({"code": code}))
+    except OSError as e:  # never a reason to stop working
+        log.warning("could not write the worker's problem: %s", type(e).__name__)
+
+
+def problem(state: Path, kind: str) -> str | None:
+    try:
+        code = json.loads(_problem_file(state, kind).read_text("utf-8"))["code"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return code if isinstance(code, str) else None
 
 
 @asynccontextmanager
