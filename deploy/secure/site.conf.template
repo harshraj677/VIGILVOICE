@@ -1,0 +1,137 @@
+# The one public address of VIGILVOICE: HTTPS and WSS outside, plain HTTP on this machine.
+# The nginx image fills in ${...} from compose.yaml. Read README.md first.
+
+# Search words are in the query, so a log never holds $request, $args or the referrer.
+log_format no_query '$remote_addr [$time_iso8601] $request_method $uri $status $body_bytes_sent';
+# Said again in every server: the image has a log of its own above them, with the query.
+error_log /dev/stderr crit;
+
+limit_req_zone $binary_remote_addr zone=login:10m rate=10r/m;
+limit_req_zone $binary_remote_addr zone=api:10m rate=30r/s;
+limit_conn_zone $binary_remote_addr zone=open:10m;
+limit_req_status 429;
+limit_conn_status 429;
+
+server_tokens off;
+ssl_protocols TLSv1.2 TLSv1.3;
+ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
+ssl_prefer_server_ciphers off;
+ssl_session_cache shared:tls:10m;
+ssl_session_tickets off;
+ssl_certificate /etc/nginx/certs/fullchain.pem;
+ssl_certificate_key /etc/nginx/certs/privkey.pem;
+
+client_header_timeout 15s;
+client_body_timeout 30s;
+send_timeout 30s;
+client_max_body_size 64k;
+
+# There is one of each, so one failure must not put it aside for ten seconds.
+upstream api { server ${API_UPSTREAM} max_fails=0; }
+upstream livekit { server ${LIVEKIT_UPSTREAM} max_fails=0; }
+
+map $http_upgrade $connection_header { default upgrade; '' ''; }
+
+server {
+    listen 8080 default_server;
+    server_name _;
+    access_log /dev/stdout no_query;
+    return 301 https://${SITE_NAME}$request_uri;  # never to a name that the visitor chose
+}
+
+# A request for any other name is not answered.
+server {
+    listen 8443 ssl default_server;
+    server_name _;
+    access_log /dev/stdout no_query;
+    return 444;
+}
+
+server {
+    listen 8443 ssl;
+    http2 on;
+    server_name ${SITE_NAME};
+    access_log /dev/stdout no_query;
+    root /srv/dashboard;
+    limit_conn open 50;
+
+    # add_header is not inherited where a location has its own, so only the server has any.
+    # Start HSTS short. Make it longer when HTTPS has worked for a while: it cannot be undone.
+    add_header Strict-Transport-Security "max-age=${HSTS_SECONDS}" always;
+    add_header X-Frame-Options DENY always;
+    add_header Permissions-Policy "camera=(), geolocation=(), payment=(), usb=()" always;
+    add_header Cross-Origin-Opener-Policy same-origin always;
+    # Which scripts may run is said in each page (dashboard/scripts/csp.mjs, call_page.py).
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' wss://${SITE_NAME} wss://${LIVEKIT_NAME} https://${LIVEKIT_NAME}; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+
+    # The service trusts X-Real-IP from this proxy (TRUSTED_PROXIES). Whatever the visitor
+    # sent under these names is replaced.
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For "";
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Dev-Officer "";
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_header;
+    proxy_connect_timeout 5s;
+    proxy_read_timeout 60s;
+    proxy_hide_header X-Powered-By;
+
+    location = /openapi.json { return 404; }
+    location /docs { return 404; }
+    location /redoc { return 404; }
+
+    location = /v1/auth/login {
+        limit_req zone=login burst=10 nodelay;
+        proxy_pass http://api;
+    }
+    location = /v1/recordings {
+        client_max_body_size 501m;
+        client_body_timeout 120s;
+        proxy_request_buffering off;  # the service stops a file that is too large as it arrives
+        proxy_read_timeout 300s;
+        limit_req zone=api burst=60 nodelay;
+        proxy_pass http://api;
+    }
+    location = /v1/live/events {
+        proxy_read_timeout 120s;
+        proxy_pass http://api;
+    }
+    location /v1/ {
+        limit_req zone=api burst=60 nodelay;
+        proxy_pass http://api;
+    }
+    location /call {
+        limit_req zone=api burst=60 nodelay;
+        proxy_pass http://api;
+    }
+
+    location ~ /\. { return 404; }
+    location / {
+        limit_except GET { deny all; }
+        add_header_inherit merge;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy same-origin always;
+        try_files $uri $uri.html $uri/index.html =404;
+        error_page 404 /404.html;
+    }
+}
+
+# LiveKit's signalling. The voices themselves go to its UDP port, always encrypted (DTLS-SRTP).
+server {
+    listen 8443 ssl;
+    server_name ${LIVEKIT_NAME};
+    access_log /dev/stdout no_query;
+    limit_conn open 20;
+    location /rtc {
+        limit_req zone=api burst=30 nodelay;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_header;
+        proxy_read_timeout 3600s;
+        proxy_pass http://livekit;
+    }
+    location / { return 404; }  # its administration is not for the network
+}

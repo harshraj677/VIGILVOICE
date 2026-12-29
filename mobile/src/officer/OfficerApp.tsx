@@ -67,7 +67,7 @@ function SignIn({ api, mode, message, onIn }: { api: OfficerApi; mode: Mode; mes
       {mode === "development" ? <Notice tone="warn">Development sign-in: this backend has no password check yet. It works only on the same machine.</Notice> : null}
       {problem ? <Notice tone="bad" urgent testID="problem">{problem}</Notice> : null}
       <Field label="Staff number" value={staffNo} onChangeText={setStaffNo} autoCapitalize="characters" maxLength={64} />
-      {mode === "password" ? <Field label="Password" value={password} onChangeText={setPassword} secureTextEntry maxLength={128} onSubmitEditing={() => void go()} /> : null}
+      {mode === "password" ? <Field label="Password" value={password} onChangeText={setPassword} secureTextEntry maxLength={256} onSubmitEditing={() => void go()} /> : null}
     </Screen>
   );
 }

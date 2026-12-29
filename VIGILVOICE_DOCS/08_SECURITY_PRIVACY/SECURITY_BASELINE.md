@@ -1,6 +1,9 @@
 # Security baseline
 
-*29 December 2026. What exists before Module 08 starts. Nothing here was changed by this check.*
+*29 December 2026. What existed before Module 08 started. Nothing here was changed by this check.*
+
+> **Update, 29 December 2026.** Module 08 has since been worked on, in a local worktree that is not merged. For the
+> state now, see the [final report](MODULE_08_FINAL_REPORT.md).
 
 **Built**: in the code and tested. **Partial**: some of it. **Missing**: no code. **Other branch**: on
 `feature/live-audio` (`2ff507e`), not merged. This is a check of the prototype by its own developers. It is

@@ -137,7 +137,12 @@ async def create(body: NewSession, request: Request,
         raise await refuse(422, "not_a_contact", "That number is not an approved contact.")
     if contact.verified_at is None:
         raise await refuse(422, "contact_not_verified", "That contact is not verified yet.")
-    monitored = not contact.privileged  # privileged calls are private
+    async with database():
+        decision = await repo.decide(officer.prison_id, contact)  # not certain: private
+    monitored = decision.monitored
+    if monitored and cfg.app_env != "development" and not cfg.contact_policy_ref.strip():
+        raise await refuse(503, "no_contact_policy", "No approved rule for classifying contacts "
+                           "is set, so monitored calls are switched off.")
     if monitored and not (await workers_of(request))[0]:
         raise await refuse(503, "no_worker",
                            "Audio capture is unavailable, so a monitored call cannot start.")
@@ -147,6 +152,11 @@ async def create(body: NewSession, request: Request,
     authority = (body.authorityRef or "").strip() or None
     if monitored and authority is None:
         raise await refuse(422, "no_authority", "Enter the authority for monitoring this call.")
+    if monitored:
+        async with database():
+            problem = await repo.authority_problem(officer.prison_id, authority)
+        if problem:
+            raise await refuse(422, problem, "This authority does not permit monitoring now.")
 
     call_id = uuid4()
     try:
@@ -157,7 +167,7 @@ async def create(body: NewSession, request: Request,
         async with database():
             await repo.create(officer.prison_id, call_id, inmate.id, contact.id,
                               authority if monitored else None, monitored, officer.id,
-                              cfg.live_max_minutes)
+                              cfg.live_max_minutes, decision.reason)
     except BaseException as e:
         try:
             await rooms.delete(str(call_id))
@@ -170,7 +180,8 @@ async def create(body: NewSession, request: Request,
             log.error("call %s: the session could not be saved", call_id)
             raise ApiError(503, "The service is unavailable. Try again.") from None
         raise
-    return await described(request, *await load(request, officer, call_id))
+    return {**await described(request, *await load(request, officer, call_id)),
+            "classification": decision.reason}
 
 
 @router.get("")
@@ -351,7 +362,7 @@ async def contacts(request: Request,
     return {"contacts": [{"inmateId": str(inmate.id), "prisonerNo": inmate.prisoner_no,
                           "inmateName": inmate.name, "contactId": str(contact.id),
                           "relation": contact.relation, "phoneEnd": contact.phone_e164[-4:],
-                          "private": contact.privileged} for inmate, contact in rows]}
+                          "private": private} for inmate, contact, private in rows]}
 
 
 @general.get("/health")

@@ -47,7 +47,8 @@ def give_passwords(db: Database) -> None:
 def production(live_cfg: Settings, db: Database) -> Settings:
     give_passwords(db)
     return live_cfg.model_copy(update={"app_env": "production", "dev_auth": False,
-                                       "dashboard_origin": "", "party_left_s": 0.5})
+                                       "dashboard_origin": "", "party_left_s": 0.5,
+                                       "contact_policy_ref": "TEST-POLICY"})
 
 
 class Site:

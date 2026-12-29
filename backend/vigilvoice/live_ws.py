@@ -7,6 +7,10 @@ Stored events are read from the database, so a client that reconnects with the
 last eventId it saw misses none. Interim text (transcript.partial) has no
 eventId: it is the newest line of a side that may still change, read from a
 table that only the worker writes and row-level security divides by prison.
+
+The feed belongs to the session that opened it. A browser sends its session cookie with the
+WebSocket, and the feed ends within RECHECK_S of that session's end: sign-out, idleness, a
+new password or a closed account. A client without the cookie needs any session that is good.
 """
 
 import asyncio
@@ -15,23 +19,25 @@ import logging
 import time
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from sqlalchemy import delete, func, select
 
 from . import audit
-from .auth import Officer, is_local, known_origin
+from .auth import COOKIE, Officer, is_local, known_origin, token_hash
 from .db import Sessions, transaction
 from .live import OPEN
 from .live_api import ticket_hash
-from .models import LiveEvent, LivePartial, LiveSession, TranscriptSegment, WsTicket
+from .models import (LiveEvent, LivePartial, LiveSession, OfficerSession, TranscriptSegment,
+                     WsTicket)
 from .models import Officer as OfficerRow
 
 log = logging.getLogger(__name__)
 router = APIRouter()
 POLL_S = 0.3
 PING_S = 10.0
-RECHECK_S = 30.0  # how soon a switched-off officer loses the feed
+RECHECK_S = 5.0  # how soon the feed ends after a sign-out or a closed account
 SEND_TIMEOUT_S = 10.0
 BATCH = 200
 AUTH_TIMEOUT_S = 5.0
@@ -115,6 +121,25 @@ async def _officer(sessions: Sessions, *where: Any) -> Officer | None:
     return Officer(id=str(row.id), prison_id=row.prison_id, role=row.role) if row else None
 
 
+async def _may_go_on(socket: WebSocket, officer: Officer) -> bool:
+    """The same officer, role and prison, and still signed in."""
+    cfg, sessions = socket.app.state.settings, socket.app.state.sessions
+    if await _officer(sessions, OfficerRow.id == UUID(officer.id)) != officer:
+        return False
+    token = socket.cookies.get(COOKIE)
+    if token is None and cfg.dev_auth:
+        return True  # development sign-in has no session
+    now = func.clock_timestamp()
+    good = select(OfficerSession.officer_id).where(
+        OfficerSession.officer_id == UUID(officer.id), OfficerSession.ended_at.is_(None),
+        OfficerSession.expires_at > now,
+        OfficerSession.last_seen_at > now - timedelta(minutes=cfg.session_idle_minutes))
+    if token is not None:
+        good = good.where(OfficerSession.token_hash == token_hash(token))
+    async with transaction(sessions) as s:
+        return await s.scalar(good.limit(1)) is not None
+
+
 async def redeem(sessions: Sessions, ticket: str) -> Officer | None:
     """Spend a ticket. None if it is unknown, used, expired or its officer may not."""
     async with transaction(sessions) as s:
@@ -159,7 +184,7 @@ async def events(socket: WebSocket, after: int | None = None) -> None:
     closed: asyncio.Task[None] | None = None
     try:
         officer = await _sign_in(socket)
-        if officer is None:
+        if officer is None or not await _may_go_on(socket, officer):
             await socket.close(1008)
             return
         feed = Feed(socket, officer)
@@ -174,7 +199,7 @@ async def events(socket: WebSocket, after: int | None = None) -> None:
             # Still the same officer, role and prison, before anything more is sent.
             clock = time.monotonic()
             if clock - checked >= RECHECK_S:
-                if await _officer(feed.sessions, OfficerRow.id == officer.id) != officer:
+                if not await _may_go_on(socket, officer):
                     await socket.close(1008)
                     return
                 checked = clock

@@ -20,6 +20,7 @@ from . import audit
 from .auth import COOKIE, UNAVAILABLE, Officer, same_origin, signed_in, token_hash
 from .db import transaction
 from .errors import ApiError
+from .limits import client_address
 from .models import Officer as OfficerRow
 from .models import OfficerCredential, OfficerSession
 from .passwords import DUMMY, MAX_LENGTH, verify_password
@@ -30,6 +31,7 @@ router = APIRouter(prefix="/v1/auth")
 MAX_BODY = 4096
 WRONG = "The staff number or password is wrong, or the account is locked."
 ASK = "Enter your staff number and password."
+WAIT = "Too many failed sign-ins from this network address. Try again later."
 
 
 async def read_login(request: Request) -> tuple[str, str]:
@@ -65,6 +67,11 @@ async def login(request: Request, response: Response) -> dict[str, Any]:
         raise ApiError(403, "This request did not come from VIGILVOICE.")
     staff_no, password = await read_login(request)
     cfg = request.app.state.settings
+    address = client_address(request, cfg.trusted_proxies)
+    if request.app.state.sign_ins.take(address):
+        # Not audited each time: that would let anyone fill the log. The failures were.
+        log.warning("sign-in refused: too many failures from one address")
+        raise ApiError(429, WAIT, code="too_many_attempts")
     token = secrets.token_urlsafe(32)
     try:
         async with transaction(request.app.state.sessions) as s:
@@ -110,13 +117,13 @@ async def login(request: Request, response: Response) -> dict[str, Any]:
                                             if lock else OfficerCredential.locked_until))
                     detail.update(failures=failures, locked=lock)
                 await audit.append(s, "anonymous", "auth.login_failed", subject, detail)
-    except ApiError:
-        raise
     except Exception:
+        request.app.state.sign_ins.give_back(address)  # our fault, not theirs
         log.exception("sign-in failed")
         raise ApiError(503, UNAVAILABLE) from None
     if signed is None:
         raise ApiError(401, WRONG)
+    request.app.state.sign_ins.give_back(address)
     officer, expires = signed
     set_cookie(response, request, token, int(cfg.session_hours * 3600))
     return {"officer": {"id": str(officer.id), "staffNo": officer.staff_no,
@@ -155,10 +162,16 @@ async def me(request: Request, officer: Officer = Depends(signed_in)) -> dict[st
     try:
         async with transaction(request.app.state.sessions) as s:
             row = await s.get(OfficerRow, UUID(officer.id))
+            token = request.cookies.get(COOKIE)
+            expires = await s.scalar(select(OfficerSession.expires_at).where(
+                OfficerSession.token_hash == token_hash(token))) if token else None
     except Exception:
         log.exception("could not read the officer")
         raise ApiError(503, UNAVAILABLE) from None
     if row is None:
         raise ApiError(401, "Sign in again")
     return {"id": officer.id, "staffNo": row.staff_no, "name": row.name,
-            "role": officer.role, "prisonId": officer.prison_id}
+            "role": officer.role, "prisonId": officer.prison_id,
+            # Null for development sign-in, which has no session.
+            "expiresAt": expires.isoformat() if expires else None,
+            "idleMinutes": request.app.state.settings.session_idle_minutes if expires else None}

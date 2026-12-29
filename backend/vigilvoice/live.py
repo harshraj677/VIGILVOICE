@@ -7,6 +7,7 @@ then the audit chain. Events are committed in seq order, so a reader that has
 seen seq n will not later find a smaller one.
 """
 
+import logging
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -15,13 +16,14 @@ from sqlalchemy import delete, func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import audit
+from . import audit, authorization
 from .db import Sessions, transaction
 from .models import (ApprovedContact, Call, Inmate, LiveEvent, LivePartial, LiveParticipant,
                      TranscriptionStream,
                      LiveSession, LiveTrack, LiveWorker, Transcript, TranscriptSegment)
 from .records import lock
 
+log = logging.getLogger(__name__)
 SYSTEM = "system:live-worker"
 RESERVE_MS = 60_000  # audio a provider session may be sent before it asks again
 LIVE_BUDGET_USED = text("""
@@ -175,6 +177,28 @@ class ApiLive:
         async with transaction(self.sessions, prison_id) as s:
             return (await s.get(Inmate, inmate_id), await s.get(ApprovedContact, contact_id))
 
+    async def decide(self, prison_id: str, contact: ApprovedContact) -> authorization.Decision:
+        async with transaction(self.sessions, prison_id) as s:
+            return authorization.classify(contact, await authorization.privileged_numbers(s))
+
+    async def authority_problem(self, prison_id: str, reference: str | None) -> str | None:
+        async with transaction(self.sessions, prison_id) as s:
+            return await authorization.authority_problem(s, reference)
+
+    async def withdrawn(self, prison_id: str, call_id: UUID) -> str | None:
+        """Why this open call may no longer be monitored. A check that fails is a no."""
+        try:
+            async with transaction(self.sessions, prison_id) as s:
+                live = await s.get(LiveSession, call_id)
+                if live is None or live.status not in OPEN or not await s.scalar(
+                        select(Call.monitored).where(Call.id == call_id)):
+                    return None
+                return await authorization.withdrawn(s, live)
+        except Exception as e:
+            log.error("call %s: its authorization could not be checked: %s", call_id,
+                      type(e).__name__)
+            return "authorization_unchecked"
+
     async def health(self, stale_s: float) -> tuple[set[str], datetime, datetime | None]:
         """Healthy workers, the database's time and the newest heartbeat."""
         async with transaction(self.sessions) as s:
@@ -194,6 +218,7 @@ class ApiLive:
             ids = list(await s.scalars(select(LiveSession.call_id)
                                        .where(LiveSession.status != "ended")))
         for call_id in ids:  # one transaction each: lock 3 before lock 5
+            withdrawn = await self.withdrawn(prison_id, call_id)
             async with transaction(self.sessions, prison_id) as s:
                 await lock(s, 3, str(call_id))
                 live = await s.get(LiveSession, call_id)
@@ -210,7 +235,9 @@ class ApiLive:
                     noticed = (max(live.notice_inmate_at, live.notice_outside_at)
                                if live.notice_inmate_at and live.notice_outside_at else None)
                     code = None
-                    if not workers:
+                    if withdrawn:
+                        code = withdrawn
+                    elif not workers:
                         code = "worker_lost" if live.capture_started_at else "no_worker"
                     elif live.status == "active" and (
                             live.lease_owner not in workers
@@ -239,7 +266,7 @@ class ApiLive:
 
     async def create(self, prison_id: str, call_id: UUID, inmate_id: UUID, contact_id: UUID,
                      authority_ref: str | None, monitored: bool, officer_id: str,
-                     max_minutes: float) -> None:
+                     max_minutes: float, reason: str = "") -> None:
         async with transaction(self.sessions, prison_id) as s:
             at = await now(s)
             s.add(Call(id=call_id, source="live", prison_id=prison_id, inmate_id=inmate_id,
@@ -254,7 +281,7 @@ class ApiLive:
             await s.flush()
             await emit(s, live, "session.started", monitored=monitored)
             await audit.append(s, officer_id, "live_session_created", f"call:{call_id}",
-                               {"monitored": monitored})
+                               {"monitored": monitored, **({"reason": reason} if reason else {})})
 
     async def get(self, prison_id: str, call_id: UUID, actor: str | None = None,
                   action: str = "") -> tuple[LiveSession, bool] | None:
@@ -278,15 +305,18 @@ class ApiLive:
         return None
 
     async def contacts(self, prison_id: str, officer_id: str
-                       ) -> list[tuple[Inmate, ApprovedContact]]:
-        """Whom this prison's inmates may call: verified contacts only. Audited."""
+                       ) -> list[tuple[Inmate, ApprovedContact, bool]]:
+        """Whom this prison's inmates may call, and whether that call will be private:
+        verified contacts only. Audited."""
         async with transaction(self.sessions, prison_id) as s:
             rows = await s.execute(
                 select(Inmate, ApprovedContact)
                 .join(ApprovedContact, ApprovedContact.inmate_id == Inmate.id)
                 .where(ApprovedContact.verified_at.is_not(None))
                 .order_by(Inmate.prisoner_no, ApprovedContact.relation, ApprovedContact.id))
-            found = [(row[0], row[1]) for row in rows.all()]
+            numbers = await authorization.privileged_numbers(s)
+            found = [(row[0], row[1], not authorization.classify(row[1], numbers).monitored)
+                     for row in rows.all()]
             await audit.append(s, officer_id, "live_contacts_viewed", f"prison:{prison_id}")
             return found
 
@@ -315,7 +345,16 @@ class ApiLive:
     async def notice(self, prison_id: str, call_id: UUID, side: str, actor: str
                      ) -> LiveSession | None:
         """An officer states that this side heard the notice, or its own device says it
-        was accepted. None: not allowed now."""
+        was accepted. None: not allowed now. Capture starts only after both, so this is the
+        last moment to notice that the call may not be monitored any more."""
+        code = await self.withdrawn(prison_id, call_id)
+        if code:
+            async with transaction(self.sessions, prison_id) as s:
+                await lock(s, 3, str(call_id))
+                live = await s.get(LiveSession, call_id)
+                if live is not None:
+                    await fail_session(s, live, code, WATCHDOG)  # the watchdog closes the room
+            return None
         async with transaction(self.sessions, prison_id) as s:
             await lock(s, 3, str(call_id))
             live = await s.get(LiveSession, call_id)

@@ -7,6 +7,7 @@ Errors stop a process from starting; notes say what will be switched off.
 
 import argparse
 import asyncio
+import os
 import re
 import shutil
 from collections import Counter
@@ -19,6 +20,8 @@ from sqlalchemy.exc import ArgumentError
 from .config import Settings
 from .db import API_ROLE, WORKER_ROLE, make_engine
 from .livekit_service import check_origin, check_url, configured
+from .posture import controls
+from .storage import audio_store
 
 VERSIONS = Path(__file__).parent.parent / "migrations" / "versions"
 EXAMPLE = "CHANGE_ME"
@@ -44,7 +47,9 @@ def api_problems(cfg: Settings) -> list[str]:
     found = _database("DATABASE_URL", cfg.database_url, API_ROLE)
     if cfg.dev_auth and cfg.app_env != "development":
         found.append("DEV_AUTH is allowed only with APP_ENV=development.")
-    for rule in (check_url, check_origin):
+    if cfg.api_docs and cfg.app_env != "development":
+        found.append("API_DOCS is allowed only with APP_ENV=development.")
+    for rule in (check_url, check_origin, audio_store):
         try:
             rule(cfg)
         except RuntimeError as e:
@@ -75,6 +80,15 @@ def notes(cfg: Settings) -> list[str]:
     if cfg.dev_auth:
         found.append("DEV_AUTH is on. It is not authentication: synthetic data only.")
     return found
+
+
+def open_to_others(folder: Path) -> list[str]:
+    """Files with secrets or call data that other accounts on this machine can read."""
+    if os.name != "posix":
+        return []
+    paths = [folder / ".env", *(folder / "var" / "backups").glob("*")]
+    return [str(p.relative_to(folder)) for p in paths
+            if p.is_file() and p.stat().st_mode & 0o077]
 
 
 def newest(folder: Path = VERSIONS) -> tuple[str | None, list[str]]:
@@ -124,6 +138,11 @@ def main() -> None:
         print(f"ERROR  {line}")
     for line in notes(cfg):
         print(f"note   {line}")
+    for name in open_to_others(VERSIONS.parent.parent):
+        print(f"note   {name} can be read by other accounts on this machine. Run: chmod 600 {name}")
+    for c in controls(cfg, bool(cfg.recording_key_file)):
+        if c.state != "on":
+            print(f"note   {c.name}: {c.state}. {c.detail}")
     if problems:
         raise SystemExit(1)
     print("Ready.")
