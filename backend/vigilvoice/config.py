@@ -80,6 +80,13 @@ class Settings(BaseSettings):
     detection_retry_s: float = Field(default=30, gt=0)
     detection_lease_s: float = Field(default=180, gt=0)
     detection_daily_requests: int = Field(default=500, ge=0)  # all prisons, 24 hours
+    # Reports in Kannada (docs/REPORT_LANGUAGES.md), by the detection worker. PROPOSED values.
+    translation_enabled: bool = True  # has no effect without detection
+    translation_model: str = ""  # empty: the same as detection_model, and so the same quota
+    translation_daily_requests: int = Field(default=60, ge=0)  # all prisons, 24 hours
+    translation_timeout_s: float = Field(default=60, gt=0, le=600)
+    translation_max_chars: int = Field(default=12_000, ge=1000)  # of the originals, per request
+    translation_max_attempts: int = Field(default=3, ge=1, le=10)
     ffmpeg_path: str = "ffmpeg"
     ffmpeg_timeout_s: float = 1800.0
     # Recorded files: gemini-transcribe-1, off unless set and GEMINI_API_KEY is given.

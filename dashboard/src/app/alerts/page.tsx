@@ -6,17 +6,23 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { AlertView } from "@/components/alert-view";
 import { Empty, ErrorNote, Loading, PageHeader, Select, SeverityTag, StatusTag } from "@/components/bits";
 import { QuoteWords } from "@/components/finding-card";
+import { LanguageToggle } from "@/components/language-bar";
 import { Button } from "@/components/ui/button";
 import { alerts } from "@/lib/api/endpoints";
 import { ALERT_STATUSES, FINDING_CATEGORIES, SEVERITIES } from "@/lib/api/types";
 import { ago, categoryLabel, categoryShort, position, severityLabel, shortId, statusLabel, timeSpan } from "@/lib/format";
 import { useLive, useLiveEvent, useRefreshOnReconnect } from "@/lib/live";
+import { ReportLanguage, useWords } from "@/lib/report-language";
 import { usePages } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
 
 const ACTIVE = ["open", "acknowledged", "under_review", "escalated"];
 
 export default function Alerts() {
+  return <ReportLanguage><Queue /></ReportLanguage>;
+}
+function Queue() {
+  const { lang, t, l } = useWords();
   const params = useSearchParams();
   const router = useRouter();
   const id = params.get("id");
@@ -30,7 +36,7 @@ export default function Alerts() {
   const inside = useRef(false);
   const list = useRef<HTMLDivElement>(null);
 
-  const query = { status: status === "active" ? ACTIVE : status, severity, category, assignedTo: owner, sort, limit: 50, quotes: "true" };
+  const query = { status: status === "active" ? ACTIVE : status, severity, category, assignedTo: owner, sort, limit: 50, quotes: "true", ...(lang === "kn" ? { language: lang } : {}) };
   const queue = usePages(`alerts:${JSON.stringify(query)}`, async (cursor, signal) => {
     const page = await alerts.list({ ...query, cursor }, signal);
     return { items: page.alerts, nextCursor: page.nextCursor };
@@ -66,7 +72,7 @@ export default function Alerts() {
     <>
       <title>AI alerts · VIGILVOICE</title>
       <div className={id ? "max-xl:hidden" : ""}>
-        <PageHeader title="AI alerts">Passages the system noticed and help requests. Each one is a prompt to look, not proof. Press J and K to move through the queue and Enter to open.</PageHeader>
+        <PageHeader title="AI alerts" actions={!id && <LanguageToggle />}>Passages the system noticed and help requests. Each one is a prompt to look, not proof. Press J and K to move through the queue and Enter to open.</PageHeader>
       </div>
       <div className="grid items-start gap-4 xl:grid-cols-[27rem_minmax(0,1fr)]">
         <section aria-label="Alert queue" className={cn("rounded-lg border bg-card", id && "max-xl:hidden")}
@@ -89,10 +95,10 @@ export default function Alerts() {
                 <Link key={a.alertId} data-row={a.alertId} href={`/alerts?id=${a.alertId}`} scroll={false} aria-current={a.alertId === id || undefined}
                   className={cn("block px-3 py-2.5 outline-offset-[-2px] hover:bg-accent/60", a.alertId === id && "bg-accent shadow-[inset_4px_0_0_var(--gold)]")}>
                   <span className="flex items-center gap-2"><SeverityTag severity={a.severity} /><StatusTag status={a.status} /><span className="ml-auto text-xs text-muted-foreground">{ago(a.createdAt)}</span></span>
-                  <span className="mt-1.5 block font-medium">{categoryLabel(a.category)}</span>
-                  {a.preview?.words.map((w, i) => <QuoteWords key={i} className="mt-1 text-sm" at={timeSpan(w)} quote={w.quote} translation={w.translation} unsure={w.translationUnsure} language={w.language} />)}
-                  {a.preview && <span className="mt-1 line-clamp-2 text-sm text-muted-foreground">Why: {a.preview.explanation}</span>}
-                  {a.preview?.notFoundAgain && <span className="mt-1 block text-sm text-gold-ink">Not found again by the newest analysis</span>}
+                  <span lang={lang} className="mt-1.5 block font-medium break-words">{l(categoryLabel(a.category))}</span>
+                  {a.preview?.words.map((w, i) => <QuoteWords key={i} className="mt-1 text-sm" at={timeSpan(w, lang)} quote={w.quote} translation={w.translation} unsure={w.translationUnsure} language={w.language} kannada={w.kannada} />)}
+                  {a.preview && <span lang={a.preview.explanationKannada ? "kn" : undefined} className="mt-1 line-clamp-2 text-sm text-muted-foreground">{t("Why:")} {a.preview.explanationKannada?.text ?? <>{lang === "kn" && <span lang="kn" className="font-medium text-gold-ink">[{t("Not translated yet")}] </span>}{a.preview.explanation}</>}</span>}
+                  {a.preview?.notFoundAgain && <span className="mt-1 block text-sm text-gold-ink">{t("Not found again by the newest analysis")}</span>}
                   <span className="mt-1 block text-sm text-muted-foreground">{a.source === "help_button" ? "Help button, live call" : `Call ${shortId(a.callId)} at ${a.preview?.timing === "estimated" ? "about " : ""}${position(a.preview?.startMs ?? a.startMs)}`}{a.preview && a.preview.quotes > 1 && `, ${a.preview.quotes} quotes`}. {a.assignedTo ? nameOf(a.assignedTo) : "Nobody has it yet"}</span>
                 </Link>
               ))}

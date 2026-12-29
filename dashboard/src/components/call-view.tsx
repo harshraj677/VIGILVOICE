@@ -1,22 +1,29 @@
 "use client";
 import { Printer, RefreshCw } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { AlertTable } from "@/components/alert-table";
 import { AudioPlayer, usePlayback } from "@/components/audio-player";
 import { Busy, ErrorNote, Loading, Panel, SeverityTag, SourceTag } from "@/components/bits";
 import { EvidenceTimeline } from "@/components/evidence-timeline";
 import { FindingCard } from "@/components/finding-card";
+import { AiText, LanguageBar, Title } from "@/components/language-bar";
 import { TranscriptView } from "@/components/transcript";
 import { Button } from "@/components/ui/button";
 import { alerts, recordings } from "@/lib/api/endpoints";
 import type { CallReport } from "@/lib/api/types";
-import { categoryShort, languageLabel, plural, position } from "@/lib/format";
+import { categoryShort, languageLabel, position } from "@/lib/format";
+import type { Phrase } from "@/lib/i18n";
 import { useLiveEvent } from "@/lib/live";
+import { CallTranslation, ReportLanguage, useWords } from "@/lib/report-language";
 import { useAction, useLoad } from "@/lib/use-load";
 
 /** A call with its audio, what the AI found in it, and its transcript. `finding` in the address opens one. */
 export function CallView({ callId }: { callId: string }) {
+  return <ReportLanguage><Call callId={callId} /></ReportLanguage>;
+}
+function Call({ callId }: { callId: string }) {
+  const { lang, t } = useWords();
   const wanted = useSearchParams().get("finding");
   const playback = usePlayback(callId);
   const report = useLoad(`report:${callId}`, (signal) => recordings.report(callId, signal));
@@ -46,59 +53,64 @@ export function CallView({ callId }: { callId: string }) {
   useEffect(() => { arrive(); }, [r, wanted]);
 
   const others = own.data?.alerts.filter((a) => !r?.findings.some((f) => f.alert_id === a.alertId)) ?? [];
+  const version = useMemo(() => (r ? JSON.stringify([r.conversation_summary, r.overall_risk_reason, r.uncertainty_notes, r.findings]) : null), [r]);
   return (
-    <div ref={page} className="space-y-4">
+    <CallTranslation callId={callId} version={version}>
+    <div ref={page} lang={lang} className="space-y-4">
+      <LanguageBar />
       {report.error ? <ErrorNote error={report.error} retry={report.reload} /> : !r ? <Panel flush><Loading rows={3} label="Loading the report" /></Panel> : <Overview report={r} onPick={show} changed={refresh} />}
       <Panel className="z-10 lg:sticky lg:top-16 print:hidden">
         <AudioPlayer callId={callId} playback={playback} track={r ? (now, length) => <EvidenceTimeline report={r} now={now} length={length} onPick={pick} /> : undefined} />
       </Panel>
       {r && r.findings.length > 0 && (
         <section aria-labelledby="findings" className="space-y-3">
-          <h2 id="findings" className="text-lg font-semibold">Evidence <span className="font-normal text-muted-foreground">({plural(r.findings.length, "finding")}, most severe first)</span></h2>
+          <h2 id="findings" className="text-lg font-semibold"><Title p="Evidence" /> <span className="font-normal text-muted-foreground">{t(r.findings.length === 1 ? "({n} finding, most severe first)" : "({n} findings, most severe first)", { n: r.findings.length })}</span></h2>
           {r.findings.map((f) => <FindingCard key={f.finding_id} finding={f} alert={own.data?.alerts.find((a) => a.alertId === f.alert_id) ?? null} picked={picked === f.finding_id} onPlay={play ? (ms, id, endMs) => { play(ms, endMs); setPicked(id); } : undefined} onLine={toLine} changed={refresh} />)}
         </section>
       )}
-      {others.length > 0 && <Panel title="Other alerts from this call" flush><AlertTable alerts={others} compact /></Panel>}
+      {others.length > 0 && <Panel title={t("Other alerts from this call")} flush><AlertTable alerts={others} compact /></Panel>}
       {r && <Reliance report={r} />}
       <TranscriptView callId={callId} report={r} onTime={play} onQuote={pick} onChanged={refresh} />
     </div>
+    </CallTranslation>
   );
 }
 
-const STATE: Record<string, string> = {
+const STATE: Record<string, Phrase> = {
   not_analysed: "A private call is never analysed.", not_started: "The analysis has not started. It begins when the transcript is finished.",
   in_progress: "The analysis is running. This page updates by itself.",
 };
 function Overview({ report: r, onPick, changed }: { report: CallReport; onPick: (findingId: string) => void; changed: () => void }) {
   const again = useAction();
+  const { lang, t, l } = useWords();
   const waiting = r.analysis === "in_progress" || r.analysis === "not_started";
   return (
-    <Panel title="Conversation intelligence report" note="Written by AI from a machine transcript. It can be wrong. It is not proof, and an officer decides."
+    <Panel title={<Title p="Conversation intelligence report" />} note={t("Written by AI from a machine transcript. It can be wrong. It is not proof, and an officer decides.")}
       actions={<span className="flex flex-wrap gap-2 print:hidden">
-        {r.can_analyse_again && <Button size="sm" variant={r.analysis === "incomplete" || r.outdated ? "default" : "outline"} disabled={again.busy} onClick={() => void again.run(async () => { await recordings.analyse(r.recording_id); changed(); })}>{again.busy ? <Busy /> : <RefreshCw />}Analyse again</Button>}
-        <Button size="sm" variant="outline" onClick={() => window.print()}><Printer />Print</Button></span>}>
+        {r.can_analyse_again && <Button size="sm" variant={r.analysis === "incomplete" || r.outdated ? "default" : "outline"} disabled={again.busy} onClick={() => void again.run(async () => { await recordings.analyse(r.recording_id); changed(); })}>{again.busy ? <Busy /> : <RefreshCw />}{t("Analyse again")}</Button>}
+        <Button size="sm" variant="outline" onClick={() => window.print()}><Printer />{t("Print")}</Button></span>}>
       {again.error && <ErrorNote className="mb-3" error={again.error} />}
       <div className="grid gap-x-8 gap-y-5 lg:grid-cols-[17rem_minmax(0,1fr)]">
         <div>
-          <h3 className="text-sm font-semibold">Overall risk, provisional</h3>
-          <div className="mt-2 flex items-center gap-2 text-xl font-semibold [&>span]:text-base">{r.overall_risk ? <SeverityTag severity={r.overall_risk} /> : r.analysis === "done" ? "No open concern" : "Not assessed"}</div>
-          <p className="mt-2 text-sm">{r.overall_risk_reason}</p>
+          <h3 className="text-sm font-semibold"><Title p="Overall risk, provisional" /></h3>
+          <div className="mt-2 flex items-center gap-2 text-xl font-semibold [&>span]:text-base">{r.overall_risk ? <SeverityTag severity={r.overall_risk} /> : t(r.analysis === "done" ? "No open concern" : "Not assessed")}</div>
+          <p className="mt-2 text-sm break-words"><AiText>{r.overall_risk_reason}</AiText></p>
           {r.requires_human_review && <p className="mt-2"><SourceTag kind="machine" /></p>}
         </div>
         <div>
-          <h3 className="text-sm font-semibold">What happened in the conversation</h3>
-          {r.conversation_summary ? <p className="mt-1 max-w-[75ch] whitespace-pre-line">{r.conversation_summary}</p>
-            : <p className="mt-1 text-muted-foreground">{STATE[r.analysis] ?? (r.outdated ? "This call was analysed before summaries and translations existed. Analyse it again to get them." : "The analysis wrote no summary.")}</p>}
-          <p className="mt-2 text-sm text-muted-foreground">{r.language.map(languageLabel).join(", ") || "Language not identified"}{r.duration ? `, ${position(r.duration * 1000)} long` : ""}{waiting && <> <Busy /></>}</p>
+          <h3 className="text-sm font-semibold"><Title p="What happened in the conversation" /></h3>
+          {r.conversation_summary ? <p className="mt-1 max-w-[75ch] break-words whitespace-pre-line"><AiText>{r.conversation_summary}</AiText></p>
+            : <p className="mt-1 text-muted-foreground">{t(STATE[r.analysis] ?? (r.outdated ? "This call was analysed before summaries and translations existed. Analyse it again to get them." : "The analysis wrote no summary."))}</p>}
+          <p className="mt-2 text-sm text-muted-foreground">{r.language.map((x) => languageLabel(x, lang)).join(", ") || t("Language not identified")}{r.duration ? `, ${t("{time} long", { time: position(r.duration * 1000) })}` : ""}{waiting && <> <Busy /></>}</p>
         </div>
       </div>
       {r.threat_categories.length > 0 && (
         <div className="mt-5 border-t pt-4">
-          <h3 className="text-sm font-semibold">What was found</h3>
+          <h3 className="text-sm font-semibold"><Title p="What was found" /></h3>
           <ul className="mt-2 flex flex-wrap gap-2">
             {r.threat_categories.map((c) => {
               const first = r.findings.find((f) => f.threat_category === c.category && f.verdict !== "officer_false_alarm");
-              return <li key={c.category}><button type="button" className="flex items-center gap-2 rounded-md border px-3 py-1.5 hover:bg-accent" onClick={() => first && onPick(first.finding_id)}><SeverityTag severity={c.highest_severity} /><span className="font-medium">{categoryShort(c.category)}</span><span className="text-sm text-muted-foreground tabular-nums">{c.findings}</span></button></li>;
+              return <li key={c.category}><button type="button" className="flex max-w-full flex-wrap items-center gap-2 rounded-md border px-3 py-1.5 text-left hover:bg-accent" onClick={() => first && onPick(first.finding_id)}><SeverityTag severity={c.highest_severity} /><span className="font-medium">{l(categoryShort(c.category))}</span><span className="text-sm text-muted-foreground tabular-nums">{c.findings}</span></button></li>;
             })}
           </ul>
         </div>
@@ -109,13 +121,14 @@ function Overview({ report: r, onPick, changed }: { report: CallReport; onPick: 
 
 /** What the reader cannot rely on, and what to do about it. */
 function Reliance({ report: r }: { report: CallReport }) {
+  const { t } = useWords();
   if (!r.uncertainty_notes.length && !r.recommended_review_actions.length) return null;
-  const list = (items: string[]) => <ul className="mt-1 list-disc space-y-1 pl-5">{items.map((n) => <li key={n}>{n}</li>)}</ul>;
+  const list = (items: string[]) => <ul className="mt-1 list-disc space-y-1 pl-5">{items.map((n) => <li key={n} className="break-words"><AiText>{n}</AiText></li>)}</ul>;
   return (
-    <Panel title="Limits and checks">
+    <Panel title={<Title p="Limits and checks" />}>
       <div className="grid gap-5 md:grid-cols-2">
-        <div><h3 className="text-sm font-semibold">Limits of this transcript and analysis</h3>{r.uncertainty_notes.length ? list(r.uncertainty_notes) : <p className="mt-1">None was noted. Machine transcripts can still mishear words, names and languages.</p>}</div>
-        {r.recommended_review_actions.length > 0 && <div><h3 className="text-sm font-semibold">Before anyone relies on it</h3>{list(r.recommended_review_actions)}</div>}
+        <div><h3 className="text-sm font-semibold"><Title p="Limits of this transcript and analysis" /></h3>{r.uncertainty_notes.length ? list(r.uncertainty_notes) : <p className="mt-1">{t("None was noted. Machine transcripts can still mishear words, names and languages.")}</p>}</div>
+        {r.recommended_review_actions.length > 0 && <div><h3 className="text-sm font-semibold"><Title p="Before anyone relies on it" /></h3>{list(r.recommended_review_actions)}</div>}
       </div>
     </Panel>
   );

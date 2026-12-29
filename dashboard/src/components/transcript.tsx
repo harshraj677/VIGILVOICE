@@ -9,13 +9,15 @@ import { ApiError } from "@/lib/api/client";
 import type { CallReport, Gap, Line } from "@/lib/api/types";
 import { categoryLabel, languageLabel, plural, position, sideLabel, when, words } from "@/lib/format";
 import { useLiveEvent } from "@/lib/live";
+import { useWords } from "@/lib/report-language";
 import { marksOf, pieces, worst, type Mark } from "@/lib/marks";
 import { useLoad } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
 
-export const MachineNote = ({ estimated }: { estimated?: boolean }) => (
-  <p className="text-sm text-muted-foreground">Machine transcript. It can mishear words, names and languages; check the audio before relying on it.{estimated && " Times marked ≈ are estimates: the speech service gave none."}</p>
-);
+export function MachineNote({ estimated }: { estimated?: boolean }) {
+  const { t } = useWords();
+  return <p className="text-sm text-muted-foreground">{t("Machine transcript. It can mishear words, names and languages; check the audio before relying on it.")}{estimated && ` ${t("Times marked ≈ are estimates: the speech service gave none.")}`}</p>;
+}
 
 export function Marked({ text, find, marks }: { text: string; find: string; /** Where the server found the words, or a name that sounds like them. */ marks?: { start: number; end: number }[] }) {
   if (marks?.length) return pieces(text, [], "", marks).map((p, i) => (p.found ? <mark key={i} className="rounded-xs bg-gold/40">{p.text}</mark> : <span key={i}>{p.text}</span>));
@@ -46,6 +48,7 @@ export function Lines({ lines, gaps = [], marks, find = "", onTime, onQuote, app
   lines: Line[]; gaps?: Gap[];
   marks?: Map<string, Mark[]>; find?: string; onTime?: (ms: number) => void; onQuote?: (ms: number, findingId: string, endMs?: number) => void; approximate?: boolean;
 }) {
+  const { l } = useWords();
   const rows = useMemo<Row[]>(() => [
     ...lines.map((line) => ({ at: line.startMs, line })), ...gaps.map((gap) => ({ at: gap.startMs, gap })),
   ].sort((a, b) => a.at - b.at), [lines, gaps]);
@@ -65,10 +68,10 @@ export function Lines({ lines, gaps = [], marks, find = "", onTime, onQuote, app
         return (
           <li key={line.id} data-line={line.id} className={cn("grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 px-4 py-2 sm:grid-cols-[4.5rem_8rem_minmax(0,1fr)]", mark && EDGE[mark.severity])}>
             <LineTime ms={line.startMs} approximate={approximate} onTime={onTime} />
-            <span className={cn("text-sm font-semibold", line.channel === "outside" ? "text-gold-ink" : line.channel === "inmate" ? "text-primary" : "text-muted-foreground")}>{line.speaker ?? sideLabel(line.channel)}</span>
+            <span className={cn("text-sm font-semibold", line.channel === "outside" ? "text-gold-ink" : line.channel === "inmate" ? "text-primary" : "text-muted-foreground")}>{line.speaker ?? l(sideLabel(line.channel))}</span>
             <div className="max-sm:col-start-2">
               <p lang={line.language ?? undefined} className="break-words"><MarkedLine text={line.text} marks={quotes} find={find} onPlay={onQuote} /></p>
-              {mark && <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground"><SeverityTag severity={mark.severity} />{[...new Set(quotes.map((q) => categoryLabel(q.category)))].join(", ")}</p>}
+              {mark && <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground"><SeverityTag severity={mark.severity} />{[...new Set(quotes.map((q) => l(categoryLabel(q.category))))].join(", ")}</p>}
             </div>
           </li>
         );
@@ -86,6 +89,7 @@ export const PENDING = ["queued", "transcribing", "analysing", "running", "pendi
 export function TranscriptView({ callId, report, onTime, onQuote, onChanged }: {
   callId: string; report: CallReport | null; onTime?: (ms: number) => void; onQuote?: (ms: number, findingId: string, endMs?: number) => void; /** The call moved on, so its report may have too. */ onChanged?: () => void;
 }) {
+  const { lang, t } = useWords();
   const [find, setFind] = useState("");
   const [side, setSide] = useState("");
   const [only, setOnly] = useState("");
@@ -147,11 +151,11 @@ export function TranscriptView({ callId, report, onTime, onQuote, onChanged }: {
           ...(about.data ? [["Source", about.data.source === "live" ? "Live call" : "Uploaded recording"], [about.data.source === "live" ? "Call started" : "Recorded", when(about.data.startedAt)],
             ["Authority", about.data.authorityRef ?? "None recorded"], ["Line times", !about.data.timing ? "None yet" : about.data.timing === "provider" ? "From the speech service, not checked by ear" : "Estimated"]] as [string, React.ReactNode][] : []),
           ...(data?.head ? [["Version", `${data.head.version} (${data.head.modelName})`], ["Length", position(data.head.durationMs)],
-            ["Languages", data.head.detectedLanguages?.map(languageLabel).join(", ") || "Not identified"]] as [string, React.ReactNode][] : []),
+            ["Languages", data.head.detectedLanguages?.map((x) => languageLabel(x, lang)).join(", ") || "Not identified"]] as [string, React.ReactNode][] : []),
         ]} />
       </Panel>
       {failed && <ErrorNote error={new ApiError(0, `Transcription failed${status.data.transcription?.errorCode ? ` (${status.data.transcription.errorCode.replace(/_/g, " ")})` : ""}. This call has not been fully screened, so having no alerts says nothing about it.`)} />}
-      <Panel title="Transcript" note={<><MachineNote estimated={rough} />{marks.size > 0 && <p className="text-sm text-muted-foreground">Marked words are the AI&apos;s exact quotes.{onQuote && " Select one to hear it."}</p>}</>} flush>
+      <Panel title={t("Transcript")} note={<><MachineNote estimated={rough} />{lang === "kn" && <p className="text-sm">{t("The lines are the original words of the call and are not translated.")}</p>}{marks.size > 0 && <p className="text-sm text-muted-foreground">{t("Marked words are the AI's exact quotes.")}{onQuote && ` ${t("Select one to hear it.")}`}</p>}</>} flush>
         {content.error ? <div className="p-4"><ErrorNote error={content.error} retry={content.reload} /></div>
           : content.loading ? <Loading rows={6} />
             : !data?.lines.length ? (

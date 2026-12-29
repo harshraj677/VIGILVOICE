@@ -178,9 +178,17 @@ async def main() -> None:
     log.warning("detection: %s, prompt %s. Synthetic or acted transcripts only. Findings "
                 "are for a person to review, never proof", classifier.model_name,
                 classifier.prompt_version)
+    from .translation import GeminiTranslator
+    from .translation_store import TranslationLane, WorkerTranslations  # it needs this module
+
+    sessions, stop = make_sessions(engine), asyncio.Event()
+    worker = DetectionWorker(cfg, WorkerDetections(sessions, cfg, classifier), classifier)
+    lanes = [worker.run(stop)]
+    if cfg.translation_enabled:  # reports in Kannada, when an officer asks for one
+        lanes.append(TranslationLane(cfg, WorkerTranslations(sessions, cfg), GeminiTranslator(cfg),
+                                     worker).run(stop))
     try:
-        await DetectionWorker(cfg, WorkerDetections(make_sessions(engine), cfg, classifier),
-                              classifier).run(asyncio.Event())
+        await asyncio.gather(*lanes)
     finally:
         await engine.dispose()
 

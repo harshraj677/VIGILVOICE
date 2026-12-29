@@ -41,7 +41,7 @@ Run from `backend/`:
 - Say in the pull request which tests you ran and their result, including failures
   and skips. Do not report a test as passing unless you ran it.
 - `test_browser_call.py` measures real audio to a tenth of a second. Run it alone: on a busy computer its times are off.
-- `test_e2e_dashboard.py` needs a dashboard built from the same version (`npm run build` in `dashboard/`).
+- `test_e2e_dashboard.py` and `test_e2e_kannada.py` need a dashboard built from the same version (`npm run build` in `dashboard/`).
 - One test is intermittent ([PROJECT_STATUS.md](PROJECT_STATUS.md#test-status)). Any other
   failure is yours to explain.
 - Update the documents that describe what you changed.
@@ -64,8 +64,9 @@ row-level security, the audit log, database migrations, and the severity rules.
   | `0012` | Proposed, not approved: dashboard audit viewer and closing accounts | `backend/proposals/` |
   | `0013` | Proposed, not approved: monitoring orders | `backend/proposals/` |
   | `0014` | Module 3, conversation report and second analysis. **Needs a second reviewer** | `feature/threat-intelligence` |
+  | `0015` | Module 3, reports in Kannada: one new table. **Needs a second reviewer** | `feature/threat-intelligence` |
 
-- `0014` follows `0008`. If `0012` is approved later, its `down_revision` must become `0014`; `0013` stays after it.
+- `0014` follows `0008`, and `0015` follows `0014`. If `0012` is approved later, its `down_revision` must become `0015`; `0013` stays after it.
 - **Claim the next number with the team before writing one**, by adding it here.
 - `0009` to `0011` reached `main` first, so Module 4 joined the chain: `0008_alerts.py` has
   `down_revision = "0011"`. `alembic heads` must then print one line. Chained this way, `0008`

@@ -6,6 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { ApiError } from "@/lib/api/client";
 import type { AlertStatus, HistoryEntry, LiveSession, Severity } from "@/lib/api/types";
 import { actorLabel, historyLabel, incidentStatusLabel, monitoringView, severityLabel, statusLabel, when } from "@/lib/format";
+import { useWords } from "@/lib/report-language";
 import { cn } from "@/lib/utils";
 
 export function PageHeader({ title, children, actions }: { title: string; children?: React.ReactNode; actions?: React.ReactNode }) {
@@ -21,7 +22,7 @@ export function PageHeader({ title, children, actions }: { title: string; childr
 }
 
 export function Panel({ title, note, actions, children, className, flush }: {
-  title?: string; note?: React.ReactNode; actions?: React.ReactNode; children: React.ReactNode; className?: string; flush?: boolean;
+  title?: React.ReactNode; note?: React.ReactNode; actions?: React.ReactNode; children: React.ReactNode; className?: string; flush?: boolean;
 }) {
   return (
     <section className={cn("min-w-0 rounded-lg border bg-card print:break-inside-avoid", className)}>
@@ -42,6 +43,7 @@ export function Panel({ title, note, actions, children, className, flush }: {
 const tag = "inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-1.5 py-0.5 text-xs font-semibold";
 /** Severity is always a word with an icon. Red belongs to critical alone. */
 export function SeverityTag({ severity }: { severity: Severity }) {
+  const { l } = useWords();
   const look = {
     critical: ["bg-destructive text-white", OctagonAlert],
     high: ["bg-high-soft text-high ring-1 ring-high/40", AlertTriangle],
@@ -49,12 +51,13 @@ export function SeverityTag({ severity }: { severity: Severity }) {
     low: ["bg-muted text-muted-foreground ring-1 ring-border", Info],
   } as const;
   const [style, Icon] = look[severity];
-  return <span className={cn(tag, style)}><Icon className="size-3" aria-hidden />{severityLabel(severity)}</span>;
+  return <span className={cn(tag, style)}><Icon className="size-3" aria-hidden />{l(severityLabel(severity))}</span>;
 }
 export function StatusTag({ status, incident }: { status: AlertStatus | string; incident?: boolean }) {
+  const { l } = useWords();
   const style = ["resolved", "closed", "dismissed"].includes(status) ? "bg-muted text-muted-foreground"
     : status === "open" ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground";
-  return <span className={cn(tag, style)}>{incident ? incidentStatusLabel(status) : statusLabel(status)}</span>;
+  return <span className={cn(tag, style)}>{l(incident ? incidentStatusLabel(status) : statusLabel(status))}</span>;
 }
 export function MonitoringTag({ session }: { session: Pick<LiveSession, "monitoring" | "missingAudio"> }) {
   const view = monitoringView(session);
@@ -63,9 +66,10 @@ export function MonitoringTag({ session }: { session: Pick<LiveSession, "monitor
 }
 /** Marks what a machine produced and what a person decided. */
 export function SourceTag({ kind }: { kind: "machine" | "officer" }) {
+  const { t } = useWords();
   return kind === "machine"
-    ? <span className={cn(tag, "border border-dashed border-input text-muted-foreground")}>AI finding, not verified</span>
-    : <span className={cn(tag, "bg-good-soft text-good")}>Officer decision</span>;
+    ? <span className={cn(tag, "border border-dashed border-input text-muted-foreground")}>{t("AI finding, not verified")}</span>
+    : <span className={cn(tag, "bg-good-soft text-good")}>{t("Officer decision")}</span>;
 }
 
 export function ErrorNote({ error, retry, className }: { error: ApiError; retry?: () => void; className?: string }) {

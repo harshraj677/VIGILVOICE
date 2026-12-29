@@ -157,9 +157,10 @@ async def listing(request: Request, limit: int = Query(50, ge=1, le=200),
                   detection_id: UUID | None = Query(None, alias="detectionId"),
                   assigned_to: str | None = Query(None, alias="assignedTo"),
                   prison_id: str | None = Query(None, alias="prisonId"),
-                  quotes: bool = False,
+                  quotes: bool = False, language: Literal["kn"] | None = None,
                   officer: Officer = Depends(require_alerts)) -> dict[str, Any]:
-    """`quotes`: also the first words quoted for each alert, which is audited by alert."""
+    """`quotes`: also the first words quoted for each alert, which is audited by alert.
+    `language`: with the Kannada that is kept already. Asks for no translation."""
     urgent = sort == "urgent"
     after = urgent_cursor(cursor) if urgent else cursor_of(cursor)
     filters = {"severity": severity, "status": status, "category": category, "source": source,
@@ -168,7 +169,8 @@ async def listing(request: Request, limit: int = Query(50, ge=1, le=200),
     async with guarded(request, officer, f"prison:{officer.prison_id}", "list") as alerts:
         own_prison(officer, prison_id)
         rows = await alerts.listing(officer, filters, urgent, limit + 1, after)
-        shown = await previews(alerts.sessions, officer, rows[:limit]) if quotes else {}
+        shown = await previews(alerts.sessions, officer, rows[:limit],
+                               language) if quotes else {}
     following = None
     if len(rows) > limit:
         last = rows[limit - 1]

@@ -29,9 +29,12 @@ from .db import Sessions, transaction
 from .detection import (CATEGORIES, SEVERITIES, Category, Certainty, Explicitness,
                         Immediacy, Level, Severity, language_of, place)
 from .detection_api import NOT_FOUND, NOTICE, database, overall, repo, why
-from .detection_store import latest_jobs, line_of, not_found_again
+from .detection_store import latest_jobs, line_of, not_found_again, shown_transcript
 from .errors import ApiError
-from .models import Alert, Call, Detection, DetectionEvidence, Transcript, TranscriptSegment
+from .models import (Alert, Call, Detection, DetectionEvidence, ReportTranslation,
+                     TranscriptSegment)
+from .translation import NOTE, Need
+from .translation_store import quote_need
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/calls")
@@ -222,12 +225,8 @@ def risk(state: str, findings: list[Found]) -> tuple[Any, str]:
 
 
 async def build(s: AsyncSession, call: Call) -> Report:
-    run = await s.scalar(select(Transcript).where(
-        Transcript.call_id == call.id, Transcript.status.in_(("processing", "completed", "partial")))
-        .order_by(Transcript.is_current.desc(), Transcript.version.desc()).limit(1))
-    every = await latest_jobs(s, call.id)
-    if not call.monitored:  # nothing that was said, not even a summary of it
-        run, every = None, []
+    run = await shown_transcript(s, call)
+    every = await latest_jobs(s, call.id) if call.monitored else []
     jobs = [j for j in every if run is not None and j.transcript_id == run.id]
     full = [j for j in jobs if j.kind == "full"]
     state = overall(call, jobs)
@@ -382,11 +381,13 @@ async def analyse(call_id: UUID, request: Request,
     return {"callId": str(call_id), "analysis": "in_progress"}
 
 
-async def previews(sessions: Sessions, officer: Officer, alerts: list[Alert]
-                   ) -> dict[uuid.UUID, dict[str, Any]]:
+async def previews(sessions: Sessions, officer: Officer, alerts: list[Alert],
+                   language: str | None = None) -> dict[uuid.UUID, dict[str, Any]]:
     """The words quoted for each alert's finding, for lists and banners. The first quote is
     at the top level and every quote, in order of time, in `words`. Audited by alert, as these
-    are words from a call. Opening the evidence is still needed before a decision."""
+    are words from a call. Opening the evidence is still needed before a decision.
+    `language`: also the translations that are already kept (`kannada`, or None). A list never
+    asks for one."""
     wanted = {a.detection_id: a.id for a in alerts if a.detection_id}
     if not wanted:
         return {}
@@ -400,6 +401,16 @@ async def previews(sessions: Sessions, officer: Officer, alerts: list[Alert]
             .order_by(DetectionEvidence.start_ms, DetectionEvidence.id))).all()
         gone = await not_found_again(s, list({d.id: d for d, _, _ in rows}.values()))
         closed = {a.detection_id for a in alerts if a.assessment}
+        kept: dict[uuid.UUID, dict[str, Any]] = {} if language is None else {
+            r.call_id: r.texts for r in await s.scalars(select(ReportTranslation).where(
+                ReportTranslation.call_id.in_({a.call_id for a in alerts}),
+                ReportTranslation.language == language))}
+
+        def translated(d: Detection, need: Need | None) -> dict[str, Any]:
+            if language is None:
+                return {}
+            return {"kannada": kept.get(d.call_id, {}).get(need.key) if need else None}
+
         for d, e, line in rows:
             quote = quote_of(e, line)
             if quote is None:
@@ -409,9 +420,12 @@ async def previews(sessions: Sessions, officer: Officer, alerts: list[Alert]
                 "translation": quote.translated_evidence,
                 "translationUnsure": quote.translation_uncertain,
                 "speaker": quote.speaker_id, "startMs": round(quote.start_time * 1000),
-                "endMs": round(quote.end_time * 1000), "timing": quote.timing}
+                "endMs": round(quote.end_time * 1000), "timing": quote.timing,
+                **translated(d, quote_need(e, line))}
             if d.id not in shown:
+                about = translated(d, Need(NOTE, d.explanation)).get("kannada")
                 shown[d.id] = {**part, "quotes": 0, "words": [], "target": d.target,
+                               **({} if language is None else {"explanationKannada": about}),
                                "explanation": d.explanation, "severityReason": why(d),
                                "notFoundAgain": d.id in gone and d.id not in closed}
             shown[d.id]["quotes"] += 1

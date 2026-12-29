@@ -6,9 +6,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { Alert } from "@/lib/api/types";
 import { ago, categoryLabel, position, timeSpan, when } from "@/lib/format";
 import { useLive } from "@/lib/live";
+import { useWords } from "@/lib/report-language";
 
 export function AlertTable({ alerts, compact }: { alerts: Alert[]; compact?: boolean }) {
   const { nameOf } = useLive();
+  const { l } = useWords();
   return (
     <Table>
       <TableHeader><TableRow>
@@ -19,7 +21,7 @@ export function AlertTable({ alerts, compact }: { alerts: Alert[]; compact?: boo
         {alerts.map((a) => (
           <TableRow key={a.alertId}>
             <TableCell className="pl-4"><SeverityTag severity={a.severity} /></TableCell>
-            <TableCell className={a.preview ? "min-w-64 whitespace-normal" : undefined}><Link className="font-medium text-primary underline decoration-input underline-offset-3 hover:decoration-primary" href={`/alerts?id=${a.alertId}`}>{categoryLabel(a.category)}</Link>
+            <TableCell className={a.preview ? "min-w-64 whitespace-normal" : undefined}><Link className="font-medium text-primary underline decoration-input underline-offset-3 hover:decoration-primary" href={`/alerts?id=${a.alertId}`}>{l(categoryLabel(a.category))}</Link>
               {a.preview?.words.map((w, i) => <QuoteWords key={i} className="mt-1 text-sm" at={timeSpan(w)} quote={w.quote} translation={w.translation} unsure={w.translationUnsure} language={w.language} />)}
               {a.preview && <span className="mt-1 line-clamp-3 text-sm text-muted-foreground">Why: {a.preview.explanation}</span>}
               {a.preview?.notFoundAgain && <span className="mt-1 block text-sm text-gold-ink">Not found again by the newest analysis</span>}</TableCell>

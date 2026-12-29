@@ -537,6 +537,35 @@ class DetectionEvidence(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
+class ReportTranslation(Base):
+    """A call's report in another language (migration 0015). The report itself stays as it is."""
+
+    __tablename__ = "report_translations"
+    __table_args__ = (
+        ForeignKeyConstraint(["call_id", "prison_id"], ["calls.id", "calls.prison_id"],
+                             name="report_translations_call_fkey"),)
+    call_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    language: Mapped[str] = mapped_column(primary_key=True)
+    prison_id: Mapped[str]
+    # By a hash of the words translated: {"text": ..., "unsure": ...}
+    texts: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=sql_text("'{}'::jsonb"))
+    # By the same hash, why a translation did not pass our checks.
+    refused: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=sql_text("'{}'::jsonb"))
+    requested_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    finished_at: Mapped[datetime | None]
+    error_code: Mapped[str | None]
+    attempts: Mapped[int] = mapped_column(server_default=sql_text("0"))  # since the last end
+    requests: Mapped[int] = mapped_column(server_default=sql_text("0"))  # to the provider, ever
+    next_attempt_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    last_request_at: Mapped[datetime | None]
+    lease_owner: Mapped[str | None]
+    lease_until: Mapped[datetime | None]
+    model_name: Mapped[str | None]
+    prompt_version: Mapped[str | None]
+    input_tokens: Mapped[int] = mapped_column(server_default=sql_text("0"))
+    output_tokens: Mapped[int] = mapped_column(server_default=sql_text("0"))
+
+
 def _officer_fk(table: str, column: str) -> ForeignKeyConstraint:
     return ForeignKeyConstraint([column, "prison_id"], ["officers.id", "officers.prison_id"],
                                 name=f"{table}_{column}_fkey")

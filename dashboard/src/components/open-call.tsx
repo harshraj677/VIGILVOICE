@@ -75,7 +75,7 @@ export function StoredCalls({ page }: { page: "/transcripts" | "/player" | "/rec
               <TableCell>{!c.monitored ? "Private, nothing kept" : c.source === "live" ? "Live call" : "Recording"}</TableCell>
               <TableCell>{when(c.startedAt)}</TableCell>
               <TableCell className={c.status === "failed" ? "text-high" : ""}>{!c.monitored ? "–" : callStatusLabel(c.status)}{c.failure && `: ${words(c.failure).toLowerCase()}`}</TableCell>
-              <TableCell>{c.transcript?.languages.map(languageLabel).join(", ") || "–"}</TableCell>
+              <TableCell>{c.transcript?.languages.map((x) => languageLabel(x)).join(", ") || "–"}</TableCell>
               <TableCell className="text-right tabular-nums">{position(c.durationMs)}</TableCell>
               <TableCell className="pr-4 text-right tabular-nums">{c.alerts}{c.pendingAlerts > 0 && <span className="text-muted-foreground"> ({c.pendingAlerts} open)</span>}</TableCell>
             </TableRow>))}</TableBody>

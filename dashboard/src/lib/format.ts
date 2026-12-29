@@ -1,4 +1,5 @@
 import type { AlertStatus, HistoryEntry, LiveSession, Severity } from "@/lib/api/types";
+import { phrase, type Lang } from "@/lib/i18n";
 
 const IST = "Asia/Kolkata";
 const dateTime = new Intl.DateTimeFormat("en-IN", { timeZone: IST, day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
@@ -28,9 +29,9 @@ export function position(ms: number | null | undefined): string {
   return m < 60 ? `${m}:${tail}` : `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}:${tail}`;
 }
 /** When words were said: "0:03 to 0:05". Estimated times are marked. */
-export function timeSpan(w: { startMs: number; endMs: number; timing: string }): string {
+export function timeSpan(w: { startMs: number; endMs: number; timing: string }, lang: Lang = "en"): string {
   const [from, to] = [position(w.startMs), position(w.endMs)];
-  return `${w.timing === "estimated" ? "≈ " : ""}${from}${from === to ? "" : ` to ${to}`}`;
+  return `${w.timing === "estimated" ? "≈ " : ""}${from === to ? from : phrase(lang, "{from} to {to}", { from, to })}`;
 }
 export const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 export const shortId = (id: string) => id.slice(0, 8);
@@ -60,9 +61,9 @@ export const sideLabel = (channel: string | null | undefined) =>
   channel === "inmate" ? "Prisoner" : channel === "outside" ? "Outside party" : "Speaker not identified";
 /** A side of a live call, or the label that the speech service gave a voice. */
 export const speakerLabel = (id: string | null | undefined) => (id && id !== "inmate" && id !== "outside" && id !== "unknown" ? id : sideLabel(id));
-export const languageLabel = (tag: string | null | undefined) => {
-  if (!tag) return "Language not identified";
-  try { return new Intl.DisplayNames(["en"], { type: "language" }).of(tag) ?? tag; } catch { return tag; }
+export const languageLabel = (tag: string | null | undefined, lang: Lang = "en") => {
+  if (!tag) return phrase(lang, "Language not identified");
+  try { return new Intl.DisplayNames([lang], { type: "language" }).of(tag) ?? tag; } catch { return tag; }
 };
 
 export interface MonitoringView { label: string; detail: string; tone: "good" | "wait" | "bad" | "quiet" }

@@ -434,6 +434,15 @@ async def latest_jobs(s: AsyncSession, call_id: uuid.UUID) -> list[DetectionJob]
         .order_by(DetectionJob.id)))
 
 
+async def shown_transcript(s: AsyncSession, call: Call) -> Transcript | None:
+    """The transcript that a call's report is about."""
+    if not call.monitored:  # nothing that was said, not even a summary of it
+        return None
+    return await s.scalar(select(Transcript).where(
+        Transcript.call_id == call.id, Transcript.status.in_(("processing", "completed", "partial")))
+        .order_by(Transcript.is_current.desc(), Transcript.version.desc()).limit(1))
+
+
 class ApiDetections:
     """Reads and reviews, in the signed-in officer's prison only."""
 

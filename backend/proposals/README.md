@@ -12,8 +12,8 @@
 Patch 5 helps only after some session has returned a line. Until then, a close with code 1008 is still taken for a
 refused key.
 
-**Migration `0014` now follows `0008` directly.** Before either migration here is used, change its
-`down_revision` (`0012` after `0014`), or `alembic heads` prints two lines.
+**Migration `0014` now follows `0008` directly, and `0015` follows it.** Before either migration here is used, change its
+`down_revision` (`0012` after `0015`), or `alembic heads` prints two lines.
 
 To try them, from the repository root:
 

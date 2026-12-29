@@ -30,7 +30,7 @@ def module_04(db: Database, folder: Path) -> Config:
     """The migrations as they were on feature/module-04-alerts: 0008 follows 0007."""
     shutil.copytree(ROOT / "migrations", folder / "migrations")
     versions = folder / "migrations" / "versions"
-    for later in ("0009", "0010", "0011", "0012", "0014"):  # 0012 may not be adopted
+    for later in ("0009", "0010", "0011", "0012", "0014", "0015"):  # 0012 may not be adopted
         for file in versions.glob(f"{later}_*.py"):
             file.unlink()
     alerts = versions / "0008_alerts.py"
@@ -121,12 +121,12 @@ def starts(db: Database) -> None:
     asyncio.run(go())
 
 
-@pytest.mark.parametrize("start", ["0007", "0009", "0010", "0011", "0008", "0014"])
+@pytest.mark.parametrize("start", ["0007", "0009", "0010", "0011", "0008", "0014", "0015"])
 def test_a_database_from_main_upgrades(base: Database, clean: list[str], start: str,
                                        tmp_path: Path) -> None:
-    """0008 comes after 0011, and 0014 after 0008."""
+    """0008 comes after 0011, 0014 after 0008, and 0015 after that."""
     command.upgrade(base.alembic(), start)
-    fill(base, alerts=start in ("0008", "0014"))
+    fill(base, alerts=start in ("0008", "0014", "0015"))
     if start != "0007":
         sign_ins(base)
     before = rows(base)
