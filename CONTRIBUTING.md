@@ -61,11 +61,11 @@ row-level security, the audit log, database migrations, and the severity rules.
   | `0011` | Module 2, the recording of a live call | `main` |
 
 - **Claim the next number with the team before writing one**, by adding it here.
-- `0009` to `0011` reached `main` first, so Module 4 joins the chain: in `0008_alerts.py` set
+- `0009` to `0011` reached `main` first, so Module 4 joined the chain: `0008_alerts.py` has
   `down_revision = "0011"`. `alembic heads` must then print one line. Chained this way, `0008`
   upgraded and downgraded cleanly on an empty test database.
 - **If your database is already at `0008`**, back it up and run `alembic downgrade 0007`
-  *before* that edit, then `alembic upgrade head` after it. Otherwise Alembic would treat
+  *before* you pull that change, then `alembic upgrade head` after it. Otherwise Alembic would treat
   `0009` to `0011` as applied and never run them. The downgrade refuses once an alert exists;
   in that case use a fresh development database.
 - `0009` and `0010` were pushed as `0008` and `0009` for a few hours on 29 December. If
@@ -73,7 +73,7 @@ row-level security, the audit log, database migrations, and the severity rules.
   if it says `0008`, or `alembic stamp 0010` if it says `0009`.
 - Never edit a migration that is already on `main`. Add a new one.
 - Each migration needs an upgrade, a downgrade (or a downgrade that refuses safely,
-  as `0006` and `0007` do), and a test.
+  as `0006` to `0008` do), and a test.
 - Give new tables row-level security by `prison_id`, and grant the API and worker
   roles only what they need.
 

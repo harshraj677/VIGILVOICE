@@ -19,7 +19,8 @@ from vigilvoice.db import make_engine, make_sessions, transaction
 from vigilvoice.models import AuditLog, Base
 from vigilvoice.records import ApiCalls, CallRecord, WorkerCalls
 
-TABLES = {"officers", "inmates", "approved_contacts", "calls", "audit_log",
+TABLES = {"alerts", "alert_history", "incidents", "incident_alerts",
+          "incident_history", "officers", "inmates", "approved_contacts", "calls", "audit_log",
           "transcripts", "transcript_segments", "transcription_parts",
           "live_sessions", "live_participants", "live_tracks", "live_events",
           "live_workers", "live_partials", "ws_tickets", "transcription_streams",

@@ -144,7 +144,7 @@ def test_a_finding_is_stored_with_its_evidence_for_review(cfg: Settings, db: Dat
     assert e == ("I will break his legs", "inmate", 4000, 7500, "en")
     assert jobs(db) == [("full", "done", 1, 0, None, 1, 0, "fake-1")]
     assert query(db.owner, "SELECT status FROM calls WHERE id=:c", c=call_id) == [("complete",)]
-    assert actions(db) == ["detection_created", "analysis_completed"]
+    assert actions(db) == ["detection_created", "alert_created", "analysis_completed"]
 
 
 def test_a_harmless_call_leaves_nothing_but_a_finished_job(cfg: Settings, db: Database) -> None:

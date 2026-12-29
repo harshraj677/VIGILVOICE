@@ -9,7 +9,7 @@ specification's full design is in
 | Component | Purpose | State |
 |---|---|---|
 | **Calling app** | A prisoner calls an approved contact from a fixed device owned by the department | Not built. A browser page (`/call`) stands in for it, with a link the officer hands out |
-| **Backend** | FastAPI API, background workers, PostgreSQL, LiveKit, Gemini | Partly built: Modules 1 to 3 |
+| **Backend** | FastAPI API, background workers, PostgreSQL, LiveKit, Gemini | Partly built: Modules 1 to 4 |
 | **Officer dashboard** | Next.js screens for live calls, transcripts, alerts and reports | Not built |
 
 ## Built today
@@ -37,7 +37,7 @@ specification's full design is in
                Gemini (gemini-3.5-flash-lite, JSON schema) ---> checked findings
                       |
                       v
-   detections + detection_evidence (pending_review)  ---->  REST API + WebSocket
+   detections + detection_evidence + one alert each   ---->  REST API + WebSocket
                                                               (/v1/..., /v1/live/events)
                                                                        |
                                                         officer dashboard (not built)
@@ -50,7 +50,7 @@ specification's full design is in
 | API | `python -m vigilvoice.serve` | REST, WebSocket and the call page `/call` on `127.0.0.1:8000` |
 | Upload worker | `python -m vigilvoice.upload_worker` | Checks, converts and transcribes uploaded recordings |
 | Live worker | `python -m vigilvoice.live_worker` | Joins live rooms, captures and records each side, transcribes with Gemini, records gaps, sends heartbeats |
-| Detection worker | `python -m vigilvoice.detection_worker` | Analyses transcripts of monitored calls into findings for review |
+| Detection worker | `python -m vigilvoice.detection_worker` | Analyses transcripts of monitored calls into findings for review, and raises an alert for each |
 
 The live and detection workers coordinate through PostgreSQL: leases on job rows,
 `FOR UPDATE SKIP LOCKED`, and heartbeats in `live_workers`. Upload jobs use a file
@@ -59,7 +59,9 @@ real server.
 
 ### Database
 
-Migrations in `backend/migrations/versions/`. `0008` (alerts) is on Module 4's branch, not yet on `main`:
+Migrations in `backend/migrations/versions/`. They run in the order `0001` to `0007`, `0009` to `0011`, then `0008`,
+because Module 4 joined after the others:
+
 
 | Migration | Adds |
 |---|---|
@@ -70,6 +72,7 @@ Migrations in `backend/migrations/versions/`. `0008` (alerts) is on Module 4's b
 | `0005` | `live_workers` (heartbeats), `live_partials` and `ws_tickets` behind row-level security |
 | `0006` | `transcription_streams`; provider sessions refused for calls that may not be transcribed |
 | `0007` | `detection_jobs`, `detections`, `detection_evidence`; jobs only for monitored calls |
+| `0008` | `alerts`, `alert_history`, `incidents`, `incident_alerts`, `incident_history`; alert and incident events in `live_events` |
 | `0009` | `officer_credentials` (scrypt hashes, lockout) and `officer_sessions` (token hashes); the API cannot set a password |
 | `0010` | `calls.reprocess_requested_at`: a supervisor's request to transcribe a failed recording again |
 | `0011` | The live worker may store a call's recording and its SHA-256, once; nobody can change them |
@@ -91,11 +94,14 @@ Two database roles: `vigilvoice_api` (sees only the signed-in officer's prison) 
 - Each read of transcript content is written to the audit log in the same
   transaction.
 
+- **Officers decide about alerts.** The worker can raise an alert and follow its finding;
+  its database role cannot assign, review or close one. No code opens an incident by
+  itself.
+
 ## Planned parts
 
 | Part | Attaches to |
 |---|---|
-| Module 4: alerts and incidents | Reads `detections`; adds alert tables and events on `/v1/live/events`. See [API_CONTRACTS.md](API_CONTRACTS.md#4-planned-contracts-not-built) |
 | Module 5: dashboard | Reads the REST endpoints and WebSocket events |
 | Calling app | Joins the LiveKit room as the browser page does (needs device sign-in, G7) |
 | Phone line | A SIP trunk joins the outside party's phone to the room. Blocked: [what it needs](backend/docs/LIVE_MONITORING.md#the-phone-line-sip-not-built-and-what-it-needs) |

@@ -88,6 +88,10 @@ async def require_monitor(request: Request) -> Officer:
     return await _officer(request, "Your role cannot monitor calls.")
 
 
+async def require_alerts(request: Request) -> Officer:
+    return await _officer(request, "Your role cannot manage alerts.")
+
+
 async def require_supervisor(request: Request) -> Officer:
     return await _officer(request, "Only a supervisor can do this.", ("supervisor",))
 

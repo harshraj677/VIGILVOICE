@@ -77,8 +77,8 @@ This starts `vigilvoice-pg` on `127.0.0.1:5433` and `vigilvoice-livekit` on port
 
 ```powershell
 .\.venv\Scripts\python -m vigilvoice.setup_db           # creates the two app roles
-.\.venv\Scripts\python -m alembic upgrade head          # applies 0001 to 0011
-.\.venv\Scripts\python -m alembic current               # should print 0011 (head)
+.\.venv\Scripts\python -m alembic upgrade head          # applies all of them
+.\.venv\Scripts\python -m alembic current               # should print 0008 (head): it is the last
 .\.venv\Scripts\python -m vigilvoice.setup_db --dev-officer TEST-001 --prison prison-a
 ```
 
@@ -140,7 +140,7 @@ Worked examples (upload, live call, detections): [backend/README.md](backend/REA
 |---|---|---|
 | Module 2: live calls | `feature/live-audio` | [Task list](VIGILVOICE_DOCS/02_MODULE_2_LIVE_MONITORING/DEVELOPMENT_TASKS.md), [design](backend/docs/LIVE_MONITORING.md) |
 | Module 3: detection | `feature/module-03-ai-detection` | [Task list](VIGILVOICE_DOCS/03_MODULE_3_AI_DETECTION/DEVELOPMENT_TASKS.md), [design](backend/docs/THREAT_DETECTION.md) |
-| Module 4: alerts and incidents | `feature/module-04-alerts` | [Task list](VIGILVOICE_DOCS/04_MODULE_4_ALERT_INCIDENT/DEVELOPMENT_TASKS.md), [planned contracts](API_CONTRACTS.md#4-planned-contracts-not-built) |
+| Module 4: alerts and incidents | `feature/module-04-alerts` | [Task list](VIGILVOICE_DOCS/04_MODULE_4_ALERT_INCIDENT/DEVELOPMENT_TASKS.md), [contracts](API_CONTRACTS.md#module-4-alerts-and-incidents) |
 | Module 5: dashboard | `feature/module-05-dashboard` | [Task list](VIGILVOICE_DOCS/05_MODULE_5_OFFICER_DASHBOARD/DEVELOPMENT_TASKS.md), [implemented contracts](API_CONTRACTS.md) |
 | Calling app | `feature/mobile-app` | [Task list](VIGILVOICE_DOCS/07_MOBILE_APPLICATION/DEVELOPMENT_TASKS.md) |
 

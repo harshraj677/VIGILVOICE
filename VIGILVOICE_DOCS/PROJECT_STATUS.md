@@ -2,7 +2,7 @@
 
 *As of 29 December 2026. Specification: Sections 1 and 13.*
 
-Parts of the backend for Modules 1, 2 and 3 are built. Modules 1 to 3 are on `main`; Module 4 is in an open pull request. Live calls can be made between two browsers. They are transcribed by Gemini, tested on 29 December with **synthetic** English, Hindi and Kannada speech. Module 3 analyses transcripts into findings for a person to review, tested with the real model on 25 invented conversations. Recordings are transcribed by Gemini as well. No dashboard or app work exists.
+Parts of the backend for Modules 1, 2 and 3 are built. Modules 1 to 3 are on `main`; Module 4 joins them with this branch. Live calls can be made between two browsers. They are transcribed by Gemini, tested on 29 December with **synthetic** English, Hindi and Kannada speech. Module 3 analyses transcripts into findings for a person to review, tested with the real model on 25 invented conversations. Recordings are transcribed by Gemini as well. No dashboard or app work exists.
 
 **The event runs on 29 and 30 December 2026, for 36 hours.**
 
@@ -50,7 +50,7 @@ Stages are defined in [Development roadmap](10_TEAM_PROJECT_MANAGEMENT/DEVELOPME
 | 1 | FastAPI, database, login, roles, audit log | Built, with password sign-in. No second factor |
 | 2 | Upload, transcription, transcript viewer, player | Upload, Gemini transcription, storage, reading, playback and reprocessing built. No search or screens |
 | 3 | Detection | Backend built: jobs, findings, evidence, review, API. Tested with the real model on invented text. M3-10 to M3-13 (scripted calls with people) not done |
-| 4 | Alerts | Built on `feature/module-04-alerts`, in review. Not on `main` |
+| 4 | Alerts | Backend built and tested with a fake model, 29 December: see [the summary](../PROJECT_STATUS.md#module-04-alerts-and-incidents). No timed escalation, playback rule or reopening |
 | 5 | Live calls | Backend built and tested with real speech-to-text. Browser page and recording built. No spoken notice or phone line. T4 to T6 not run |
 | 6, 7 | Dashboard, app | Not started |
 

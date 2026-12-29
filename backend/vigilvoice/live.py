@@ -582,6 +582,7 @@ class WorkerLive:
                                  processing_started_at=await now(s))
                 s.add(run)
                 await s.flush()
+                await lock(s, 5, live.prison_id)  # events before the audit log, as everywhere
                 await audit.append(s, SYSTEM, "transcription_started", f"call:{call_id}",
                                    {"transcriptId": str(run.id), "model": model})
             count = await s.scalar(select(func.count()).select_from(TranscriptSegment).where(

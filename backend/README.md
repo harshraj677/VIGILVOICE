@@ -206,6 +206,30 @@ Invoke-RestMethod "http://127.0.0.1:8000/v1/detections/DETECTION_ID/review" -Met
 
 Real-model tests: `$env:VIGILVOICE_REAL_GEMINI = "1"; .\.venv\Scripts\python -m pytest tests\test_detection_real.py -s`.
 
+## Alerts and incidents (Module 4)
+
+The detection worker raises **one alert for each new finding**. No extra process or
+setting is needed. An officer acknowledges it, reads the evidence and decides; nothing
+happens by itself. Every endpoint, state, role and event is in
+[API_CONTRACTS.md](../API_CONTRACTS.md#module-4-alerts-and-incidents).
+
+```powershell
+.\.venv\Scripts\python -m vigilvoice.setup_db --dev-officer SUP-001 --prison prison-a --role supervisor
+$api = "http://127.0.0.1:8000/v1"
+Invoke-RestMethod "$api/alerts?sort=urgent&status=open" -Headers $h
+Invoke-RestMethod "$api/alerts/ALERT_ID/acknowledge" -Method Post -Headers $h
+Invoke-RestMethod "$api/alerts/ALERT_ID/start-review" -Method Post -Headers $h
+Invoke-RestMethod "$api/alerts/ALERT_ID/evidence" -Headers $h       # required before deciding
+$body = @{ title = "Threat on a call"; description = "What was heard"; alertIds = @("ALERT_ID") } | ConvertTo-Json
+Invoke-RestMethod "$api/incidents" -Method Post -Headers $h -ContentType application/json -Body $body
+$body = @{ assessment = "confirmed"; reason = "The words match the concern." } | ConvertTo-Json
+Invoke-RestMethod "$api/alerts/ALERT_ID/resolve" -Method Post -Headers $h -ContentType application/json -Body $body
+Invoke-RestMethod "$api/alerts/ALERT_ID/history" -Headers $h
+```
+
+Findings stored before migration `0008` have no alert. To raise them once:
+`Invoke-RestMethod "$api/alerts/process-detections" -Method Post -Headers $h -ContentType application/json -Body "{}"`.
+
 ## Upgrading an existing database
 
 ```powershell
@@ -213,7 +237,9 @@ Real-model tests: `$env:VIGILVOICE_REAL_GEMINI = "1"; .\.venv\Scripts\python -m 
 ```
 
 Migrations `0009` (sign-in), `0010` (reprocessing) and `0011` (the recording of a live call,
-stored once) change no rows. `0008` belongs to Module 4 and is on its branch. Migration `0007` adds `detection_jobs`, `detections` and `detection_evidence`, and
+stored once) change no rows. Migration `0008` adds the five alert and incident tables and lets
+`live_events` hold their events. It changes no rows, and its downgrade refuses once there is an
+alert. **Restart the API and the workers after them.** Migration `0007` adds `detection_jobs`, `detections` and `detection_evidence`, and
 two keys on existing tables; it changes no rows, and its downgrade refuses once a
 call has been analysed. Migration `0006` adds `transcription_streams` and three columns on
 `transcript_segments`; it changes no rows, and its downgrade refuses once audio
