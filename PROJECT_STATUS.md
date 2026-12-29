@@ -144,12 +144,29 @@ On the branch `feature/sip-live-audio`. A phone that dials `700` joins a live ca
 through `vigilvoice/sip_bridge.py`; the existing live worker captures it unchanged
 ([design](backend/docs/LIVE_MONITORING.md#phones-on-the-test-exchange)).
 
-| Built and tested, with software SIP phones and synthetic tones | Remaining |
+| Built and tested, with software SIP phones, synthetic tones and speech | Remaining |
 |---|---|
-| Live sound both ways, each side on its own channel of the 16 kHz recording | An Android phone, two real devices, real speech |
+| Live sound both ways, each side on its own channel of the 16 kHz recording | Sound from an Android phone, and its capture by the live worker; two real devices; real speech |
 | Each stored track traced to its SIP Call-ID through the bridge's log | The SIP Call-ID in the database (needs an agreed migration) |
-| Lost sound shown as `unmonitored`, and recovery; hanging up, dialling again, and the officer ending the call | More than one call in one bridge; sign-in for extensions (G7) |
+| Lost sound shown as `unmonitored`, and recovery; hanging up, dialling again, and the officer ending the call | More than one call in one bridge (each bridge serves one call); sign-in for extensions (G7) |
 | Nobody hears anybody until capture has started | A spoken notice (M2-05) |
+
+**One Android phone, 30 Dec 2026:** joined through `700` as the inmate, and the tester heard a synthetic tone from
+LiveKit. This was a 15-second test without the live worker, and nothing was recorded. A test of the phone's
+microphone was **inconclusive**, because the call dropped before anyone spoke
+([results](deploy/asterisk/README.md#phones-in-a-vigilvoice-live-call-phase-2)). The cause was a 5 ms limit in
+Asterisk; a relay beside it (`deploy/asterisk/relay.py`) now avoids it, tested with cut messages but not with the
+Android phone again.
+
+**The main function of Phase 2 works, with synthetic sound (30 Dec 2026):** SIP phone, Asterisk, AudioSocket, bridge,
+LiveKit, and the existing live worker, which consumed the sound of both phones on the right sides. Also tested: two
+live calls at once without a mix-up, hanging up and dialling again, lost sound, the officer ending the call, and a bridge or
+worker that dies. The 15 tests of the bridge and the exchange passed, and so did the 10 checks of
+`backend/tools/sip_demo/demo.py --check`; the full suite was not run again
+([results and start-up](deploy/asterisk/README.md#start-it-all-without-a-phone)).
+
+**Pending:** the sound of an Android phone's microphone, two real phones, and any human voice. Transcription and
+detection were off in these tests.
 
 ## Test status
 

@@ -149,6 +149,10 @@ For a live call, open `http://127.0.0.1:8000/call` (needs a password:
 `x-dev-officer: TEST-001` in development. Worked examples for uploads, live calls and
 detections: [backend/README.md](backend/README.md).
 
+**Phones (SIP):** two software phones with synthetic voices, through Asterisk and LiveKit to the live worker, on this
+computer only: [start-up](deploy/asterisk/README.md#start-it-all-without-a-phone). Real phones are only partly tested
+([status](PROJECT_STATUS.md#option-2-phase-2-phones-in-a-live-call)).
+
 ## Running tests
 
 ```powershell

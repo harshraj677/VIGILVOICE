@@ -1,0 +1,6 @@
+[
+  {"side": "outside", "text": "Hello, this is a synthetic test call."},
+  {"side": "inmate", "text": "Hello. I am a computer voice, not a real person."},
+  {"side": "outside", "text": "The family visit is on Monday at ten in the morning."},
+  {"side": "inmate", "text": "Thank you. I will be ready at half past nine."}
+]

@@ -129,8 +129,88 @@ A phone that dials `700` takes its side in one live call, as a browser does on t
 the notice, the recording and the ending of a call are the ones that already exist
 ([design and limits](../../backend/docs/LIVE_MONITORING.md#phones-on-the-test-exchange)).
 
-**Tested with software phones and synthetic tones** (`backend/tests/test_sip_bridge.py`). **Not tested yet with
-an Android phone or with speech.**
+```text
+SIP phone -> Asterisk -> relay.py -> AudioSocket -> sip_bridge.py -> LiveKit room -> live worker -> recording, status
+ 1001/1002   700         (in Asterisk's container)  one per call     inmate/outside  (unchanged)
+```
+
+**Tested with software phones and synthetic tones** (`backend/tests/test_sip_bridge.py`) **and synthetic speech** ([demo](#start-it-all-without-a-phone)),
+**and in part with one Android phone** (below). **Not tested with a human voice or with two real devices.**
+
+**Android test, 30 December 2026**, one phone with Linphone as `1001`, a synthetic tone as the outside party, and
+a separate test database and LiveKit. Nothing was recorded, and transcription and detection were off:
+
+| Test | Result |
+|---|---|
+| Joining a live call through `700` | Passed: joined as `inmate`, with its own LiveKit track |
+| Silence before capture | Passed: the tester heard nothing |
+| **Sound to the phone (LiveKit to Android)** | **Passed: the tester heard the synthetic tone.** G.711, about 50 sound packets a second each way, none lost during the test |
+| Sound from the phone (Android to LiveKit) | **Inconclusive**: the call dropped before the tester was due to speak (below) |
+| Capture and recording by the live worker | **Not performed** |
+
+No notice was saved, so the worker never joined. To let the sound through, a test-only participant took the
+worker's name in the room for 15 seconds. It could not receive or store sound. So this does not test the worker.
+
+**Microphone level test, 30 December 2026: inconclusive.** A test-only program was to measure the loudness of the
+phone's track in LiveKit for 20 seconds, 5 quiet and then 15 speaking, without storing sound. The call dropped
+after about 5 seconds, so only the quiet part was measured:
+
+| Measured | Result |
+|---|---|
+| Quiet seconds 1 to 4 | RMS -100.0 to -82.5 dBFS, highest peak -67.4 dBFS: almost silent |
+| Speaking seconds | None measured |
+| Sound frames of 20 ms measured in LiveKit | 284 of 1,000 |
+| Packets from the phone to Asterisk, first 11 seconds | 126 received, about 550 expected; 0 counted as lost |
+| Packets received and lost in LiveKit | Not measured: the call ended before the counters were read |
+
+**Calls to `700` that dropped: fixed.** Asterisk ended this call and the two before it after 18, 36 and 53
+seconds, with `Poll timed out while waiting for data` from the bridge. Asterisk 22 ends a call if the rest of a
+sound message arrives more than 5 ms after its beginning. `relay.py`, beside Asterisk in the container, now waits
+for the rest and hands over whole messages. A test that cuts messages on purpose loses the call without the relay
+and keeps it with it (`test_a_message_cut_on_the_way_does_not_end_the_call`). **Not tried again with the Android
+phone.** An exchange that was started before this change needs the last command of step 1 again.
+
+### Start it all without a phone
+
+Two software phones hold a call with synthetic voices, and the existing live worker captures it. The program starts
+its own exchange, LiveKit, database, API, worker and dashboard, and removes them at the end with what they stored.
+Its ports are on this computer only, so **no real phone can reach it and no real voice can be recorded**.
+Transcription and detection are off. It needs Windows, Docker Desktop, Node.js and the
+[backend's setup](../../backend/README.md#first-time-setup).
+
+```powershell
+cd dashboard; npm ci; npm run build; cd ..\backend     # the build is needed once
+.\.venv\Scripts\python tools\sip_demo\demo.py          # --check runs and checks every step by itself instead
+```
+
+1. Open the address it prints, `http://localhost:3020`, and sign in with the staff number and password beside it.
+2. Type `call`. Both phones dial `700`. In **Live monitoring**, open the call: it is not monitored yet.
+3. Press **Record notice** for both sides. The call becomes **Monitored** and the voices speak. The transcript shows
+   gaps, because no transcription is configured.
+4. Type `hangup`, then `redial`: the phone comes back to the same call. Type `mute`: after about 6 seconds the call
+   is shown as not monitored. Type `unmute` within 15 seconds, or the call ends.
+5. Press **End call**. Both phones are hung up.
+6. For a failure: `call`, `notice`, then `crash`. The live worker is killed, and the call ends with the reason.
+7. Type `quit`.
+
+### What was tested, 30 December 2026
+
+With software phones, synthetic sound, and the live worker as it is started in use (`tests/test_sip_bridge.py`,
+`tests/test_sip_pbx.py`, `demo.py --check`):
+
+| Requirement | Result |
+|---|---|
+| The worker receives and consumes the right track | Passed: its recording has the inmate's pitch on the inmate's side only, and the outside party's on the other |
+| Call, side and SIP Call-ID match | Passed: every track in the database belongs to the right SIP call |
+| Two live calls at once stay apart | Passed: 4 pitches, none found in the wrong call or side. The second call came from a test publisher, not from the exchange |
+| Nothing before both notices | Passed: no capture, and neither side hears the other |
+| Hanging up, dialling again, lost sound, the officer ending the call | Passed |
+| The bridge dies | Passed: both phones are hung up, and the call ends with `no_audio` |
+| The live worker dies | Passed: the call ends with `worker_lost`, and both phones are hung up |
+| **The microphone of an Android phone** | **Pending** (inconclusive, above) |
+| **Two real phones** | **Pending** |
+
+### With real phones
 
 You need the exchange from step 1 (run its last command again after updating), and the API and live worker
 running in development mode ([backend README](../../backend/README.md)). **If the worker has a transcription key,

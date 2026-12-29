@@ -321,7 +321,7 @@ unchanged: to them it is a party like any other. How to run it:
 
 | Step | What happens |
 |---|---|
-| Sound in | Asterisk ends the phone's RTP (G.711) and sends 8 kHz, 16-bit, mono over TCP (AudioSocket) to the bridge on this computer, 20 ms at a time. LiveKit carries it, and the worker's own stream gives the pipeline 16 kHz in 100 ms frames |
+| Sound in | Asterisk ends the phone's RTP (G.711) and sends 8 kHz, 16-bit, mono over TCP (AudioSocket) to the bridge on this computer, 20 ms at a time, through a relay in its container that keeps each message whole (`deploy/asterisk/relay.py`). LiveKit carries it, and the worker's own stream gives the pipeline 16 kHz in 100 ms frames |
 | Sound out | The other party's track goes back to the phone the same way |
 | Which call | For each phone Asterisk makes a one-time ID and announces it with the extension and the SIP Call-ID through its password-protected event account. The stream must carry that ID, or it is refused. The bridge logs the SIP Call-ID with the LiveKit track ID, which `live_tracks` stores |
 | Before capture | On a monitored call, silence both ways until the worker is in the room, so nobody talks unheard |

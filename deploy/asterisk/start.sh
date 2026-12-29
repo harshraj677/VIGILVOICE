@@ -9,7 +9,7 @@ for name in SIP_PASSWORD_1001 SIP_PASSWORD_1002 AMI_PASSWORD; do
 done
 umask 077
 for file in /templates/*.conf; do
-  envsubst '$PBX_ADDRESS $SIP_PORT $RTP_START $RTP_END $AUDIO_BRIDGE $SIP_PASSWORD_1001 $SIP_PASSWORD_1002 $AMI_PASSWORD' \
+  envsubst '$PBX_ADDRESS $SIP_PORT $RTP_START $RTP_END $SIP_PASSWORD_1001 $SIP_PASSWORD_1002 $AMI_PASSWORD' \
     < "$file" > "/etc/asterisk/${file##*/}"
 done
 # Asterisk reports an error for each of these that is missing. Empty means its defaults.
@@ -17,4 +17,6 @@ for name in acl ccss cel features indications pjproject udptl; do
   : > "/etc/asterisk/$name.conf"
 done
 unset SIP_PASSWORD_1001 SIP_PASSWORD_1002 AMI_PASSWORD
+# See relay.py. Started again if it stops, or no call to 700 would have sound.
+while :; do python3 -I /relay.py "$AUDIO_BRIDGE" || sleep 1; done &
 exec asterisk -f

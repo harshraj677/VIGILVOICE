@@ -27,7 +27,7 @@ import httpx
 import pytest
 from conftest import DEV, ROOT, Database, query
 from test_live import person
-from test_livekit_integration import loudest, real  # noqa: F401
+from test_livekit_integration import loudest, real, wave_of  # noqa: F401
 from test_sip_pbx import HOST, Exchange, Phone, free_ports, run_exchange
 
 from vigilvoice import sip_bridge
@@ -136,7 +136,9 @@ class Service:
     api: httpx.Client
     env: dict[str, str]
     folder: Path
+    worker: subprocess.Popen[bytes]
     printed: Path = field(init=False)
+    bridging: subprocess.Popen[bytes] = field(init=False)
 
     def session(self) -> str:
         made = self.api.post("/v1/live-sessions", json=person(self.db))
@@ -154,12 +156,21 @@ class Service:
     def log(self) -> str:
         return self.printed.read_text("utf-8")
 
+    def recorded(self, sid: str) -> tuple[tuple[int, ...], tuple[int, ...]]:
+        """What the live worker kept of the inmate and of the outside party."""
+        kept = self.api.get(f"/v1/recordings/{sid}/audio")
+        assert kept.status_code == 200, kept.text
+        with wave.open(io.BytesIO(kept.content)) as recording:
+            assert recording.getparams()[:3] == (2, 2, 16_000)
+            both = array("h", recording.readframes(recording.getnframes()))
+        return tuple(both[0::2]), tuple(both[1::2])
+
     @contextmanager
     def bridge(self, sid: str) -> Iterator[None]:
         """The command itself, for this call."""
         self.printed = self.folder / f"bridge-{sid}.txt"
         with self.printed.open("w") as out:
-            process = subprocess.Popen(
+            process = self.bridging = subprocess.Popen(
                 [sys.executable, "-m", "vigilvoice.sip_bridge", "--officer", DEV["x-dev-officer"],
                  "--session", sid, "--api", str(self.api.base_url).rstrip("/")],
                 cwd=ROOT, env=self.env, stdout=out, stderr=subprocess.STDOUT)
@@ -198,7 +209,7 @@ def service(real: Settings, db: Database, tmp_path: Path) -> Iterator[Service]: 
                         return False
 
                 until(30, alive, "the service did not start")
-                yield Service(pbx, db, api, env, tmp_path)
+                yield Service(pbx, db, api, env, tmp_path, processes[1])
         finally:
             for process in processes:
                 process.terminate()
@@ -273,14 +284,73 @@ def test_two_phones_in_a_monitored_call(service: Service) -> None:
     assert all(joined[track][1] == side for track, side in stored)
 
     # The worker's own recording: 16 kHz, 16-bit, the inmate left and the outside party right.
-    kept = service.api.get(f"/v1/recordings/{sid}/audio")
-    assert kept.status_code == 200, kept.text
-    with wave.open(io.BytesIO(kept.content)) as recording:
-        assert recording.getparams()[:3] == (2, 2, 16_000)
-        both = array("h", recording.readframes(recording.getnframes()))
-    left, right = tuple(both[0::2]), tuple(both[1::2])
+    left, right = service.recorded(sid)
     assert loudest(left, INMATE_HZ) > LOUD and loudest(right, OUTSIDE_HZ) > LOUD
     assert loudest(left, OUTSIDE_HZ) < LOUD / 4 and loudest(right, INMATE_HZ) < LOUD / 4
+
+
+def test_two_calls_stay_apart_and_failures_end_a_call(service: Service, tmp_path: Path) -> None:
+    def phones(sid: str) -> list[Talking]:
+        both = [Talking(service.pbx.phone(number)) for number in ("1001", "1002")]
+        until(15, lambda: len(service.status(sid)["participants"]) == 2, service.log())
+        service.notices(sid)
+        until(20, lambda: service.status(sid)["monitoring"] == "monitored", service.log())
+        return both
+
+    # One worker, two calls at once: one of phones, one of other pitches without the exchange.
+    sid, other = service.session(), service.session()
+    others = {"inmate": 1500, "outside": 2500}
+    publishers = []
+    with service.bridge(sid):
+        for side, hz in others.items():
+            with wave.open(str(tmp_path / f"{side}.wav"), "wb") as tone:
+                tone.setparams((1, 2, 16_000, 0, "NONE", ""))
+                tone.writeframes(array("h", wave_of(hz, 60_000)).tobytes())
+            publishers.append(subprocess.Popen(
+                [sys.executable, "-m", "vigilvoice.dev_publish", "--officer", DEV["x-dev-officer"],
+                 "--session", other, "--side", side, "--wav", str(tmp_path / f"{side}.wav"),
+                 "--api", str(service.api.base_url).rstrip("/")], cwd=ROOT, env=service.env,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        try:
+            until(20, lambda: len(service.status(other)["participants"]) == 2, "no second call")
+            service.notices(other)
+            phones(sid)
+            until(20, lambda: service.status(other)["monitoring"] == "monitored", "not captured")
+            time.sleep(4)
+            assert {service.status(c)["monitoring"] for c in (sid, other)} == {"monitored"}
+            for call in (sid, other):
+                assert service.api.post(f"/v1/live-sessions/{call}/end").status_code == 200
+                until(20, lambda c=call: service.status(c)["status"] == "ended",  # type: ignore
+                      "still open")
+        finally:
+            for publisher in publishers:
+                publisher.kill()
+                publisher.wait()
+    pitches = (INMATE_HZ, OUTSIDE_HZ, *others.values())
+    for call, mine in ((sid, (INMATE_HZ, OUTSIDE_HZ)), (other, tuple(others.values()))):
+        for sound, own in zip(service.recorded(call), mine, strict=True):
+            levels = {hz: round(loudest(sound, hz)) for hz in pitches}
+            print("own pitch", own, "levels", levels, "samples", len(sound))
+            assert levels.pop(own) > LOUD and max(levels.values()) < LOUD / 4, levels
+
+    # The bridge dies: the exchange hangs up both phones, and the call does not stay open.
+    sid = service.session()
+    with service.bridge(sid):
+        both = phones(sid)
+        service.bridging.kill()
+        assert all(phone.was_hung_up() for phone in both)
+        until(60, lambda: service.status(sid)["status"] == "ended", "still open")
+        print("bridge killed:", service.status(sid)["endReason"], service.status(sid)["failure"])
+        assert service.status(sid)["monitoring"] != "monitored"
+
+    # The live worker dies: nobody may talk on unmonitored.
+    sid = service.session()
+    with service.bridge(sid):
+        both = phones(sid)
+        service.worker.kill()
+        assert all(phone.was_hung_up(40) for phone in both)
+        assert service.status(sid)["failure"] == "worker_lost"
+        assert service.status(sid)["monitoring"] == "failed"
 
 
 def test_the_call_ends_when_a_phone_does_not_come_back(service: Service) -> None:

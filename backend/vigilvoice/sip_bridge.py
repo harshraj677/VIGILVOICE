@@ -36,6 +36,7 @@ FRAME_MS = 20
 FRAME = RATE * FRAME_MS // 1000 * 2  # bytes
 SILENCE = bytes(FRAME)
 LATE_S = 0.3  # more sound than this waiting is dropped, or the talk would lag behind
+HUNG_UP = "the phone hung up, or the exchange dropped it: its log says which"
 ANNOUNCED_S = 5.0
 # AudioSocket: one byte of kind, two of length (big-endian), then the payload.
 HANGUP, IDENTITY, AUDIO = 0x00, 0x01, 0x10
@@ -191,7 +192,7 @@ class Bridge:
             while True:
                 kind, payload = await receive(reader)
                 if kind == HANGUP:
-                    return "the phone hung up"
+                    return HUNG_UP
                 if kind != AUDIO or not published:
                     continue  # what was said while joining would arrive late
                 sound = payload if may_talk() else bytes(len(payload))
@@ -209,7 +210,7 @@ class Bridge:
                 await writer.drain()
                 due = max(due + FRAME_MS / 1000, monotonic() - LATE_S)
                 await asyncio.sleep(max(due - monotonic(), 0))
-            return "the phone hung up"
+            return HUNG_UP
 
         async def until_closed() -> str:
             await closed.wait()

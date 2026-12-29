@@ -13,6 +13,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -247,7 +248,8 @@ def run_exchange(folder: Path, **more: str) -> Iterator[Exchange]:
 
 @pytest.fixture(scope="module")
 def pbx(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Exchange]:
-    yield from run_exchange(tmp_path_factory.mktemp("pbx"))
+    audio = free_ports(1, (socket.SOCK_STREAM,))
+    yield from run_exchange(tmp_path_factory.mktemp("pbx"), AUDIO_PORT=str(audio))
 
 
 def test_a_phone_signs_in_and_out(pbx: Exchange) -> None:
@@ -328,6 +330,33 @@ def test_calls_that_must_fail(pbx: Exchange) -> None:
     gone = pbx.phone("1002")
     assert gone.register() == gone.register(0) == 200
     assert known.call("1002").status >= 400
+
+
+def test_a_message_cut_on_the_way_does_not_end_the_call(pbx: Exchange) -> None:
+    """Asterisk drops the call if the rest of a message is 5 ms late: relay.py prevents it."""
+    sent = threading.Event()
+
+    def bridge(server: socket.socket) -> None:
+        with server.accept()[0] as line:
+            try:
+                for _ in range(50):
+                    line.sendall(bytes((0x10, 320 >> 8, 320 & 0xFF)))
+                    time.sleep(0.03)
+                    line.sendall(bytes(320))
+                sent.set()
+                while line.recv(4096):
+                    pass
+            except OSError:
+                pass
+
+    with socket.create_server((HOST, int(pbx.env["AUDIO_PORT"]))) as server:
+        threading.Thread(target=bridge, args=(server,), daemon=True).start()
+        phone = pbx.phone("1001")
+        assert phone.register() == 200
+        answer = phone.call("700")
+        assert answer.status == 200
+        assert sent.wait(10), "the exchange dropped the call"
+        assert phone.hang_up(answer) == 200  # 481 if the exchange had ended it
 
 
 def test_the_event_account_only_watches(pbx: Exchange) -> None:
