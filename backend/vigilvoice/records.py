@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import audit
+from . import audit, authorization
 from .db import Sessions, transaction
 from .models import Call
 
@@ -93,6 +93,10 @@ class ApiCalls:
                 await audit.append(s, actor, "upload_separate_confirmed", f"call:{record.id}",
                                    {"sameAudioAs": [str(i) for i in same]})
         return None
+
+    async def authority_problem(self, prison_id: str, reference: str) -> str | None:
+        async with transaction(self.sessions, prison_id) as s:
+            return await authorization.authority_problem(s, reference)
 
     async def get(self, prison_id: str, call_id: UUID) -> CallRecord | None:
         async with transaction(self.sessions, prison_id) as s:

@@ -11,22 +11,25 @@ uploaded recording. The database takes the hash once (migration 0011).
 
 Only monitored calls have one. The recorder belongs to Ingest, which never joins a
 private call, and the database refuses audio on such a call (migration 0001).
-PENDING, as for uploads: encryption at rest (M1-02).
+With RECORDING_KEY_FILE set it is encrypted when the call is closed. WHILE THE CALL LASTS THE
+GROWING FILE IS NOT: only its owner can read it, and it is removed afterwards.
 """
 
 import asyncio
 import contextlib
+import hashlib
 import os
 import stat
 import struct
 from array import array
 from dataclasses import dataclass
+from pathlib import Path
 from typing import BinaryIO, cast
 from uuid import UUID
 
 from .live_pipeline import BYTES_PER_MS, RATE
 from .livekit_service import SIDES
-from .storage import LocalAudioStore
+from .storage import LocalAudioStore, Plain
 
 HEADER_BYTES = 44
 STEREO_PER_MS = 2 * BYTES_PER_MS
@@ -114,16 +117,32 @@ def complete(store: LocalAudioStore, call_id: UUID) -> Recording | None:
         if audio <= 0:
             growing.unlink()
             return None
-        if final.exists():
+        if final.exists() and not store.ring:
             raise FileExistsError(key)  # a recording is never replaced
         with growing.open("r+b") as f:
             f.truncate(HEADER_BYTES + audio)
             f.write(header(audio))
             f.flush()
             os.fsync(f.fileno())
-        os.replace(growing, final)
+        if store.ring:
+            _seal(store, key, growing)
+        else:
+            os.replace(growing, final)
     elif not final.exists():
         return None
     os.chmod(final, stat.S_IRUSR)
-    return Recording(key, store.sha256(key),
-                     (final.stat().st_size - HEADER_BYTES) // STEREO_PER_MS)
+    with store.open(key) as recording:
+        size = recording.size
+    return Recording(key, store.sha256(key), (size - HEADER_BYTES) // STEREO_PER_MS)
+
+
+def _seal(store: LocalAudioStore, key: str, growing: Path) -> None:
+    """Encrypt the finished file, then remove it. After a crash in between, both are there."""
+    if store.path(key).exists():
+        with growing.open("rb") as f:
+            if not store.intact(key, hashlib.file_digest(f, "sha256").hexdigest()):
+                raise FileExistsError(key)
+    else:
+        with growing.open("rb") as f:
+            store.put(key, Plain(f).read())
+    growing.unlink()

@@ -17,7 +17,7 @@ export type IncidentStatus = (typeof INCIDENT_STATUSES)[number];
 export type Side = "inmate" | "outside";
 export type Role = "monitor" | "supervisor" | "auditor" | "admin";
 
-export interface Officer { id: string | null; staffNo: string; name: string | null; role: Role | null; prisonId: string | null }
+export interface Officer { id: string | null; staffNo: string; name: string | null; role: Role | null; prisonId: string | null; expiresAt?: string | null; idleMinutes?: number | null }
 export interface Assignee { officerId: string; name: string; role: Role }
 
 export interface Alert {
@@ -145,7 +145,9 @@ export interface Account { officerId: string; staffNo: string; name: string; rol
 export interface ServiceSettings {
   settings: Record<string, string | number | boolean | null>;
   authorities: { reference: string; calls: number; firstUsed: string; lastUsed: string }[];
+  security?: SecurityControl[];
 }
+export interface SecurityControl { name: string; state: "on" | "off" | "warning" | "unknown"; detail: string }
 export interface AuditEntry {
   seq: number; at: string; actor: string; actorName: string | null; staffNo: string | null;
   action: string; object: string; detail: Record<string, unknown>;

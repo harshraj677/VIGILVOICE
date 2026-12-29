@@ -115,7 +115,8 @@
 | [Data privacy](08_SECURITY_PRIVACY/DATA_PRIVACY.md) | Legal calls, retention, checks before live use |
 | [Access control](08_SECURITY_PRIVACY/ACCESS_CONTROL.md) | Who can do what |
 | [Security baseline](08_SECURITY_PRIVACY/SECURITY_BASELINE.md) | What is built, partial or missing, with evidence |
-| [Security and privacy tasks](08_SECURITY_PRIVACY/DEVELOPMENT_TASKS.md) | Task list, not started |
+| [Security and privacy tasks](08_SECURITY_PRIVACY/DEVELOPMENT_TASKS.md) | Task list, with what is done |
+| [Module 08 final report](08_SECURITY_PRIVACY/MODULE_08_FINAL_REPORT.md) | What was built and tested, what remains, and who must decide |
 
 ## 09 Testing and validation
 

@@ -22,7 +22,8 @@ from .processing import (AudioDecodeError, Part, ToolMissing, convert, cut, find
                          plan_parts)
 from .queue import Job, JobQueue, make_queue
 from .records import WAITING, CallRecord, WorkerCalls
-from .storage import LocalAudioStore
+from .recording_crypto import Damaged, KeyProblem
+from .storage import LocalAudioStore, audio_store
 from .gemini_file import GeminiFileTranscriber, file_configured
 from .transcribe import (InvalidResponse, PendingTranscriber, RateLimited, RejectedAudio,
                          ServiceUnavailable, Transcriber, TranscriberNotConfigured,
@@ -58,11 +59,16 @@ class Worker:
         cfg = self.cfg
         if record.audio_key is None:
             raise AudioDecodeError("original_missing")
-        source = self.store.path(record.audio_key)
         try:
+            source = await asyncio.to_thread(self.store.readable, record.audio_key, Path(folder))
             actual = await asyncio.to_thread(self.store.sha256, record.audio_key)
         except FileNotFoundError:
             raise AudioDecodeError("original_missing") from None
+        except Damaged:
+            raise AudioDecodeError("original_hash_mismatch") from None
+        except KeyProblem as e:  # nothing is wrong with the recording
+            log.error("%s", e)
+            raise StopPass("blocked") from None
         if actual != record.audio_sha256:
             raise AudioDecodeError("original_hash_mismatch")
         with source.open("rb") as f:
@@ -252,7 +258,7 @@ async def main(once: bool) -> int:
     engine = make_app_engine(cfg.worker_database_url, WORKER_ROLE)
     await verify(engine)
     sessions = make_sessions(engine)
-    worker = Worker(cfg, LocalAudioStore(cfg.audio_storage_path), WorkerCalls(sessions),
+    worker = Worker(cfg, audio_store(cfg), WorkerCalls(sessions),
                     make_queue(cfg.redis_url, cfg.state_path),
                     GeminiFileTranscriber(cfg) if file_configured(cfg) else PendingTranscriber(),
                     WorkerTranscripts(sessions, limits(cfg)))
