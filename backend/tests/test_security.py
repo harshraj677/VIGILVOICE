@@ -121,6 +121,7 @@ def test_r3_proxied_or_remote_requests_are_refused(
 def test_r3_server_binds_locally_with_dev_auth(
         monkeypatch: pytest.MonkeyPatch, host: str, allowed: bool) -> None:
     started: list[dict[str, Any]] = []
+    monkeypatch.setenv("APP_ENV", "development")  # not left to the .env of this machine
     monkeypatch.setenv("DEV_AUTH", "true")
     monkeypatch.setattr("uvicorn.run", lambda app, **options: started.append(options))
     if allowed:
