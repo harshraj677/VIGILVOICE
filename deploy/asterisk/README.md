@@ -17,9 +17,20 @@ the dashboard, and they do not pass the call gate. There is no trunk, so no outs
 
 | Completed | Pending |
 |---|---|
-| Asterisk in Docker, two test extensions and an echo number | Registering an Android phone |
-| Registration and calls between software SIP phones on one computer, with sound both ways (UDP and TCP) | Outgoing and incoming calls on an Android phone |
-| Registration and call events | Real speech, heard by people |
+| Asterisk in Docker, two test extensions and an echo number | Calls between `1001` and `1002` on two real devices, both ways |
+| Registration and calls between software SIP phones on one computer, with sound both ways (UDP and TCP) | Two people hearing each other in one call |
+| Registration and call events | |
+| One Android phone: registration, a call to `600`, a call from the exchange, echo heard | |
+
+**Android test, 29 December 2026**, one phone on a private hotspot. The person testing confirmed each result;
+the exchange's log shows the same registration and calls:
+
+| Test | Result |
+|---|---|
+| Registration as `1001` | Passed: the phone was reachable |
+| Outgoing call to `600` | Passed: answered, and the tester heard the echo. G.711; 6,794 sound packets each way when checked, none lost |
+| Incoming call started by the exchange | Passed: rang, was answered after 5 seconds, and the tester heard the echo |
+| Calls between `1001` and `1002` on two devices | **Not performed** |
 
 ## 1. Start it
 

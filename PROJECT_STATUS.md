@@ -134,9 +134,10 @@ It has no trunk and is not connected to LiveKit, the backend or the dashboard, s
 
 | Completed | Pending |
 |---|---|
-| Asterisk Docker setup, extensions `1001` and `1002`, echo number `600` | Registering an Android phone |
-| Software SIP phones: calls with sound both ways, refused passwords and numbers (`tests/test_sip_pbx.py`) | Incoming and outgoing calls on an Android phone |
-| Registration and call events, read-only | Real speech, heard by people |
+| Asterisk Docker setup, extensions `1001` and `1002`, echo number `600` | Calls between `1001` and `1002` on two real devices, both ways |
+| Software SIP phones: calls with sound both ways, refused passwords and numbers (`tests/test_sip_pbx.py`) | Two people hearing each other in one call |
+| Registration and call events, read-only | |
+| **One Android phone, 29 Dec 2026**: registration, a call to `600`, a call from the exchange, echo heard ([results](deploy/asterisk/README.md)) | |
 
 ## Test status
 
