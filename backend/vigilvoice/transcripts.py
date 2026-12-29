@@ -58,14 +58,18 @@ class WorkerTranscripts:
         self.sessions, self.limits = sessions, limits
 
     async def open_or_latest(self, call_id: UUID, prison_id: str, provider: str,
-                             model: str) -> Transcript:
-        """The run to work on. A first run is made only if the call has none."""
+                             model: str, again_after: datetime | None = None) -> Transcript:
+        """The run to work on. A run is made if the call has none, or if a supervisor
+        asked again (`again_after`) after the latest one failed."""
         async with transaction(self.sessions) as s:
             await lock(s, 3, str(call_id))
             run = await s.scalar(select(Transcript).where(Transcript.call_id == call_id)
                                  .order_by(Transcript.version.desc()).limit(1))
-            if run is None:
-                run = Transcript(call_id=call_id, prison_id=prison_id, version=1,
+            again = (run is not None and run.status == "failed" and again_after is not None
+                     and run.created_at < again_after)
+            if run is None or again:
+                version = 1 if run is None else run.version + 1
+                run = Transcript(call_id=call_id, prison_id=prison_id, version=version,
                                  provider=provider, model_name=model)
                 s.add(run)
                 await s.flush()

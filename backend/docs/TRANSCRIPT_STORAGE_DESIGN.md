@@ -72,9 +72,11 @@ team. No endpoint reprocesses a call.
 1. The API stores the original and creates a `calls` row (`queued`).
 2. A job holding only the call ID goes to the queue (files; Redis untested).
 3. The worker sets `transcribing`, checks the hash, converts to 16 kHz mono WAV
-   and splits files over 840 s at a pause, with 5 s overlap.
+   and splits files over 235 s at a pause, with 5 s overlap (G24, below).
 4. `Transcriber.transcribe(wav)` returns `Word(text, start_ms, end_ms, speaker)`.
-   Only `PendingTranscriber` exists, so the call goes back to `queued`.
+   With `GEMINI_FILE_ENABLED=true` and a key this is `GeminiFileTranscriber`
+   (`gemini-transcribe-1`, `vigilvoice/gemini_file.py`); otherwise
+   `PendingTranscriber`, and the call goes back to `queued`.
 
 ### What the design has to deal with (FOUND)
 
@@ -111,7 +113,7 @@ Read on 29 December 2026 from the
 | Confidence | Not stated |
 | File-level language | Not stated |
 | Languages | Includes `kn-IN`, `hi-IN`, `en-IN`, with code-switching |
-| Length | 8 hours; **15 minutes with speaker separation**. The 14 minute split fits |
+| Length | 8 hours; **15 minutes with speaker separation**, as documented. Measured 29 Dec 2026 with inline audio: 2 and 4 minute parts worked; 5.5, 7 and 14 minute parts got 503 "high demand" every time (WAV and FLAC), while small requests between them worked. So parts are at most 235 s (G24) |
 | Silence or no speech | Output not stated |
 | Errors, finish reasons, rate limits | Not stated on the pages read |
 | Deduplication, billing of failed requests | Not stated |

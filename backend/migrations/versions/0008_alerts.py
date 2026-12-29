@@ -17,7 +17,7 @@ from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP, UUID
 
 revision = "0008"
-down_revision = "0007"
+down_revision = "0011"  # it joined after 0009 to 0011: see CONTRIBUTING.md
 
 TIME = TIMESTAMP(timezone=True)
 OWN = "prison_id = NULLIF(current_setting('app.prison_id', true), '')"

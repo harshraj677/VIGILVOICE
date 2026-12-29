@@ -110,7 +110,7 @@ class UploadService:
             await self._discard_if_unrecorded(officer.prison_id, call_id, key)
             raise ApiError(503, SAVE_FAILED) from None
         if used is None:
-            await self._enqueue(record, officer)
+            await self.enqueue(record, officer)
             return record
         return await self._again(officer, used, record)
 
@@ -136,7 +136,7 @@ class UploadService:
         finally:
             self.store.delete(sent.audio_key)  # nothing to do if the repair used it
         if existing.status == "queued":  # also repairs a call that lost its job
-            await self._enqueue(existing, officer)
+            await self.enqueue(existing, officer)
         return existing
 
     async def _repair(self, officer: Officer, existing: CallRecord, new_key: str) -> None:
@@ -152,7 +152,7 @@ class UploadService:
         await self.calls.note(officer.prison_id, existing.id, officer.id, "original_restore")
         self.store.replace(new_key, existing.audio_key)
 
-    async def _enqueue(self, record: CallRecord, officer: Officer) -> None:
+    async def enqueue(self, record: CallRecord, officer: Officer) -> None:
         try:
             await self.queue.put(str(record.id))
         except Exception:

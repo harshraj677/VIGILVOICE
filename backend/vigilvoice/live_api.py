@@ -4,6 +4,7 @@ Only calls made through VIGILVOICE rooms exist here. Nothing intercepts a phone
 network.
 """
 
+import asyncio
 import hashlib
 import logging
 import secrets
@@ -140,6 +141,9 @@ async def create(body: NewSession, request: Request,
     if monitored and not (await workers_of(request))[0]:
         raise await refuse(503, "no_worker",
                            "Audio capture is unavailable, so a monitored call cannot start.")
+    if monitored and await asyncio.to_thread(request.app.state.uploads.store.full):
+        raise await refuse(503, "storage_full",
+                           "Storage is full, so a monitored call cannot be recorded or start.")
     authority = (body.authorityRef or "").strip() or None
     if monitored and authority is None:
         raise await refuse(422, "no_authority", "Enter the authority for monitoring this call.")
@@ -198,8 +202,9 @@ async def status(call_id: UUID, request: Request,
                  officer: Officer = Depends(require_monitor)) -> dict[str, Any]:
     live, monitored = await load(request, officer, call_id, "live_session_opened")
     async with database():
-        people, tracks = await repo_of(request).detail(officer.prison_id, call_id)
+        people, tracks, recorded = await repo_of(request).detail(officer.prison_id, call_id)
     return {**await described(request, live, monitored),
+            "recorded": recorded,  # then /v1/recordings/{callId}/audio plays it
             "participants": [{"side": p.side, "connected": p.connected, "joins": p.joins}
                              for p in people],
             "tracks": [{"side": t.side, "startedMs": t.started_ms, "endedMs": t.ended_ms,
@@ -225,9 +230,8 @@ async def token(call_id: UUID, body: TokenRequest, request: Request,
             raise ApiError(409, "Record the notice to both sides first.")
         identity = f"officer-{officer.id}"
     else:
-        # PENDING (gap G7): the calling devices have no sign-in of their own yet.
-        if cfg.app_env != "development":
-            raise ApiError(503, "Device sign-in is not built yet.")
+        # The devices have no sign-in of their own (gap G7). The signed-in officer who
+        # asks for this token vouches for whoever is given it, for this call and side.
         identity = body.role
     listener = body.role == "listener"
     value = room_token(cfg, str(call_id), identity, publish=not listener, hidden=listener)
@@ -338,9 +342,22 @@ async def ws_ticket(request: Request,
     return {"ticket": ticket, "expiresInSeconds": seconds}
 
 
+@general.get("/contacts")
+async def contacts(request: Request,
+                   officer: Officer = Depends(require_monitor)) -> dict[str, Any]:
+    """Whom an officer may start a call to. Numbers are cut to their last four digits."""
+    async with database():
+        rows = await repo_of(request).contacts(officer.prison_id, officer.id)
+    return {"contacts": [{"inmateId": str(inmate.id), "prisonerNo": inmate.prisoner_no,
+                          "inmateName": inmate.name, "contactId": str(contact.id),
+                          "relation": contact.relation, "phoneEnd": contact.phone_e164[-4:],
+                          "private": contact.privileged} for inmate, contact in rows]}
+
+
 @general.get("/health")
 async def health(request: Request,
                  officer: Officer = Depends(require_monitor)) -> dict[str, Any]:
     workers, _, last = await workers_of(request)
     return {"captureAvailable": bool(workers), "workers": len(workers),
-            "lastHeartbeatAt": last.isoformat() if last else None}
+            "lastHeartbeatAt": last.isoformat() if last else None,
+            "storageFull": await asyncio.to_thread(request.app.state.uploads.store.full)}

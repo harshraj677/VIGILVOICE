@@ -293,12 +293,14 @@ def test_r9_references_must_be_in_the_same_prison(db: Database) -> None:
             add(i, c)
 
 
-# R10: the app can change only the status columns
+# R10: the app can change only the status columns. The worker may also set the audio
+# columns of a live call, once: test_live_recording.py has the limits of that.
 
-@pytest.mark.parametrize("role", ["api", "worker"])
-@pytest.mark.parametrize("change", [
+@pytest.mark.parametrize("role,change", [(role, change) for role in ("api", "worker")
+                                         for change in (
     "prison_id='x'", "audio_sha256='x'", "audio_key='x'", "authority_ref='x'",
-    "monitored=false", "upload_key=NULL", "request_hash=NULL"])
+    "monitored=false", "upload_key=NULL", "request_hash=NULL")
+    if not (role == "worker" and change.startswith("audio"))])
 def test_r10_other_columns_cannot_be_updated(db: Database, role: str, change: str) -> None:
     with pytest.raises(DBAPIError, match="permission denied"):
         query(getattr(db, role), f"UPDATE calls SET {change}")

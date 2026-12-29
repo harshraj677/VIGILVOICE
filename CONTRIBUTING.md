@@ -7,7 +7,8 @@ For a 36-hour hackathon team. Getting set up: [TEAM_SETUP.md](TEAM_SETUP.md).
 | Branch | For |
 |---|---|
 | `main` | The stable default branch. It must always run and be demonstrable. **No direct commits** |
-| `feature/recorded-audio` | The original backend work (Modules 1 to 3). Kept for history |
+| `feature/recorded-audio` | The original backend work (Modules 1 to 3). On `main`; kept for history |
+| `feature/live-audio` | Module 2: live calls. On `main` |
 | `feature/module-03-ai-detection` | Module 3 changes and fixes |
 | `feature/module-04-alerts` | Module 4: alerts and incidents |
 | `feature/module-05-dashboard` | Module 5: officer dashboard (Next.js) |
@@ -39,9 +40,8 @@ Run from `backend/`:
 
 - Say in the pull request which tests you ran and their result, including failures
   and skips. Do not report a test as passing unless you ran it.
-- The three known intermittent failures are listed in
-  [PROJECT_STATUS.md](PROJECT_STATUS.md#known-test-failures). Any other failure is yours
-  to explain.
+- One test is intermittent ([PROJECT_STATUS.md](PROJECT_STATUS.md#test-status)). Any other
+  failure is yours to explain.
 - Update the documents that describe what you changed.
 - Check that no key, password, recording or personal data is included
   (`git diff --staged`).
@@ -51,9 +51,26 @@ row-level security, the audit log, database migrations, and the severity rules.
 
 ## Database migrations
 
-- Migrations live in `backend/migrations/versions/`, numbered `0001` to `0008` so far.
-- **Claim the next number with the team before writing one.** `0008` is
-  Module 4 (alerts and incidents).
+- Migrations live in `backend/migrations/versions/`. `0001` to `0007` and `0009` to `0011` are on `main`.
+
+  | Number | For | Branch |
+  |---|---|---|
+  | `0008` | Module 4, alerts and incidents | `feature/module-04-alerts` |
+  | `0009` | Officer sign-in | `main` |
+  | `0010` | Module 1, reprocessing | `main` |
+  | `0011` | Module 2, the recording of a live call | `main` |
+
+- **Claim the next number with the team before writing one**, by adding it here.
+- `0009` to `0011` reached `main` first, so Module 4 joined the chain: `0008_alerts.py` has
+  `down_revision = "0011"`. `alembic heads` must then print one line. Chained this way, `0008`
+  upgraded and downgraded cleanly on an empty test database.
+- **If your database is already at `0008`**, back it up and run `alembic downgrade 0007`
+  *before* you pull that change, then `alembic upgrade head` after it. Otherwise Alembic would treat
+  `0009` to `0011` as applied and never run them. The downgrade refuses once an alert exists;
+  in that case use a fresh development database.
+- `0009` and `0010` were pushed as `0008` and `0009` for a few hours on 29 December. If
+  you ran them on a local database then, correct its version once: `alembic stamp 0009`
+  if it says `0008`, or `alembic stamp 0010` if it says `0009`.
 - Never edit a migration that is already on `main`. Add a new one.
 - Each migration needs an upgrade, a downgrade (or a downgrade that refuses safely,
   as `0006` to `0008` do), and a test.

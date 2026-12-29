@@ -14,12 +14,15 @@ from starlette.middleware.base import RequestResponseEndpoint
 from .alert_api import help_router
 from .alert_api import router as alert_router
 from .auth import Officer, require_uploader
+from .auth_api import router as auth_router
 from .body_limit import BodyLimit
+from .call_page import router as call_page_router
 from .config import Settings
 from .db import API_ROLE, make_app_engine, make_sessions, verify
 from .errors import ApiError
 from .detection_api import calls_router as detection_calls_router
 from .detection_api import router as detection_router
+from .device_api import router as device_router
 from .incident_api import router as incident_router
 from .live import ApiLive
 from .live_api import general as live_general_router
@@ -29,6 +32,7 @@ from .live_ws import router as live_ws_router
 from .livekit_service import LiveKitRooms, Rooms, check_origin, check_url
 from .queue import JobQueue, make_queue
 from .read_api import router as transcript_router
+from .recording_api import router as recording_router
 from .records import ApiCalls
 from .storage import LocalAudioStore
 from .upload import UploadService, parse_key
@@ -78,6 +82,7 @@ def create_app(settings: Settings | None = None, queue: JobQueue | None = None,
             ApiCalls(app.state.sessions),
             queue or make_queue(cfg.redis_url, cfg.state_path), cfg.max_upload_bytes)
         app.state.rooms = rooms or LiveKitRooms(cfg)
+        app.state.hashing = asyncio.Semaphore(2)  # integrity checks at one time
         watchdog = asyncio.create_task(
             watch_live_calls(cfg, ApiLive(app.state.sessions), app.state.rooms))
         yield
@@ -89,7 +94,9 @@ def create_app(settings: Settings | None = None, queue: JobQueue | None = None,
                   redoc_url=None, lifespan=lifespan)
     app.state.settings = cfg
     app.add_middleware(BodyLimit, path="/v1/recordings", max_bytes=cfg.max_upload_bytes)
-    if cfg.dashboard_origin:  # one origin; no cookies, so no credentials
+    # One origin, and no cookies across origins: a dashboard that signs in is served
+    # from this origin, or through a development proxy that forwards /v1 here.
+    if cfg.dashboard_origin:
         dev_header = ["x-dev-officer"] if cfg.dev_auth else []
         app.add_middleware(CORSMiddleware, allow_origins=[cfg.dashboard_origin],
                            allow_methods=["GET", "POST"], allow_credentials=False,
@@ -97,10 +104,14 @@ def create_app(settings: Settings | None = None, queue: JobQueue | None = None,
     if cfg.dev_auth:
         log.warning("DEV_AUTH is on. Anyone on this machine can upload.")
 
+    app.include_router(auth_router)
     app.include_router(transcript_router)
+    app.include_router(recording_router)
     app.include_router(live_ws_router)
     app.include_router(live_router)
     app.include_router(live_general_router)
+    app.include_router(device_router)
+    app.include_router(call_page_router)
     app.include_router(detection_router)
     app.include_router(detection_calls_router)
     app.include_router(alert_router)
@@ -110,8 +121,10 @@ def create_app(settings: Settings | None = None, queue: JobQueue | None = None,
     @app.middleware("http")
     async def no_store(request: Request, call_next: RequestResponseEndpoint) -> Response:
         response = await call_next(request)
-        if "/transcript" in request.url.path or request.url.path.startswith(
-                ("/v1/live", "/v1/alerts", "/v1/incidents")):  # evidence is never cached
+        path = request.url.path  # evidence and sign-in answers are never cached
+        if "/transcript" in path or path.startswith(
+                ("/v1/live", "/v1/auth", "/v1/recordings", "/v1/device", "/v1/alerts",
+                 "/v1/incidents")):
             response.headers["Cache-Control"] = "no-store"
         return response
 

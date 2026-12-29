@@ -1,0 +1,26 @@
+/* The browser call page. Both colour schemes; large targets for unfamiliar users. */
+:root { color-scheme: light dark; --edge: #8885; --strong: #1b5fa8; --end: #b3261e; }
+body { margin: 0; font: 18px/1.5 system-ui, "Nirmala UI", sans-serif; }
+main { max-width: 42rem; margin: 0 auto; padding: 1rem; }
+h1 { font-size: 1rem; letter-spacing: .1em; margin: 0; }
+h2 { font-size: 1.5rem; margin: 1rem 0 .5rem; }
+[hidden] { display: none !important; }
+.prototype { margin: 0 0 1rem; font-size: .85rem; }
+.small { font-size: .85rem; }
+.partial { margin: 0; opacity: .65; }
+#lines { padding-left: 1.2rem; }
+#message { padding: .75rem 1rem; border-left: 4px solid var(--end); background: #b3261e22; }
+label { display: block; margin: .75rem 0; }
+input, select { display: block; box-sizing: border-box; width: 100%; padding: .6rem;
+  font: inherit; border: 1px solid var(--edge); border-radius: 6px; }
+button { padding: .7rem 1.1rem; font: inherit; border: 2px solid var(--strong);
+  border-radius: 8px; background: var(--strong); color: #fff; cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+button.quiet { background: transparent; color: inherit; }
+button.end { background: var(--end); border-color: var(--end); }
+button:focus-visible, input:focus-visible, select:focus-visible {
+  outline: 3px solid currentColor; outline-offset: 2px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: .5rem .5rem .5rem 0; text-align: left; border-top: 1px solid var(--edge); }
+#notice p { margin: 0 0 1rem; }
+#talked { font-size: 1.6rem; font-variant-numeric: tabular-nums; }

@@ -1,6 +1,15 @@
 # Module 2: live monitoring
 
+Contents: [the plan](#stage-1-assessment-and-plan-29-december-2026),
+[what was built](#what-was-built-29-december-2026),
+[calling from a browser](#calling-from-a-browser), [the recording](#the-recording),
+[the phone line](#the-phone-line-sip-not-built-and-what-it-needs),
+[limits](#security-review-and-limitations), [checks](#checked) and
+[what is missing](#not-built).
+
 ## Stage 1: assessment and plan (29 December 2026)
+
+*Written before the work. The sections after it say what exists now.*
 
 ### Reused from Module 1
 
@@ -13,12 +22,12 @@ Sign-in stand-in and roles, `calls` (already has `source = 'live'`, `monitored`,
 
 | Missing | Handling |
 |---|---|
-| Device sign-in for the prisoner's app (G7) | An officer requests both participant tokens, in development only |
+| Device sign-in for the prisoner's app (G7) | A signed-in officer requests both participant tokens and hands them over |
 | Notice audio and the phone line (M2-05, M2-06) | An officer records that each side heard the notice. This is a statement, not proof |
 | Screens to manage inmates and contacts (G8) | A development command adds synthetic ones |
 | Authority orders table (G8) | Free text, as approved for uploads |
 | Redis (never tested here) | Events are stored in PostgreSQL; interim text uses `NOTIFY` |
-| Speech-to-text provider | Gemini Live (`gemini-transcribe-live-1`) since Stage 8, off unless configured. **Not yet tried against Google**: see [LIVE_TRANSCRIPTION.md](LIVE_TRANSCRIPTION.md) |
+| Speech-to-text provider | Gemini Live (`gemini-transcribe-live-1`) since Stage 8, off unless configured. Results with Google are in [LIVE_TRANSCRIPTION.md](LIVE_TRANSCRIPTION.md) |
 
 ### How audio reaches the server
 
@@ -46,37 +55,46 @@ live_worker -- watches sessions, joins rooms --> LiveKit <-- two participants
 ## What was built (29 December 2026)
 
 **Speech is transcribed only when Gemini is configured** (Stage 8,
-[LIVE_TRANSCRIPTION.md](LIVE_TRANSCRIPTION.md)). Otherwise audio reaches the
-server and is chunked, then dropped with a `transcription_not_connected` gap.
-No audio is stored either way.
+[LIVE_TRANSCRIPTION.md](LIVE_TRANSCRIPTION.md)). Otherwise the words are missing, with a
+`transcription_not_connected` gap. **A monitored call is recorded either way.** A private
+call is neither recorded nor transcribed.
 
 | Part | File |
 |---|---|
-| Sessions, events, failure and health rules | `vigilvoice/live.py`, migrations `0004_live`, `0005_live_safety` |
+| Sessions, events, failure and health rules | `vigilvoice/live.py`, migrations `0004_live`, `0005_live_safety`, `0011_live_recording` |
 | Room tokens and the LiveKit server API | `vigilvoice/livekit_service.py` |
 | REST, WebSocket tickets and health | `vigilvoice/live_api.py` |
 | Event WebSocket | `vigilvoice/live_ws.py` |
 | Server-side participant, supervisor and heartbeat | `vigilvoice/live_worker.py` |
 | The API's watchdog | `vigilvoice/live_watch.py` |
 | Chunking, retries, gaps and provider interface | `vigilvoice/live_pipeline.py` |
+| Gemini Live sessions | `vigilvoice/gemini_live.py` |
+| The two-channel recording | `vigilvoice/live_recording.py` |
+| The browser page | `vigilvoice/call_page.py`, `vigilvoice/web/` |
+| What a party's browser may ask for | `vigilvoice/device_api.py` |
 | Synthetic audio publisher | `vigilvoice/dev_publish.py` |
 
 ### REST
 
-All need a monitor or supervisor, and see one prison only. Responses are not cached.
+All need a signed-in monitor or supervisor (`POST /v1/auth/login`), and see one prison
+only. Responses are not cached. The two `/v1/device` requests are the exception: see
+[Calling from a browser](#calling-from-a-browser).
 
 | Request | Body or query | Does |
 |---|---|---|
-| `POST /v1/live-sessions` | `inmateId`, `contactId`, `authorityRef` | Gate, room and session. A privileged contact makes a private call: never joined, no transcript, no authority needed. A monitored call is refused (503, `no_worker`) when no worker is alive |
+| `POST /v1/live-sessions` | `inmateId`, `contactId`, `authorityRef` | Gate, room and session. A privileged contact makes a private call: never joined, no transcript, no authority needed. A monitored call is refused (503) when no worker is alive (`no_worker`) or the audio disk is 95 % full (`storage_full`) |
 | `GET /v1/live-sessions` | `limit`, `cursor` | History, newest first |
 | `GET /v1/live-sessions/{id}` | | Status, monitoring, failure, notice, participants and tracks |
-| `POST /v1/live-sessions/{id}/tokens` | `role`: `inmate`, `outside` or `listener` | A token for one room, 2 minutes to join. Party tokens only in development. A listener is hidden, cannot speak and needs the notice on a monitored call. Refused for a monitored call when no worker is alive |
+| `POST /v1/live-sessions/{id}/tokens` | `role`: `inmate`, `outside` or `listener` | A token for one room, 2 minutes to join. A party's token may only send that side's microphone. A listener is hidden, cannot speak and needs the notice on a monitored call. Each one is audited. Refused for a monitored call when no worker is alive |
 | `POST /v1/live-sessions/{id}/notice` | `side` | The officer states that this side heard the notice |
 | `POST /v1/live-sessions/{id}/end` | | Ends the call and deletes the room. Safe to repeat |
 | `GET /v1/live-sessions/{id}/events` | `after`, `limit` | Stored events, without words |
 | `GET /v1/live-sessions/{id}/transcript` | `afterIndex`, `limit` | Lines so far and gaps |
+| `GET /v1/live/contacts` | | The verified contacts of this prison's inmates, for starting a call. Numbers are cut to the last four digits. Audited |
 | `POST /v1/live/ws-tickets` | | A one-use ticket for the event WebSocket, valid 30 seconds |
-| `GET /v1/live/health` | | `captureAvailable`, the number of live workers and the newest heartbeat |
+| `GET /v1/live/health` | | `captureAvailable`, the number of live workers, the newest heartbeat and `storageFull` |
+| `GET /v1/recordings/{id}/audio` | `Range` | Plays the recording of an ended call. Audited |
+| `GET /v1/recordings/{id}/integrity` | | Hashes the stored recording again and compares it. Audited |
 
 A finished transcript is also readable through `/v1/recordings/{id}/transcript`.
 Its lines are numbered in the order they were saved; order them by `startMs`.
@@ -107,10 +125,11 @@ Its lines are numbered in the order they were saved; order them by `startMs`.
 A ticket works once, for 30 seconds. Only its SHA-256 hash is stored. The
 officer's role, prison and active flag are read again when it is redeemed, every
 30 seconds after that, and the connection is closed after 15 minutes with code
-4001: get a new ticket and reconnect with `after`. A browser's `Origin` must equal
-`DASHBOARD_ORIGIN`. A client that sends no `Origin`, such as a server, is allowed;
-it still needs a ticket. **The `x-dev-officer` header no longer signs anyone in
-here.**
+4001: get a new ticket and reconnect with `after`. A browser's `Origin` must be this
+service's own or equal `DASHBOARD_ORIGIN`. A client that sends no `Origin`, such as a
+server, is allowed; it still needs a ticket. **The `x-dev-officer` header no longer signs
+anyone in here.** Behind a proxy that ends TLS, set `DASHBOARD_ORIGIN` to the public
+address: the service sees `http` there and would not recognise its own page.
 
 The first message after signing in is `hello` with the current `eventId`. After a
 reconnect, send the last `eventId` seen as `after` and nothing stored is missed.
@@ -165,6 +184,7 @@ unmonitored.
 | `capture_start_failed` | Worker | It could not join the room within 15 seconds |
 | `capture_lost` | Worker | Its connection to the room, or its audio processing, failed |
 | `no_audio` | Worker | A party has been in the room for 15 seconds with no audio: no track, a muted microphone or a dead stream. After 3 seconds the call shows `unmonitored` |
+| `recording_failed` | Worker | The recording could not be started or written, for example because the disk is full |
 | `database_lost` | Worker | It could not reach the database for 10 seconds. It closes the rooms at once and records this when the database is back |
 | `worker_stopped` | Worker | It was shut down while capturing |
 
@@ -178,7 +198,12 @@ the worker, or a later one, closes the record: each side gets a
 captured). Reporting the same failure again, from the API and a worker or twice,
 changes nothing: one error event and one audit entry.
 
-The other ends, `expired` and `room_closed`, are not failures.
+The other ends are not failures: `ended_by_officer`, `party_left` (someone who had joined
+was gone for 20 seconds, `PARTY_LEFT_S`), `expired` and `room_closed`.
+
+Two more `session.error` codes do not end a call. `recording_cut_short`: the recording
+stops before the call did. `recording_not_stored`: it could not be completed after ten
+tries, and the file was left where it is.
 
 ### Rules the worker applies
 
@@ -190,8 +215,97 @@ The other ends, `expired` and `room_closed`, are not failures.
   transcription gap: the call goes on, because audio is still captured. The rules
   are in [LIVE_TRANSCRIPTION.md](LIVE_TRANSCRIPTION.md).
 - At most 60 seconds of audio wait for transcription. More becomes a gap.
-- A call is also ended at its time limit, or when its room is gone. The API ends
-  expired calls too.
+- A call is also ended at its time limit, when its room is gone, or when a party who had
+  joined is gone for 20 seconds. This holds for private calls too. The API ends expired
+  calls as well.
+- Ending a call always means: the room is deleted, which disconnects everyone; what was
+  received is transcribed; the recording is completed and hashed; the record is closed.
+
+## Calling from a browser
+
+One page, `/call`, served by the API. The officer uses it, and so does each party, on a
+device of their own.
+
+1. Once: an operator sets the officer's password with
+   `python -m vigilvoice.officers set-password STAFF_NO`.
+2. The officer opens `http://127.0.0.1:8000/call`, signs in, chooses a verified contact,
+   gives the authority for monitoring and starts the call.
+3. **Copy link** makes a link for one side. The officer gives it to that person, who has
+   2 minutes to join.
+4. The person opens it, reads the notice in English, Hindi and Kannada, and presses
+   *I understand*. That records the notice for their side. The microphone is not used
+   before that.
+5. They hear each other only once both are in the room and, on a monitored call, the
+   recorder is there too.
+6. The officer sees who has joined, whether the call is being monitored, and the machine
+   transcript as it is written. Reloading the page or restarting the service does not
+   lose the call.
+7. Either person or the officer ends the call.
+
+| A party's link | |
+|---|---|
+| Who can make one | A signed-in monitor or supervisor of the prison whose call it is, while the call is open. Audited as `live_token_issued` |
+| What it is | A LiveKit token for one room, one side and that side's microphone. It works for 2 minutes |
+| Where it goes | It stands after the `#`, which browsers do not send to a server. The page takes it out of the address bar at once and never stores it |
+| What it allows here | `GET /v1/device/call` and `POST /v1/device/notice-ack`, for its own side of its own call. An officer's cookie is ignored there |
+
+**Limits.** Whoever holds a link can join as that person for 2 minutes. It is not tied to
+a person or a device, and it can be used twice: the second use puts the first one out of
+the call. A device sign-in (G7) would close this. The notice is **shown, not spoken**, and
+its wording is a sample: the department must approve it, and native speakers must review
+the Hindi and the Kannada.
+
+**On separate computers.** Tested with two browsers (Chrome and Edge) on one computer. For
+more than that, these are needed and none of them is set up here:
+
+- a certificate, because browsers allow a microphone only over HTTPS (or on the same
+  computer), and `DASHBOARD_ORIGIN` set to the public address if a proxy ends TLS;
+- LiveKit at a `wss://` address in `LIVEKIT_URL`. `deploy/compose.yaml` opens its ports on
+  this computer only, on purpose;
+- on networks that block UDP, a TURN server.
+
+## The recording
+
+Each monitored call becomes one stereo WAV (16 kHz, 16 bit, about 4 MB a minute): the
+inmate left, the outside party right. It is written straight from the two tracks, so it is
+complete even where the transcript has gaps, and a line at `startMs` 12300 is heard
+12.3 seconds into the file.
+
+- During the call it is `originals/<call ID>.live`, at most about a second behind. At the
+  end it gets its header, is hashed (SHA-256), made read-only and renamed. If the worker
+  dies, the next one completes the file.
+- The hash is stored once. Migration `0011` refuses to change it, for every role. The
+  audit log has it too.
+- `GET /v1/recordings/{id}/integrity` hashes the file again and answers `intact`, or
+  `problem`: `changed` or `missing`. It cannot say who changed it.
+- A call whose recording fails is ended. No monitored call starts while the disk is 95 %
+  full.
+- **It is not encrypted** (M1-02).
+
+## The phone line (SIP): not built, and what it needs
+
+The outside party should answer an ordinary phone (M2-06). **None of it exists.** The code
+that is missing is small, but it can be neither built nor tested without these:
+
+| Needed | State |
+|---|---|
+| **A SIP trunk**: an account with a telephone provider, or the prison's own exchange (PBX) if it offers SIP | None. The department or the team has to choose one, and it costs money |
+| Its address, user name and password, and a phone number to call from | None |
+| Clearance to connect internet calls to the public phone network for this purpose | Not asked. The provider and the department's legal adviser must answer it |
+| LiveKit's [SIP service](https://github.com/livekit/sip): a separate program that talks to the LiveKit server through **Redis** | Neither is installed. LiveKit runs without Redis here |
+| A server the provider can reach: a public address, port 5060, and UDP ports 10000 to 20000 for sound | This is a laptop behind a home router |
+
+What is ready: a side is known only by its identity in the room, so a phone that joins as
+`outside` goes through the same capture, recording and transcription. What remains to be
+written then:
+
+1. After the gate, ring the contact's `phone_e164` and join the phone as `outside`.
+2. Play the notice when they answer (M2-05), and record it as given only when it has
+   finished.
+3. End the call on no answer, busy or hanging up.
+
+Until then a second browser stands in for the phone, and the demo must say so. The phone
+network beyond a trunk is not encrypted by us.
 
 ### Security review and limitations
 
@@ -203,74 +317,74 @@ another; a party with no audio not noticed; the API able to write
 
 | Remaining limitation | Effect |
 |---|---|
-| **Development sign-in is not authentication** | As in Module 1. Anyone on this machine can act as any officer, so can obtain a ticket or a party's token. Tickets are only as strong as the HTTP sign-in behind them. Production sign-in (G7) is not built: there, tickets and every endpoint return 503 |
+| **Officers sign in with a password only** | No second factor, and no limit by network address. An account is locked for 15 minutes after 5 wrong passwords, so anyone who knows a staff number can lock it |
+| **`DEV_AUTH` is not authentication** | With it on, anyone on this machine can act as any officer. It is refused in production |
+| **A party's link is all it takes to join** | See [Calling from a browser](#calling-from-a-browser). It works for 2 minutes |
+| **Recordings are not encrypted** | Anyone who can read the disk can hear them |
 | **Up to about 15 seconds of conversation can go uncaptured before a call is ended** | 10 seconds after a worker dies, 15 seconds of a party's silence on the line. During that time the call shows `unmonitored` |
 | **If the API and every worker are down together, nothing ends a call** | Parties already in the room keep talking until they leave or LiveKit's empty-room timeout. No new token can be issued |
 | Muting a microphone for 15 seconds ends a monitored call | The policy chosen. A muted track cannot be told apart from lost audio |
 | An issued token cannot be withdrawn | A joined listener stays until the room ends, even if switched off. The event feed closes within 30 seconds |
 | A room holds 5 participants, listeners included | A third officer listening could keep a party or the worker out |
-| A second join with the same identity replaces the first | Whoever holds a party token can displace that party |
+| A second join with the same identity replaces the first | Whoever holds a party's link can displace that party |
+| A private call with no worker running | It ends when the officer ends it or at the time limit, not when someone leaves |
 | Each WebSocket queries the database about three times a second | Load is untested |
 | `live_open_prisons()` runs with the owner's rights | The API role can list which prisons have open calls, and nothing more |
 | The database owner or a superuser can read `live_partials` | As with every table |
 | Presence is polled each second | A shorter drop is not recorded. The audio gap still is |
 | One worker handles calls in turn | A slow flush, up to 30 seconds, delays the others |
-| Signalling and media are unencrypted on this machine | `wss://` and TURN are needed anywhere else |
-| No rate limits on requests, tickets or WebSockets | Add with real sign-in |
+| The page and LiveKit's signalling use `http://` and `ws://` here | Accepted on this machine only. Sound between browser and LiveKit is always encrypted (DTLS-SRTP) |
+| No rate limits on requests, tickets or WebSockets | |
 | All times are `PROPOSED` | Untried on real devices or networks |
 
 No threat assessment is made. When Module 3 adds one, a person must review it.
 
 ### Checked
 
-288 tests pass and `mypy --strict` is clean over 47 files, tests included.
-
-| Kind | Real | Fake |
+| Tests | Real | Fake |
 |---|---|---|
 | `test_live_pipeline.py` | The pipeline | Transcriber, frames |
-| `test_live.py` | PostgreSQL, API, WebSocket, roles, migrations, supervisor and watchdog code | LiveKit, audio, transcriber, crashes (tasks cancelled, heartbeats aged) |
+| `test_live.py`, `test_live_recording.py` | PostgreSQL, API, WebSocket, roles, migrations, files, supervisor and watchdog code | LiveKit, audio, transcriber, crashes (tasks cancelled, heartbeats aged) |
+| `test_call_page.py` | Sign-in with a password in production mode, every live request without a session, with another role and from another prison, links, device requests | LiveKit |
+| `test_gemini_live.py` | Google's SDK, PostgreSQL | Google |
 | `test_livekit_integration.py` | LiveKit 1.14.1, WebRTC audio, PostgreSQL, the API's watchdog | Transcriber (measures pitch), tones for speech |
+| `test_browser_call.py` | **Two browsers (Chrome and Edge), the page, sign-in, LiveKit, PostgreSQL** | Microphones (beeps from a file), transcriber |
+| `test_browser_call.py`, the last test | All of the above **and Google** | Microphones (synthetic English and Hindi speech) |
+| `test_gemini_real.py` | Google, with synthetic speech | |
 
-The real LiveKit tests cover separate channels, a dropped and rejoined party, a
-private call never joined, a party with no track, a muted party, and a worker
-that dies, whose room the API closes and whose parties are cut off.
+The tests with Google run only with `VIGILVOICE_REAL_GEMINI=1`. Those with LiveKit or
+browsers are skipped where these are not there. Results: [PROJECT_STATUS.md](../../PROJECT_STATUS.md#test-status).
 
-They are skipped if the server is not running. A further run used real
-processes on a throwaway database: after the worker process was killed in the
-middle of a call, the failure was recorded and both publishers were disconnected
-10.2 seconds later, a new monitored call was refused, and a new worker closed the
-record.
+A further run used real processes on a throwaway database: after the worker process was
+killed in the middle of a call, the failure was recorded and both publishers were
+disconnected 10.2 seconds later, a new monitored call was refused, and a new worker
+closed the record.
 
-**Tested with Google on 29 December** (synthetic speech, `test_gemini_real.py`):
-English, Hindi and Kannada transcribed, two sides at once, session rollover, an
-invalid key, and a full call through LiveKit, the worker, Gemini and PostgreSQL.
-Results and latency are in [LIVE_TRANSCRIPTION.md](LIVE_TRANSCRIPTION.md).
-
-**Not tested:** browsers, mobile devices, a phone line, another network, long
-calls, many calls at once, real (not synthetic) speech, and Google's timeouts and
-rate limits, which cannot be caused on demand.
+**Not tested:** two separate computers, mobile devices, a phone line, another network,
+calls longer than a few minutes, many calls at once, human speakers, and Google's rate
+limits, which cannot be caused on demand.
 
 ### Module 2 checklist (29 December 2026)
 
 | Requirement | Verified by | State |
 |---|---|---|
-| No private call reaches Gemini | `test_a_private_call_never_reaches_gemini` (real LiveKit and transcriber: no connection, no stream row), `test_a_private_call_is_never_joined`, database gate tests | Verified |
-| No unmonitored call reaches Gemini | Same: an unmonitored call is a private call; the trigger on `transcription_streams` refuses it | Verified |
-| Both notices and authority enforced | `test_the_gate_refuses_and_audits`, the `transcription_streams` trigger tests (unnoticed, failed) | Verified |
-| Capture failures make gaps and audit entries | `capture_failed` gap and `live_capture_failed` audit tests, the killed-worker LiveKit test | Verified |
-| Final lines stored correctly | Real end-to-end test: both sides stored on their own channel with language and `estimated` timing; idempotent line tests | Verified with real speech |
-| WebSocket reconnect | `test_events_arrive_and_resume_after_reconnecting` | Verified, server side only: no browser |
-| Worker failure | Killed-worker tests, real LiveKit | Verified |
-| Real and mocked tests told apart | `test_gemini_real.py` runs only with `VIGILVOICE_REAL_GEMINI=1`; file headers say what is fake | Done |
-| Browser calling | **Not built**: no call page, no browser client tested | Missing |
-| Phone (SIP) calling | **Not built** | Missing |
-| Recording with SHA-256 (M2-08), notice audio (M2-05, M2-06), device sign-in (G7) | **Not built** | Missing |
-
-The real end-to-end test has passed 4 of 5 runs. The failure was a 30 s wait in
-which no line was stored, and its cause was not found.
+| No private call reaches Gemini, is recorded or is joined (T10) | `test_a_private_call_never_reaches_gemini`, `test_a_private_call_between_two_browsers_leaves_nothing`, database gate tests | Verified |
+| Both notices and authority enforced | `test_the_gate_refuses_and_audits`, the `transcription_streams` trigger tests | Verified |
+| Calling between two browsers (M2-01, M2-04) | `test_two_browsers_hold_a_monitored_call` | Verified on one computer |
+| Sign-in and prison isolation | `test_call_page.py`, in production mode | Verified. No second factor |
+| Links only from an authorised officer, for 2 minutes | `test_call_page.py` | Verified. Not tied to a device |
+| A call ends and is cleaned up when someone leaves | `test_call_page.py`, the browser test | Verified |
+| Capture failures make gaps and audit entries, and end the call | `capture_failed` and `live_capture_failed` tests, the killed-worker LiveKit test | Verified |
+| Final lines stored on the right side | Both real end-to-end tests | Verified with synthetic speech |
+| Two-channel recording with SHA-256 (M2-08) | `test_live_recording.py`, the LiveKit and browser tests | Verified |
+| The feed resumes after a break | `test_events_arrive_and_resume_after_reconnecting`, and `test_the_officers_page_finds_its_way_back_after_a_restart` in a browser | Verified |
+| Phone calls through SIP (M2-06) | | **Blocked**: [what it needs](#the-phone-line-sip-not-built-and-what-it-needs) |
+| Notice spoken to both sides (M2-05, T4) | | **Missing**: it is shown as text |
+| Human speakers, 12 minutes without a pause (T5) | | **Not run** |
+| An alert within 10 seconds (T6) | | Needs Module 4 |
 
 ### Not built
 
-Real-speech testing of Gemini (no key yet), two-channel recording with SHA-256 (M2-08), playing the notice,
-SIP to an ordinary phone, device and officer sign-in, a call page, the dashboard,
-transcribing again after a call (M2-12), and detection (Module 3).
+A spoken notice (M2-05), phone calls (M2-06), device sign-in (G7), transcribing again after
+a call (M2-12, waits for the G11 decision), the `system.health` event (M2-11) and the
+dashboard (Module 5).

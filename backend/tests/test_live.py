@@ -81,7 +81,7 @@ class FakeIngest:
 
     def __init__(self, live: Any) -> None:
         self.live, self.stop = live, asyncio.Event()
-        self.joined = False
+        self.joined = self.recording_failed = False
         self.quiet: dict[str, float] = {}
 
     def silent(self, present: set[str]) -> dict[str, float]:
@@ -390,15 +390,6 @@ def test_tokens_are_short_and_narrow(api: TestClient, db: Database,
     post(api, sid, "end")
     assert post(api, sid, "tokens", {"role": "inmate"}).status_code == 409
     assert audit_actions(db).count("live_token_issued") == 2
-
-
-def test_party_tokens_need_development_mode(live_cfg: Settings, rooms: FakeRooms,
-                                            db: Database, worker: Worker) -> None:
-    app = create_app(live_cfg, rooms=rooms)
-    with TestClient(app, base_url=LOCAL, client=("127.0.0.1", 5000)) as c:
-        sid = start(c, person(db)).json()["sessionId"]
-        app.state.settings = live_cfg.model_copy(update={"app_env": "production"})
-        assert post(c, sid, "tokens", {"role": "inmate"}).status_code == 503  # no sign-in
 
 
 def test_livekit_settings_are_required_and_safe(client: TestClient, db: Database,
@@ -918,7 +909,7 @@ def test_tickets_need_a_permitted_officer_and_a_sign_in(api: TestClient, db: Dat
     production = live_cfg.model_copy(update={"app_env": "production", "dev_auth": False})
     with TestClient(create_app(production, rooms=rooms), base_url=LOCAL,
                     client=("127.0.0.1", 5000)) as c:
-        assert c.post("/v1/live/ws-tickets", headers=DEV).status_code == 503
+        assert c.post("/v1/live/ws-tickets", headers=DEV).status_code == 401
 
 
 def test_a_connection_must_sign_in_again(live_cfg: Settings, rooms: FakeRooms,

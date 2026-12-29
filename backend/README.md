@@ -45,8 +45,30 @@ $env:FFMPEG_PATH = .\.venv\Scripts\python -c "import imageio_ffmpeg as f; print(
 
 The `FFMPEG_PATH` line is only needed when ffmpeg is not installed.
 
-**Gemini is not connected for recordings.** The worker checks and converts each waiting
-recording, leaves it `queued`, and exits with code 1.
+**Transcription of recordings** uses `gemini-transcribe-1` when `.env` has
+`GEMINI_FILE_ENABLED=true` and `GEMINI_API_KEY`. The audio goes inline in parts of at
+most 235 s (`SPLIT_SECONDS`), with word times and speaker labels. Without both, the
+worker checks and converts each waiting recording, leaves it `queued`, and exits with
+code 1. **On a free-tier key Google may use the audio: synthetic or acted audio only.**
+
+## Sign in
+
+Real sign-in (migration 0009) needs a password, set by an operator:
+
+```powershell
+.\.venv\Scripts\python -m vigilvoice.officers set-password TEST-001   # asks twice, not shown
+```
+
+A browser then signs in with `POST /v1/auth/login` `{ "staffNo", "password" }` and gets
+an HttpOnly session cookie. With curl, keep the cookie in a file:
+
+```powershell
+curl.exe -c cookies.txt -H "content-type: application/json" -d '{\"staffNo\":\"TEST-001\",\"password\":\"YOUR PASSWORD\"}' http://127.0.0.1:8000/v1/auth/login
+curl.exe -b cookies.txt http://127.0.0.1:8000/v1/auth/me
+```
+
+`DEV_AUTH` (below) still accepts the `x-dev-officer` header in development, for
+scripts and tests. There is no second factor yet.
 
 ## Read a transcript
 
@@ -58,6 +80,23 @@ curl.exe "http://127.0.0.1:8000/v1/recordings/CALL_ID/transcript/segments?limit=
 
 Each reading of content is written to the audit log. The design and its limits
 are in [transcript storage](docs/TRANSCRIPT_STORAGE_DESIGN.md).
+
+## Play, retry, clean up
+
+```powershell
+curl.exe -o call.audio http://127.0.0.1:8000/v1/recordings/CALL_ID/audio -H "x-dev-officer: TEST-001"
+curl.exe -X POST http://127.0.0.1:8000/v1/recordings/CALL_ID/reprocess -H "x-dev-officer: SUPERVISOR-001"
+.\.venv\Scripts\python -m vigilvoice.cleanup              # report only
+.\.venv\Scripts\python -m vigilvoice.cleanup --delete     # remove what it reported
+```
+
+- `audio` serves the original as uploaded, with `Range` support so a browser can
+  seek, and the stored SHA-256 in `Repr-Digest`. Every request is audited.
+- `reprocess` is for supervisors, and only for a recording whose transcription
+  failed. The worker makes a new transcript version; the failed one is kept.
+- `cleanup` finds interrupted uploads (`.part`), originals no call uses, and worker
+  folders left by a crash, older than 24 hours (`--grace-hours`). It reports calls
+  whose original is missing but never changes them. Each removal is audited.
 
 ## Live monitoring
 
@@ -98,7 +137,12 @@ $env:APP_ENV = "development"; $env:DEV_AUTH = "true"
 .\.venv\Scripts\python -m vigilvoice.serve
 ```
 
-Then make a call (replace the two IDs):
+**The easy way is the browser page.** Set a password once (see [Sign in](#sign-in)), open
+`http://127.0.0.1:8000/call`, sign in, choose the contact and start the call. Open one
+link in Chrome and the other in Edge or a private window, with headphones. How it works
+and its limits: [calling from a browser](docs/LIVE_MONITORING.md#calling-from-a-browser).
+
+Or make a call from the command line (replace the two IDs):
 
 ```powershell
 $h = @{ "x-dev-officer" = "TEST-001" }
@@ -117,7 +161,8 @@ Speak into it with one tone for each side, in two more terminals (or add
 .\.venv\Scripts\python -m vigilvoice.dev_publish --officer TEST-001 --session SESSION_ID --side outside
 ```
 
-Look and end. `monitoring` says whether audio is being captured now:
+Look and end. `monitoring` says whether audio is being captured now. An ended call has its
+recording at `/v1/recordings/CALL_ID/audio`, and `/integrity` checks it against its hash:
 
 ```powershell
 Invoke-RestMethod "http://127.0.0.1:8000/v1/live/health" -Headers $h
@@ -127,7 +172,7 @@ Invoke-RestMethod "$api/$id/end" -Method Post -Headers $h
 ```
 
 To follow events, get a ticket and send it as the first WebSocket message. A
-browser dashboard also needs `DASHBOARD_ORIGIN` set to its exact origin:
+dashboard on another address also needs `DASHBOARD_ORIGIN` set to its exact origin:
 
 ```powershell
 $ticket = (Invoke-RestMethod "http://127.0.0.1:8000/v1/live/ws-tickets" -Method Post -Headers $h).ticket
@@ -191,9 +236,10 @@ Findings stored before migration `0008` have no alert. To raise them once:
 .\.venv\Scripts\python -m alembic upgrade head
 ```
 
-Migration `0008` adds the five alert and incident tables and lets `live_events` hold their
-events. It changes no rows, and its downgrade refuses once there is an alert. **Restart the
-API and the workers after it.** Migration `0007` adds `detection_jobs`, `detections` and `detection_evidence`, and
+Migrations `0009` (sign-in), `0010` (reprocessing) and `0011` (the recording of a live call,
+stored once) change no rows. Migration `0008` adds the five alert and incident tables and lets
+`live_events` hold their events. It changes no rows, and its downgrade refuses once there is an
+alert. **Restart the API and the workers after them.** Migration `0007` adds `detection_jobs`, `detections` and `detection_evidence`, and
 two keys on existing tables; it changes no rows, and its downgrade refuses once a
 call has been analysed. Migration `0006` adds `transcription_streams` and three columns on
 `transcript_segments`; it changes no rows, and its downgrade refuses once audio
@@ -217,6 +263,8 @@ good enough for development. Nothing schedules this yet.
 
 See [the security review](docs/SECURITY_REVIEW.md).
 
+- **Sign-in has no second factor**, no limit by network address, and no screen to
+  manage officers. Passwords are set from the command line only.
 - **The development sign-in is not authentication.** The `x-dev-officer` header
   is a claim nobody checks. The localhost, `Host` and forwarding-header checks
   catch mistakes. A proxy that rewrites `Host` and removes those headers passes
@@ -231,12 +279,13 @@ See [the security review](docs/SECURITY_REVIEW.md).
 
 ```powershell
 .\.venv\Scripts\python -m pytest          # needs the database; creates its own
-.\.venv\Scripts\python -m mypy vigilvoice migrations tests
+.\.venv\Scripts\python -m mypy .
 ```
 
 Database tests fail, rather than skip, when the URLs are missing. Tests talk to a
 fake Google server through the real SDK; nothing reaches Google. Real calls
-(`tests/test_gemini_real.py`) run only when asked for:
+(`tests/test_gemini_real.py`, `tests/test_gemini_file_real.py`,
+`tests/test_detection_real.py`) run only when asked for:
 
 ```powershell
 .\tools\make_test_speech.ps1          # synthetic English; add hi.wav/hi.txt, kn.wav/kn.txt yourself
@@ -265,10 +314,12 @@ Some tests create temporary roles, so use them only against a development server
 
 | Area | Now | Still needed |
 |---|---|---|
-| Sign-in (G7) | `DEV_AUTH` on this machine. Trusts the staff number sent | Real sign-in |
+| Sign-in (G7) | Passwords (scrypt), session cookies, lockout, audited. `DEV_AUTH` in development | A second factor; device sign-in; officer management |
 | Jobs | Files. Redis code exists | Test against a real Redis. Re-queue at start for Redis |
 | Encryption | None | A key for each recording |
 | Malware scan, isolated conversion | None | M1-04 |
 | Two-sided stereo | Mixed to mono | M1-05 |
-| Transcription | Storage, retry limits and reading built. Gemini not connected | Gemini client and one real test (M1-18) |
-| Search, audio link and playback | Not built | M1-08, M1-12 |
+| Transcription | `gemini-transcribe-1`, real tests passed with synthetic hi/en/kn speech and a 4.7-minute file in 2 parts | A real 12-minute recording with human speakers (M1-18) |
+| Playback, reprocess, cleanup | Built and tested | — |
+| Live calls | Browser page, two-channel recording, live transcription | A spoken notice, a phone line (SIP), device sign-in |
+| Search | Not built | M1-08 |

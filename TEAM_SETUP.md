@@ -77,8 +77,8 @@ This starts `vigilvoice-pg` on `127.0.0.1:5433` and `vigilvoice-livekit` on port
 
 ```powershell
 .\.venv\Scripts\python -m vigilvoice.setup_db           # creates the two app roles
-.\.venv\Scripts\python -m alembic upgrade head          # applies 0001 to 0008
-.\.venv\Scripts\python -m alembic current               # should print 0008 (head)
+.\.venv\Scripts\python -m alembic upgrade head          # applies all of them
+.\.venv\Scripts\python -m alembic current               # should print 0008 (head): it is the last
 .\.venv\Scripts\python -m vigilvoice.setup_db --dev-officer TEST-001 --prison prison-a
 ```
 
@@ -102,10 +102,9 @@ docker cp vigilvoice-pg:/tmp/before.dump var\backups\before.dump
 ```
 
 The tests create and drop their own databases (`vigilvoice_test_…`) and some temporary
-roles, so run them only against your development server. Expect 11 skipped tests (real
-Google calls) and possibly the three known intermittent failures listed in
-[PROJECT_STATUS.md](PROJECT_STATUS.md#known-test-failures). The LiveKit tests need the
-`vigilvoice-livekit` container running.
+roles, so run them only against your development server. Expect 17 skipped tests (real
+Google calls) and no failures. The LiveKit tests need the `vigilvoice-livekit` container
+running, and the browser tests Chrome or Edge.
 
 ## 8. Start the backend
 
@@ -117,6 +116,9 @@ $env:APP_ENV = "development"; $env:DEV_AUTH = "true"
 The API is on `http://127.0.0.1:8000` (`/openapi.json` lists the endpoints). Send the
 header `x-dev-officer: TEST-001`. This development sign-in works only on your own
 machine and is **not authentication**.
+
+Live calls can be made in the browser at `http://127.0.0.1:8000/call`, after
+`.\.venv\Scripts\python -m vigilvoice.officers set-password TEST-001`.
 
 Workers, each in its own terminal:
 
@@ -136,6 +138,7 @@ Worked examples (upload, live call, detections): [backend/README.md](backend/REA
 
 | Area | Branch | Start with |
 |---|---|---|
+| Module 2: live calls | `feature/live-audio` | [Task list](VIGILVOICE_DOCS/02_MODULE_2_LIVE_MONITORING/DEVELOPMENT_TASKS.md), [design](backend/docs/LIVE_MONITORING.md) |
 | Module 3: detection | `feature/module-03-ai-detection` | [Task list](VIGILVOICE_DOCS/03_MODULE_3_AI_DETECTION/DEVELOPMENT_TASKS.md), [design](backend/docs/THREAT_DETECTION.md) |
 | Module 4: alerts and incidents | `feature/module-04-alerts` | [Task list](VIGILVOICE_DOCS/04_MODULE_4_ALERT_INCIDENT/DEVELOPMENT_TASKS.md), [contracts](API_CONTRACTS.md#module-4-alerts-and-incidents) |
 | Module 5: dashboard | `feature/module-05-dashboard` | [Task list](VIGILVOICE_DOCS/05_MODULE_5_OFFICER_DASHBOARD/DEVELOPMENT_TASKS.md), [implemented contracts](API_CONTRACTS.md) |

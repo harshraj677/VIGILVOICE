@@ -12,33 +12,48 @@ prison call has been processed, and no figure here is real-world accuracy.
 
 | Built and tested | Remaining |
 |---|---|
-| `POST /v1/recordings` with authority reference, legal-call declaration and idempotency key | **Gemini transcription of recordings** (not connected: files wait as `queued`) |
-| Duplicate-audio check per prison, retry without a second record | Search (M1-08), audio link and playback (M1-12) |
-| Upload worker: checks and converts audio (ffmpeg) | Encryption per recording, malware scan, isolated conversion |
-| PostgreSQL records, hash-chained audit log, row-level security by prison | Two-sided stereo (now mixed to mono) |
-| Versioned transcript storage, segments, three reading endpoints, each read audited | A real 12-minute recording and a real 500 MB upload (T1) |
+| `POST /v1/recordings` with authority reference, legal-call declaration, idempotency key, type sniffing and a 500 MB limit | Search (M1-08) |
+| Duplicate-audio check per prison, retry without a second record | Encryption per recording (M1-02), malware scan, isolated conversion (M1-04) |
+| Upload worker: SHA-256 check, ffmpeg conversion, parts of at most 235 s at pauses | Two-sided stereo (now mixed to mono, M1-05) |
+| **Gemini `gemini-transcribe-1`** with word times and speaker labels; retries, rate limits, daily audio budget | A real 12-minute recording with human speakers (M1-14, M1-15) |
+| Versioned transcript storage, segments, three reading endpoints with pagination, each read audited | Dashboard screens (M1-10 to M1-13, Module 5) |
+| `GET /v1/recordings/{id}/audio` with Range support and the stored SHA-256, each request audited | Redis queue against a real server |
+| `POST /v1/recordings/{id}/reprocess` (supervisors) makes a new transcript version for a failed recording | |
+| `python -m vigilvoice.cleanup`: interrupted uploads, unused originals, crashed worker folders | |
+| **Officer sign-in** (shared): scrypt passwords, HttpOnly session cookies, idle and absolute expiry, lockout, audited | A second factor; device sign-in |
+
+**Real Google results, synthetic speech, 29 Dec 2026:** word similarity to the script
+English 0.985, Hindi 0.981, Kannada 0.976 (Kannada came back without speaker labels); a
+279.5 s file went in two parts and was joined in 16.1 s. Parts of 5.5 minutes or more
+were refused with `503` every time, so parts are at most 235 s (gap G24).
+
+**Module 01 is not complete.** Its backend is usable end to end with synthetic audio;
+encryption, search, two-sided files, the screens and tests with human speakers remain.
 
 ## Module 02: live audio monitoring and transcription
 
 | Built and tested | Remaining |
 |---|---|
-| LiveKit 1.14.1 in Docker; one room per call; 2-minute join tokens | Browser call page (M2-04) and a test with two browsers (M2-01) |
-| Call gate: unknown inmate, non-contact, unverified contact, other prison, privileged call, missing authority, one open call per inmate, no live worker | SIP trunk to an ordinary phone (M2-06) |
-| Audio worker subscribes to **each side's track separately**, only after both notices | Two-channel recording with SHA-256 (M2-08) |
-| Worker heartbeats, `GET /v1/live/health`; a monitored call is ended if capture is lost | Playing the notice audio (M2-05); today an officer only records that it was heard |
-| One-use WebSocket tickets, origin check, events stored in PostgreSQL and resumable | Real sign-in for officers and devices (G7) |
-| Gemini live transcription (`gemini-transcribe-live-1`), one session per side, gaps for anything lost, daily audio budget | Re-transcription after the call (M2-12), `system.health` event (M2-11) |
-| A private call never reaches Gemini (tested with the real transcriber attached) | T4 to T6 with human speakers (M2-14); a real network block (M2-16, M2-17); demo video (M2-18) |
+| **Calls between two browsers** on the page `/call`: officer sign-in, contact choice, 2-minute links, notice in three languages, timer, end button | **Phone line through SIP (M2-06): blocked.** No trunk or PBX, credentials, number, Redis or public address ([the exact list](backend/docs/LIVE_MONITORING.md#the-phone-line-sip-not-built-and-what-it-needs)) |
+| Links only from a signed-in, authorised officer of the same prison; one call, one side, audited | A spoken notice (M2-05, needed for T4). It is shown as text, with sample wording |
+| Call gate: unknown inmate, non-contact, unverified contact, other prison, privileged call, missing authority, one open call per inmate, no live worker, disk full | Device sign-in (G7), a second factor for officers |
+| Each side captured separately, only after both notices | Two separate computers: needs a certificate and a reachable LiveKit |
+| **Two-channel recording with SHA-256**, stored once, with playback and an integrity check | Encryption at rest (M1-02) |
+| Gemini live transcription, one session per side, gaps for anything lost, daily audio budget | T5 with 12 minutes of human speech (M2-14); a real network block (M2-16, M2-17) |
+| A call ends, and its room is removed, when the officer or a party ends it, a party is gone for 20 s, capture or recording fails, or time runs out | An alert within 10 s (T6): Module 4 |
+| Worker heartbeats, one-use WebSocket tickets, events that resume after a break | `system.health` event (M2-11), re-transcription after the call (M2-12), demo video (M2-18) |
+| A private call is not recorded, not transcribed and not joined, also between two browsers (T10) | |
 
-**Real Google results, synthetic speech (Gemini TTS and a Windows voice):** word
-similarity to the script **English 0.985, Hindi 0.967, Kannada 0.976**; the two sides
-stayed separate; a session was replaced before Google's limit with no audio lost; an
-invalid key stopped with `auth:1007`. **0.26 to 1.13 s** from the end of audio to the
-final line. Times of lines are estimated, as the live model gives none. The full path
-(LiveKit, worker, Gemini, PostgreSQL) passed **4 of 5 runs**; the failed run's cause
-was not found.
+**Real Google results, synthetic speech:** word similarity to the script **English 0.985,
+Hindi 0.967, Kannada 0.976**, and 0.26 to 1.13 s from the end of a sentence to its final
+line. Two real browsers with real Google: English and Hindi lines reached the officer's
+page on the right side.
 
-**Module 02 is not complete.**
+**Worth knowing:** Google finishes a line only when the speaker pauses, so someone who
+talks without pausing is shown as interim text, and threat detection waits for the pause.
+
+**Module 02 is not complete.** The phone line and the spoken notice are missing, and T4 to
+T6 have not been run as written.
 
 ## Module 03: AI threat detection
 
@@ -66,17 +81,35 @@ a Hindi-English threat to a witness's family that the model called coercion. Res
 Migration `0007` was reviewed, and applied to the original developer's development
 database after a verified backup. It changed no existing rows.
 
+## Known limitation: the last words of a live call can be lost
+
+If Google's session drops or stalls while the worker is collecting the last lines of a call,
+those lines are not transcribed. **The loss is not silent:** the missing time is stored as a
+`not_transcribed` gap, the transcript is marked `partial`, and the call's recording still
+holds the audio.
+
+- **Why:** the last step (`finish()` in `backend/vigilvoice/live_pipeline.py`) is tried once.
+  A retry alone would not help a normally ended call: the call is already `ending` by then, and
+  both the code and a database trigger (migration `0006`) allow a new provider session only
+  while a call is `active`.
+- **How often:** the regression test `test_a_dropped_session_is_resumed_without_losing_or_repeating`
+  is intermittent for this reason. It failed in 2 of 35 repeated runs on 29 December, and every
+  time when the drop was forced on the last piece of audio.
+- **Not fixed.** The choices are to allow one reconnect while a normally ended call closes (a
+  change to the call gate, which needs a second reviewer), or to transcribe the gap afterwards
+  from the recording (M2-12).
+
 ## Module 04: alerts and incidents
 
 | Built and tested | Remaining |
 |---|---|
 | **One alert for each new finding**, in the transaction that stores it; a repeat never makes a second | A run with real Gemini findings: tests use the real worker with a fake model |
 | Lifecycle `open`, `acknowledged`, `under_review`, `escalated`, `resolved`, `dismissed`, enforced by the API and by a database trigger | Escalation by itself when nobody acknowledges in time (M4-05, G17) |
-| Assignment, notes, evidence that must be opened before deciding, full history | Playing the audio before closing: there is no playback (M1-12) |
+| Assignment, notes, evidence that must be opened before deciding, full history | Playing the audio before closing: the alert does not require it yet |
 | Incidents from one or more alerts: details, assignment, notes, status, history | Reopening an alert (G4) |
 | Eight alert and incident events on the existing WebSocket feed, by prison, without words or notes | A dashboard to show them (Module 5) |
 | Help-request endpoint, marked apart from AI findings | A calling app to press the button, and device sign-in (G7) |
-| Migration `0008`: row-level security by prison, column-level grants, nothing can be deleted by the app roles; refused access is audited (G12, Module 4 only) | Real officer sign-in (G7). **Not production security** |
+| Migration `0008`: row-level security by prison, column-level grants, nothing can be deleted by the app roles; refused access is audited (G12, Module 4 only) | A second factor and device sign-in (G7). **Not production security** |
 
 It follows the Module 4 brief, which differs from the specification in state names and in
 having incidents. The differences for the team to confirm are in
@@ -87,47 +120,44 @@ once an alert on the old one is closed; `live_events.call_id` may be null; and t
 takes the event lock before the audit lock when it starts a transcript, as the rest of the code does, to
 avoid a deadlock.
 
-## Module 05, calling app
+## Module 05 and the calling app
 
 Not started. Planned interfaces: [API_CONTRACTS.md](API_CONTRACTS.md#4-planned-contracts-not-built).
 
 ## Test status
 
-**With Module 4, 29 December 2026, on a teammate's Mac (macOS, Python 3.13):** **430 passed,
-0 failed, 11 skipped** (the real-Google tests, not run). Of these, 61 are Module 4 tests.
-`mypy --strict` found no issues in 66 files. The files were run in groups, some at the same time. The three
-timing tests below passed there.
+**With Module 4 merged in, the results are in pull request 1.** The table below is for `main` before that,
+29 December 2026, on the original developer's laptop, run as three groups in parallel.
 
-The earlier checkpoint, 29 December 2026, on the original developer's laptop:
-
-| Check | Result |
+| Kind of test | Result |
 |---|---|
-| Full suite (380 tests) | **366 passed, 3 failed, 11 skipped** |
-| Skipped | The 11 real-Google tests, which run only with `VIGILVOICE_REAL_GEMINI=1` |
-| Real Google, Module 2 (run separately) | 8 of 8 passed |
-| Real Google, Module 3 (run separately) | 1 of 3 passed; the other 2 failed because Google returned `503` and a timeout |
-| `mypy --strict` | No issues in 59 files |
+| Full suite (494 tests) | **476 passed, 1 failed, 17 skipped** (the failure is explained below) |
+| Skipped | The 17 real-Google tests, which run only with `VIGILVOICE_REAL_GEMINI=1` |
+| `mypy --strict` on the whole backend | No issues in 80 files |
+| **Mocked parts**, in the suite | Google is a local fake speaking its protocol. In the browser and LiveKit tests the browsers, LiveKit, sign-in and PostgreSQL are real; the voices are tones |
+| **Real Google, synthetic speech**: Module 2 (`test_gemini_real.py`) | 8 of 8 passed |
+| **Real Google, synthetic speech, two real browsers** (`test_browser_call.py`) | 1 of 1 passed |
+| Real Google, Module 1 recordings (`test_gemini_file_real.py`), run earlier that day | 5 of 5 passed |
+| Real Google, Module 3, run earlier that day | 1 of 3 passed; the other 2 failed because Google returned `503` and a timeout |
+| Human speakers, phones, two separate computers | **Not tested** |
 
-### Known test failures
+**Two tests are intermittent:**
 
-These three tests time audio against the clock. Each failed at least once and passed at
-least once when run alone three times. They passed in the previous full run, their code
-did not change, and they use no Module 3 code. The laptop was on battery at 1.2 GHz.
-**The cause is not proven and they are not fixed.**
+- `test_two_browsers_hold_a_monitored_call` failed in the run above: one of 18 sound readings
+  had the wrong pitch. It then passed 6 of 6 times on its own, so it appears to be sensitive to
+  load. The cause was not investigated further.
+- `test_a_dropped_session_is_resumed_without_losing_or_repeating` passed in the run above, but
+  fails at times because of the [known limitation](#known-limitation-the-last-words-of-a-live-call-can-be-lost).
 
-| Test | What failed |
-|---|---|
-| `tests/test_gemini_live.py::test_two_sides_stay_separate_and_in_order` | An estimated line end was 3000 to 3500 ms instead of about 1500 ms |
-| `tests/test_gemini_live.py::test_a_dropped_session_is_resumed_without_losing_or_repeating` | No line was stored before the stream timed out |
-| `tests/test_livekit_integration.py::test_separate_audio_from_both_sides_reaches_the_pipeline` | One pitch reading on one side was close to the other side's tone |
-
-Next step: run them again on mains power, then decide whether the tests need more
-tolerance or the code has a real timing fault.
+The real-Google results in this table come from earlier runs; they were **not repeated** for this
+merge.
 
 ## Security and privacy
 
-- **Development sign-in only** (`x-dev-officer`, this machine only). Not
-  authentication (G7).
+- **Officer sign-in exists** (passwords and session cookies, migration 0009) but has
+  **no second factor** and no limit by network address. Devices (the calling app)
+  still have no sign-in (G7). The `x-dev-officer` stand-in remains for development on
+  one machine only, and is not authentication.
 - The audit log is append-only for the app roles, but not immutable.
 - No real calls. Free-tier Gemini may use what is sent; use synthetic or acted data
   only.
