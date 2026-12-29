@@ -7,6 +7,7 @@ Skipped when LIVEKIT_URL is not set or the server is not running.
 """
 
 import asyncio
+import math
 import socket
 import statistics
 import struct
@@ -25,7 +26,7 @@ from vigilvoice.api import create_app
 from vigilvoice.config import Settings
 from vigilvoice.dev_publish import publish, tone
 from vigilvoice.live import WorkerLive
-from vigilvoice.live_pipeline import AudioChunk, LiveResult, LiveStream, Output
+from vigilvoice.live_pipeline import RATE, AudioChunk, LiveResult, LiveStream, Output
 from vigilvoice.live_worker import AGENT, Supervisor
 from vigilvoice.livekit_service import LiveKitRooms, configured
 
@@ -43,6 +44,35 @@ def real(cfg: Settings) -> Settings:
     return cfg.model_copy(update={
         "livekit_url": env.livekit_url, "livekit_api_key": env.livekit_api_key,
         "livekit_api_secret": env.livekit_api_secret, "live_chunk_ms": 500})
+
+
+def pitch_of(samples: tuple[int, ...]) -> int:
+    """The pitch of the parts with sound, in Hz, from zero crossings.
+
+    Over a whole chunk, 880 Hz with half of it silent reads 438: the other side's
+    tone. That made this test fail now and then without any mixing of the sides.
+    """
+    width = RATE // 100  # 10 ms
+    crossings = length = 0
+    for i in range(0, len(samples) - width + 1, width):
+        part = samples[i:i + width]
+        if min(max(map(abs, part[:width // 2])), max(map(abs, part[width // 2:]))) < 1000:
+            continue  # silent, or the sound starts or stops inside it
+        crossings += sum((a < 0) != (b < 0) for a, b in zip(part, part[1:]))
+        length += width - 1
+    return crossings * RATE // (2 * length) if length else 0
+
+
+def test_the_pitch_meter_ignores_silence_but_not_the_other_tone() -> None:
+    def wave_of(hz: int, ms: int) -> list[int]:
+        return [int(8000 * math.sin(2 * math.pi * hz * i / RATE)) for i in range(RATE * ms // 1000)]
+
+    quiet = [0] * (RATE // 8)
+    for hz in (440, 880):
+        for samples in (wave_of(hz, 250), quiet + wave_of(hz, 125), wave_of(hz, 60) + quiet,
+                        wave_of(hz, 60) + quiet + wave_of(hz, 60)):
+            assert abs(pitch_of(tuple(samples)) - hz) < hz * 0.15, (hz, len(samples))
+    assert pitch_of(tuple(quiet)) == 0
 
 
 class Measuring:
@@ -64,8 +94,9 @@ class Measuring:
                 if max(map(abs, samples)) < 1000:
                     return []  # silence before the tone
                 outer.audio[side] = outer.audio.get(side, 0) + chunk.end_ms - chunk.start_ms
-                crossings = sum((a < 0) != (b < 0) for a, b in zip(samples, samples[1:]))
-                pitch = crossings * 8000 // len(samples)
+                pitch = pitch_of(samples)
+                if not pitch:
+                    return []  # less than 10 ms of sound
                 return [LiveResult(f"{pitch}", True, chunk.start_ms, chunk.end_ms)]
 
             async def finish(self) -> list[Output]:
@@ -172,7 +203,6 @@ def test_separate_audio_from_both_sides_reaches_the_pipeline(real: Settings,
         pitches = [int(r[0]) for r in query(
             db.owner, "SELECT text FROM transcript_segments WHERE channel = :c", c=channel)]
         other = 1320 - hz
-        # A chunk that is partly silent, around the drop and rejoin, reads lower.
         assert pitches and not [p for p in pitches if abs(p - other) < other * 0.15], (
             channel, pitches)
         assert abs(statistics.median(pitches) - hz) < hz * 0.15, (channel, pitches)

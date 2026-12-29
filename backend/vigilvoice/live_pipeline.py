@@ -12,7 +12,7 @@ import asyncio
 import logging
 import math
 import struct
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from time import monotonic
 from typing import Literal, Protocol
@@ -24,6 +24,7 @@ log = logging.getLogger("vigilvoice.live")
 RATE = 16_000
 BYTES_PER_MS = 32  # 16 kHz, 16 bit, mono
 MAX_FRAME_BYTES = 1000 * BYTES_PER_MS
+PIECE_MS = 100  # audio is sent, and listened to for sound, in pieces of this length
 SLACK_MS = 500  # arrival jitter; a longer silence from the track is a gap
 BUFFER_MS = 60_000
 MAX_ATTEMPTS = 3  # for one chunk
@@ -42,6 +43,11 @@ class AudioChunk:
     @property
     def end_ms(self) -> int:
         return self.start_ms + len(self.pcm) // BYTES_PER_MS
+
+    def pieces(self) -> "Iterator[AudioChunk]":
+        size = PIECE_MS * BYTES_PER_MS
+        for i in range(0, len(self.pcm), size):
+            yield AudioChunk(self.start_ms + i // BYTES_PER_MS, self.pcm[i:i + size])
 
 
 def loud(pcm: bytes) -> bool:
@@ -62,6 +68,9 @@ class LiveResult:
     timing: Timing = "provider"
     stream_id: int | None = None  # the provider session, and the line's number in it
     seq: int | None = None
+    # Of a final line: sound before this is answered for. None: up to end_ms. Earlier
+    # than end_ms when the line may not have covered all the sound in its span.
+    answered_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -72,7 +81,13 @@ class StreamGap:
     reason: str
 
 
-Output = LiveResult | StreamGap
+@dataclass(frozen=True)
+class Answered:
+    """The provider has nothing more to say about sound before this."""
+    until_ms: int
+
+
+Output = LiveResult | StreamGap | Answered
 
 
 class TranscriptionStopped(Exception):
@@ -146,9 +161,10 @@ class SidePipeline:
         self._paused: tuple[float, str] | None = None  # until, why
         self._pauses = 0  # in a row, without a success between
         self._stopped: str | None = None if transcriber.ready else "transcription_not_connected"
-        # Sent since the last final line, from the first sound: what a new session must hear.
-        self._unconfirmed: list[AudioChunk] = []
-        self._unconfirmed_from: int | None = None  # its start, if older chunks were dropped
+        # Each sound sent and not yet answered for, and the audio a new session must hear
+        # again for it. That audio is kept for replay_ms only; the sounds until answered.
+        self._owed: list[tuple[int, int]] = []
+        self._unanswered: list[AudioChunk] = []
         self._gap: tuple[int, int, str] | None = None
         self._closed: list[tuple[int, int, str]] = []
         self._health: Health | None = None
@@ -195,23 +211,38 @@ class SidePipeline:
     async def run(self) -> None:
         if self._stopped:
             await self._report("down")
-        while (item := await self._queue.get()) is not None:
-            if isinstance(item, AudioChunk):
-                self._queued_ms -= item.end_ms - item.start_ms
-                await self._send(item)
-            else:
-                self._lost(*item)
-                if self._queue.empty() and not self._stopped:
-                    await self._flush_gap()
-        if self._stream is not None:
-            try:
-                await self._deliver(await asyncio.wait_for(self._stream.finish(), self.timeout_s))
-            except Exception as e:
-                log.warning("call %s %s: stream did not finish: %s",
-                            self.call_id, self.side, type(e).__name__)
-            await self._close()
-        self._give_up_unconfirmed("not_transcribed")
-        await self._flush_gap()
+        item: AudioChunk | tuple[int, int, str] | None = None
+        try:
+            while (item := await self._queue.get()) is not None:
+                if isinstance(item, AudioChunk):
+                    self._queued_ms -= item.end_ms - item.start_ms
+                    await self._send(item)
+                else:
+                    self._lost(*item)
+                    if self._queue.empty() and not self._stopped:
+                        await self._flush_gap()
+                item = None
+            if self._stream is not None:
+                try:
+                    await self._deliver(
+                        await asyncio.wait_for(self._stream.finish(), self.timeout_s))
+                except Exception as e:
+                    log.warning("call %s %s: stream did not finish: %s",
+                                self.call_id, self.side, type(e).__name__)
+                await self._close()
+        except BaseException:  # out of time, or broken: what was not sent is a gap as well
+            self._give_up("not_transcribed")
+            while True:
+                if isinstance(item, AudioChunk):
+                    self._lost(item.start_ms, item.end_ms, "not_transcribed")
+                elif item is not None:
+                    self._lost(*item)
+                if self._queue.empty():
+                    raise
+                item = self._queue.get_nowait()
+        finally:
+            self._give_up("not_transcribed")
+            await self._flush_gap()
 
     async def _send(self, chunk: AudioChunk) -> None:
         if self._stopped:
@@ -281,37 +312,42 @@ class SidePipeline:
         return results
 
     def _remember(self, chunk: AudioChunk) -> None:
-        if self._unconfirmed or loud(chunk.pcm):
-            self._unconfirmed.append(chunk)
-        # Beyond the window it cannot be sent again; only where it began is kept.
-        while self._unconfirmed and chunk.end_ms - self._unconfirmed[0].start_ms > self.replay_ms:
-            dropped = self._unconfirmed.pop(0)
-            if self._unconfirmed_from is None:
-                self._unconfirmed_from = dropped.start_ms
+        for piece in chunk.pieces():
+            if loud(piece.pcm):
+                start = piece.start_ms
+                if self._owed and start - self._owed[-1][1] <= SLACK_MS:
+                    start = self._owed.pop()[0]
+                self._owed.append((start, piece.end_ms))
+        if self._owed:
+            self._unanswered.append(chunk)
+        while self._unanswered and chunk.end_ms - self._unanswered[0].start_ms > self.replay_ms:
+            self._unanswered.pop(0)
+
+    def _answered(self, until_ms: int) -> None:
+        self._owed = [(max(start, until_ms), end) for start, end in self._owed if end > until_ms]
+        first = self._owed[0][0] if self._owed else math.inf
+        self._unanswered = [c for c in self._unanswered if c.end_ms > first]
 
     def _replay(self, chunk: AudioChunk) -> list[AudioChunk]:
-        """Audio since the last final line, within the window. Older is a gap."""
-        keep = [c for c in self._unconfirmed
-                if c.end_ms <= chunk.start_ms and chunk.start_ms - c.start_ms <= self.replay_ms]
-        starts = [c.start_ms for c in self._unconfirmed if c not in keep]
-        if self._unconfirmed_from is not None:
-            starts.append(self._unconfirmed_from)
-        if starts:
-            self._lost(min(starts), keep[0].start_ms if keep else chunk.start_ms, "stream_lost")
-        self._unconfirmed, self._unconfirmed_from = [], None
-        return keep
+        """What a new session must hear first. It stays unanswered: that session may fail
+        too. Sound too old to be sent again is a gap."""
+        self._unanswered = [c for c in self._unanswered
+                            if chunk.start_ms - c.start_ms <= self.replay_ms]
+        first = self._unanswered[0].start_ms if self._unanswered else chunk.start_ms
+        for start, end in self._owed:
+            self._lost(start, min(end, first), "stream_lost")
+        self._answered(first)
+        return list(self._unanswered)
 
-    def _give_up_unconfirmed(self, reason: str) -> None:
-        """At the end: sound that was sent and never transcribed."""
-        if self._unconfirmed and not self._stopped:
-            start = self._unconfirmed[0].start_ms
-            if self._unconfirmed_from is not None:
-                start = min(start, self._unconfirmed_from)
-            self._lost(start, self._unconfirmed[-1].end_ms, reason)
-        self._unconfirmed, self._unconfirmed_from = [], None
+    def _give_up(self, reason: str) -> None:
+        """Sound that was sent and will never be answered for. Not the quiet between."""
+        for start, end in self._owed:
+            self._lost(start, end, reason)
+        self._owed, self._unanswered = [], []
 
     async def _stop(self, reason: str, chunk: AudioChunk | None) -> None:
         self._stopped = reason
+        self._give_up(reason)
         if chunk:
             self._lost(chunk.start_ms, chunk.end_ms, reason)
         await self._close()
@@ -322,13 +358,13 @@ class SidePipeline:
             if isinstance(r, StreamGap):
                 self._lost(r.start_ms, r.end_ms, r.reason)
                 continue
+            if isinstance(r, Answered):
+                self._answered(r.until_ms)
+                continue
             if not r.text.strip() or "\x00" in r.text or not 0 <= r.start_ms <= r.end_ms:
                 continue
-            if r.final:  # answered for: no longer needs sending again
-                rest = [c for c in self._unconfirmed if c.end_ms > r.end_ms]
-                while rest and not loud(rest[0].pcm):  # nothing to transcribe in it
-                    rest.pop(0)
-                self._unconfirmed, self._unconfirmed_from = rest, None
+            if r.final:
+                self._answered(r.end_ms if r.answered_ms is None else r.answered_ms)
             await (self.sink.final if r.final else self.sink.partial)(self.side, r)
 
     def _lost(self, start_ms: int, end_ms: int, reason: str) -> None:

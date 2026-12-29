@@ -4,8 +4,10 @@ One provider session per side of a call, replaced before Google's 10 minute
 limit. Audio is streamed as 16 kHz mono 16-bit PCM in 100 ms pieces.
 
 Google documents no time on a live transcript. If a final line comes with
-offsets they are used; otherwise its span is estimated from the audio we sent
-and the line is stored with timing 'estimated'. See docs/LIVE_TRANSCRIPTION.md.
+offsets they are used; otherwise its span is estimated from the sound we sent
+and the line is stored with timing 'estimated'. Where it is not certain which
+sound a line covers, the span takes in all it may cover, and what may be missing
+is a gap. See docs/LIVE_TRANSCRIPTION.md for the measurements behind this.
 
 Nothing here decides that a call may be transcribed: the database does, when the
 session is recorded and each time more audio is reserved.
@@ -25,15 +27,21 @@ from websockets.exceptions import InvalidStatus
 
 from .config import Settings
 from .live import StreamRefused
-from .live_pipeline import (BYTES_PER_MS, AudioChunk, LiveResult, LiveStream, Output,
-                            RateLimited, Timing, TranscriptionStopped, loud)
+from .live_pipeline import (Answered, AudioChunk, LiveResult, LiveStream, Output, RateLimited,
+                            Timing, TranscriptionStopped, loud)
 
 log = logging.getLogger(__name__)
 PROVIDER = "google"
-PIECE_MS = 100  # Google recommends 100 ms of audio per message
-MIME = "audio/pcm;rate=16000"
-FINISH_WAIT_S = 5.0  # for the last line after the end of the audio
-QUIET_AFTER_S = 1.0  # no message for this long after the end: nothing more is coming
+MIME = "audio/pcm;rate=16000"  # Google recommends 100 ms of audio per message
+# Measured with synthetic speech on 29 Dec 2026; Google documents none of it. Sounds up
+# to 0.85 s apart came back as one line, and sounds 1.0 s apart as two.
+PAUSE_MS = 900
+# The last line came within 0.9 s of all the audio having arrived. A slow upload is what
+# varies: it took up to 9 s here. FINISH_WAIT_S stays below the pipeline's limit of 10.
+QUIET_AFTER_S = 2.0
+FINISH_WAIT_S = 8.0
+# Noise is never answered. Only sound that lasts this long is expected to be. PROPOSED.
+SPEECH_MS = 700
 DURATION = re.compile(r"^(\d+(?:\.\d+)?)s$")
 
 
@@ -107,6 +115,9 @@ class GeminiLiveTranscriber:
         # or a limit costs one request and not one for every side of every call.
         self._trusted = False
         self._probe = asyncio.Lock()
+        # Seconds without an answer to speech before a session is replaced, by call and
+        # side. Steady noise is never answered either, so each time is twice the last.
+        self.patience: dict[tuple[str, str], float] = {}
 
     def block(self, kind: str, seconds_: float) -> None:
         self.blocked_until, self.blocked_kind = monotonic() + seconds_, kind
@@ -146,7 +157,7 @@ class GeminiLiveTranscriber:
                 UUID(call_id), side, PROVIDER, self.model_name, start_ms, budget_ms)
         except StreamRefused as e:
             raise TranscriptionStopped(e.reason) from None
-        stream = GeminiLiveStream(self, stream_id, budget_ms)
+        stream = GeminiLiveStream(self, stream_id, budget_ms, (call_id, side), start_ms)
         try:
             await stream.connect()
         except BaseException as e:
@@ -160,8 +171,9 @@ class GeminiLiveTranscriber:
 class GeminiLiveStream:
     """One provider session. Its times are milliseconds from the start of capture."""
 
-    def __init__(self, owner: GeminiLiveTranscriber, stream_id: int, budget_ms: int) -> None:
-        self.owner, self.stream_id, self.budget_ms = owner, stream_id, budget_ms
+    def __init__(self, owner: GeminiLiveTranscriber, stream_id: int, budget_ms: int,
+                 key: tuple[str, str], start_ms: int) -> None:
+        self.owner, self.stream_id, self.budget_ms, self.key = owner, stream_id, budget_ms, key
         self.cfg = owner.cfg
         self.expired = False
         self.opened = monotonic()
@@ -176,11 +188,15 @@ class GeminiLiveStream:
         self.sent_until = -1  # call time of the end of the last audio sent
         self._runs: list[tuple[int, int, int]] = []  # (session ms, call ms, length)
         self.finals = 0
-        self._utterance: int | None = None  # call time of the first sound since the last line
-        self._last_sound = 0  # call time of the end of the last sound sent
-        self._sound_pending: float | None = None  # when unanswered sound was first sent
+        # Each sound sent and not surely answered for, oldest first, as [start, end] in
+        # call time. PAUSE_MS or more of quiet lies between two of them.
+        self._sounds: list[list[int]] = []
+        self._answered_ms = start_ms  # sound before this is answered for
+        self._unsure = 0  # how many of the oldest sounds the last line may have covered too
+        self._mid_line = False  # partials have come since the last line
+        self._last_lines: list[types.Transcription] | None = None  # a list once audio ended
         self._last_message = monotonic()
-        self._ended = asyncio.Event()  # set by a message after the end of the audio
+        self._unheard_since: float | None = None  # when speech was sent, if none came since
         self._finished = False  # the audio was ended properly
         self.input_tokens: int | None = None
         self.output_tokens: int | None = None
@@ -215,32 +231,53 @@ class GeminiLiveStream:
         if content is None:
             return
         if content.interim_input_transcription and content.interim_input_transcription.text:
-            start = self._utterance if self._utterance is not None else max(self.sent_until, 0)
+            if 0 < self._unsure < len(self._sounds):
+                # The first partial since a line, and there is newer sound: it is about
+                # that, and the line did cover the sounds we were unsure of.
+                self._answered_ms = self._sounds[self._unsure - 1][1]
+                del self._sounds[:self._unsure]
+            self._unsure, self._mid_line, self._unheard_since = 0, True, None
+            start = self._sounds[0][0] if self._sounds else max(self.sent_until, 0)
             self._results.append(LiveResult(
                 content.interim_input_transcription.text, False, start,
                 max(self.sent_until, start), timing="estimated", stream_id=self.stream_id))
         final = content.input_transcription
         if final and final.text and final.text.strip():
-            self._results.append(self._line(final))
-        if content.turn_complete or content.generation_complete:
-            self._ended.set()
+            self._mid_line, self._unheard_since = False, None
+            self.owner.patience.pop(self.key, None)
+            start_ms = self._to_call(seconds(final.start_offset))
+            end_ms = self._to_call(seconds(final.end_offset))
+            if start_ms is not None and end_ms is not None and start_ms <= end_ms:
+                self._sounds = [[max(a, end_ms), b] for a, b in self._sounds if b > end_ms]
+                self._answered_ms, self._unsure = end_ms, 0
+                self._add(final, start_ms, end_ms, "provider")
+            elif self._last_lines is not None:
+                self._last_lines.append(final)  # placed together, in finish()
+            else:
+                self._add(final, *self._covered(), "estimated")
 
-    def _line(self, final: types.Transcription) -> LiveResult:
-        start = self._to_call(seconds(final.start_offset))
-        end = self._to_call(seconds(final.end_offset))
-        timing: Timing
-        if start is not None and end is not None and start <= end:
-            timing = "provider"
-        else:  # documented: no offsets. From the sound we sent since the last line.
-            start = self._utterance if self._utterance is not None else self._last_sound
-            end = max(self._last_sound, start)
-            timing = "estimated"
-        self._utterance, self._sound_pending = None, None
-        self._ended.set()
-        line = LiveResult(final.text or "", True, start, end, final.language_code,
-                          timing, self.stream_id, self.finals)
+    def _covered(self) -> tuple[int, int]:
+        """The sound a line may cover. Google ends a line with a pause, so it is none
+        that is still going on. Of several, a late answer is for the first, but noise is
+        never answered: the line takes them all in, and all but the first stay open."""
+        until = max(self.sent_until - PAUSE_MS, self._answered_ms)
+        done = [sound for sound in self._sounds if sound[1] <= until]
+        if done:
+            start, end = done[0][0], done[-1][1]
+            del self._sounds[0]
+        elif self._sounds and self._sounds[0][0] < until:  # it has not paused yet
+            start, end = self._sounds[0][0], until
+            self._sounds[0][0] = until
+        else:  # too quiet to have been noticed here
+            start, end = self._answered_ms, until
+        self._unsure = max(len(done) - 1, 0)
+        self._answered_ms = self._sounds[0][0] if self._unsure else end
+        return start, end
+
+    def _add(self, final: types.Transcription, start: int, end: int, timing: Timing) -> None:
+        self._results.append(LiveResult(final.text or "", True, start, end, final.language_code,
+                                        timing, self.stream_id, self.finals, self._answered_ms))
         self.finals += 1
-        return line
 
     def _to_call(self, offset_s: float | None) -> int | None:
         """A time in this session's audio, as a time in the call."""
@@ -262,9 +299,10 @@ class GeminiLiveStream:
             if isinstance(error, Exception):
                 self.owner.raise_for(error)
             raise error
-        if self._sound_pending is not None \
-                and monotonic() - max(self._sound_pending, self._last_message) > \
-                self.cfg.live_stall_s:
+        since = self._last_message if self._mid_line else self._unheard_since
+        patience = self.owner.patience.get(self.key, self.cfg.live_stall_s)
+        if since is not None and monotonic() - since > patience:
+            self.owner.patience[self.key] = patience * 2
             self._error = StreamStalled()  # recorded when the session is closed
             raise self._error
 
@@ -288,18 +326,18 @@ class GeminiLiveStream:
             self._runs[-1] = (s0, c0, n + length)
         else:
             self._runs.append((session_at, chunk.start_ms, length))
-        piece = PIECE_MS * BYTES_PER_MS
-        for i in range(0, len(chunk.pcm), piece):
+        for piece in chunk.pieces():
             await self._session.send_realtime_input(
-                audio=types.Blob(data=chunk.pcm[i:i + piece], mime_type=MIME))
+                audio=types.Blob(data=piece.pcm, mime_type=MIME))
+            self.sent_until = piece.end_ms
+            if loud(piece.pcm):
+                if not self._sounds or piece.start_ms - self._sounds[-1][1] >= PAUSE_MS:
+                    self._sounds.append([piece.start_ms, piece.end_ms])
+                self._sounds[-1][1] = piece.end_ms
+                if self._unheard_since is None \
+                        and piece.end_ms - self._sounds[-1][0] >= SPEECH_MS:
+                    self._unheard_since = monotonic()
         self.audio_ms += length
-        self.sent_until = chunk.end_ms
-        if loud(chunk.pcm):
-            if self._utterance is None:
-                self._utterance = chunk.start_ms
-            self._last_sound = chunk.end_ms
-            if self._sound_pending is None:
-                self._sound_pending = monotonic()
         results = self._take()
         if not self.expired and monotonic() - self.opened > self.cfg.live_session_max_s:
             self.expired = True  # before Google's limit; the pipeline opens the next
@@ -308,19 +346,51 @@ class GeminiLiveStream:
         return results
 
     async def finish(self) -> list[Output]:
-        """End the audio and wait briefly for the last line."""
+        """End the audio and wait for the last lines."""
         self._check()
-        self._ended.clear()
+        lines: list[types.Transcription] = []
+        self._last_lines = lines
         await self._session.send_realtime_input(audio_stream_end=True)
-        deadline = monotonic() + FINISH_WAIT_S
-        while monotonic() < deadline and self._error is None:
-            if self._sound_pending is None:  # everything with sound has been answered
-                break
-            if self._ended.is_set() and monotonic() - self._last_message > QUIET_AFTER_S:
-                break
-            await asyncio.sleep(0.05)
+        complete = await self._settled(lines)
         self._finished = True
+        # In order: with n sounds and k lines, line i is one of sounds i to i + n - k.
+        n, k = len(self._sounds), len(lines)
+        sounds = self._sounds or [[self._answered_ms, max(self.sent_until, self._answered_ms)]]
+        if k:
+            self._answered_ms = sounds[-1][1] if complete else sounds[min(k, len(sounds) - 1)][0]
+        elif complete and self._unsure:
+            self._answered_ms = sounds[self._unsure - 1][1]
+        for i, line in enumerate(lines):
+            first = min(i, len(sounds) - 1)
+            self._add(line, sounds[first][0], sounds[max(first, n - k + i)][1], "estimated")
+        self._results.append(Answered(self._answered_ms))
         return self._take()
+
+    async def _settled(self, lines: list[types.Transcription]) -> bool:
+        """Wait until Google has had all the audio and has no more to say about it.
+        False: a line may be missing."""
+        if not self._sounds and not self._mid_line:
+            return True  # all of it was answered before the end
+        deadline = monotonic() + FINISH_WAIT_S
+        arrived = asyncio.create_task(self._arrived())
+        try:
+            while True:
+                known = arrived.done() and not arrived.exception() and not self._mid_line
+                if known and monotonic() - max(self._last_message,
+                                               arrived.result()) > QUIET_AFTER_S:
+                    return True
+                if monotonic() > deadline or self._error is not None:
+                    return known and len(lines) >= len(self._sounds)
+                await asyncio.sleep(0.05)
+        finally:
+            arrived.cancel()
+            await asyncio.gather(arrived, return_exceptions=True)
+
+    async def _arrived(self) -> float:
+        """When all the audio had arrived: a ping is answered after what was sent before
+        it. The SDK has no call for this, hence its private WebSocket (version pinned)."""
+        await (await self._session._ws.ping())
+        return monotonic()
 
     async def close(self, error_code: str | None = None) -> None:
         if self._closed:

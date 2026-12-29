@@ -9,8 +9,8 @@ from typing import Any
 
 import struct
 
-from vigilvoice.live_pipeline import (BUFFER_MS, LOST_IN_A_ROW, MAX_ATTEMPTS, AudioChunk,
-                                      Health, LiveResult, LiveStream, Output,
+from vigilvoice.live_pipeline import (BUFFER_MS, LOST_IN_A_ROW, MAX_ATTEMPTS, Answered,
+                                      AudioChunk, Health, LiveResult, LiveStream, Output,
                                       PendingLiveTranscriber, RateLimited, SidePipeline,
                                       StreamGap, TranscriptionStopped, loud)
 from vigilvoice.transcribe import ServiceUnavailable
@@ -262,6 +262,110 @@ def test_sound_a_failed_session_took_is_sent_again_once() -> None:
     assert not sink.gaps
 
 
+def test_sound_sent_again_is_still_owed_if_the_next_session_fails_too() -> None:
+    """Before 29 Dec 2026 a network fault that also broke the next session lost the sound
+    without a gap: it was forgotten as soon as it was to be sent again."""
+    frames = [SOUND] * 10 + [FRAME] * 5 + [SOUND] * 10 + [FRAME] * 5
+    fake = Streaming(failures={0: 1, 1: 1})
+    _, sink = play(fake, steady(30), frames, chunk_ms=500)
+    assert [c.start_ms for c in fake.streams[2].chunks] == [0, 500, 1000, 1500, 2000, 2500]
+    assert [r.text for r in sink.finals] == ["words 0-1000", "words 1500-2500"]
+    assert not sink.gaps
+
+
+def test_sound_owed_when_no_session_can_be_opened_again_is_a_gap() -> None:
+    class Gone(Streaming):
+        async def open(self, call_id: str, side: str, start_ms: int) -> LiveStream:
+            if self.streams:
+                raise OSError("no network")
+            return await super().open(call_id, side, start_ms)
+
+    frames = [SOUND] * 10 + [FRAME] * 20
+    _, sink = play(Gone(failures={0: 1}), steady(30), frames, chunk_ms=500, replay_ms=60_000)
+    assert not sink.finals
+    assert sorted(sink.gaps) == [(0, 500, "not_transcribed"), (500, 3000, "transcription_failed")]
+
+
+def test_only_what_a_line_surely_covered_is_forgotten() -> None:
+    class Doubtful(Streaming):
+        """Its line spans two sounds, but may have covered the first one only."""
+        async def open(self, call_id: str, side: str, start_ms: int) -> LiveStream:
+            stream = await super().open(call_id, side, start_ms)
+            assert isinstance(stream, Stream)
+
+            async def finish() -> list[Output]:
+                line = LiveResult("words", True, 0, 2000, answered_ms=1500)
+                return [line] if self.sure is None else [line, Answered(self.sure)]
+
+            stream.finish, stream._answer = finish, lambda: []  # type: ignore[method-assign]
+            return stream
+
+        sure: int | None = None
+
+    frames = [SOUND] * 5 + [FRAME] * 10 + [SOUND] * 5 + [FRAME] * 5
+    fake = Doubtful()
+    _, sink = play(fake, steady(25), frames)
+    assert sink.gaps == [(1500, 2000, "not_transcribed")]
+    fake = Doubtful()
+    fake.sure = 2000  # it had no more to say
+    _, sink = play(fake, steady(25), frames)
+    assert not sink.gaps
+
+
+def test_a_click_does_not_make_a_gap_of_the_quiet_after_it() -> None:
+    fake = Streaming()
+    fake.open = deaf(fake)  # type: ignore[method-assign]
+    _, sink = play(fake, steady(600), [SOUND] * 2 + [FRAME] * 598)
+    assert sink.gaps == [(0, 200, "not_transcribed")]
+
+
+def test_what_was_not_sent_when_time_ran_out_is_a_gap() -> None:
+    """The worker gives a call that ends 30 s to finish, then cancels."""
+    class Hanging(Streaming):
+        async def open(self, call_id: str, side: str, start_ms: int) -> LiveStream:
+            stream = await super().open(call_id, side, start_ms)
+            assert isinstance(stream, Stream)
+            original = stream.send
+
+            async def send(chunk: AudioChunk) -> list[Output]:
+                if len(stream.chunks) == 2:
+                    await asyncio.sleep(60)
+                return await original(chunk)
+
+            stream.send = send  # type: ignore[method-assign]
+            return stream
+
+    sink = Recorder()
+
+    async def go() -> None:
+        pipeline = SidePipeline("call", "inmate", Hanging(), sink, chunk_ms=500)
+        for at in steady(30):
+            pipeline.push(SOUND, at)
+        pipeline.push(FRAME, 5000)  # after a second and more without audio
+        pipeline.finish()
+        run = asyncio.create_task(pipeline.run())
+        await asyncio.sleep(0.05)
+        run.cancel()
+        await asyncio.gather(run, return_exceptions=True)
+        assert run.cancelled()
+
+    asyncio.run(go())
+    # Two chunks were sent and not answered, the third was being sent, three waited.
+    assert sink.gaps == [(0, 3000, "not_transcribed"), (3000, 4900, "audio_missing"),
+                         (4900, 5000, "not_transcribed")]
+
+
+def test_sound_taken_before_a_refusal_is_part_of_the_gap() -> None:
+    class Refuses(Streaming):
+        def fail_on(self, number: int, index: int) -> bool:
+            if index == 2:
+                raise TranscriptionStopped("budget_exhausted")
+            return False
+
+    _, sink = play(Refuses(), steady(20), [SOUND] * 20)
+    assert sink.gaps == [(0, 2000, "budget_exhausted")]
+
+
 def test_sound_beyond_the_replay_window_is_a_gap() -> None:
     frames = [SOUND] * 30
     fake = Streaming(failures={0: 4})
@@ -270,16 +374,24 @@ def test_sound_beyond_the_replay_window_is_a_gap() -> None:
     assert [c.start_ms for c in fake.streams[1].chunks][:2] == [1000, 1500]
 
 
-def test_sound_never_answered_is_a_gap_and_not_silence() -> None:
-    class Deaf(Streaming):
-        async def open(self, call_id: str, side: str, start_ms: int) -> LiveStream:
-            stream = await super().open(call_id, side, start_ms)
-            assert isinstance(stream, Stream)
-            stream._answer = lambda: []  # type: ignore[method-assign]
-            return stream
+def deaf(fake: Streaming) -> Any:
+    """Its sessions take the audio and never answer."""
+    original = fake.open
 
-    _, sink = play(Deaf(), steady(20), [FRAME] * 5 + [SOUND] * 10 + [FRAME] * 5)
-    assert sink.gaps == [(500, 2000, "not_transcribed")]
+    async def open_(call_id: str, side: str, start_ms: int) -> LiveStream:
+        stream = await original(call_id, side, start_ms)
+        assert isinstance(stream, Stream)
+        stream._answer = lambda: []  # type: ignore[method-assign]
+        return stream
+
+    return open_
+
+
+def test_sound_never_answered_is_a_gap_and_not_silence() -> None:
+    fake = Streaming()
+    fake.open = deaf(fake)  # type: ignore[method-assign]
+    _, sink = play(fake, steady(20), [FRAME] * 5 + [SOUND] * 10 + [FRAME] * 5)
+    assert sink.gaps == [(500, 1500, "not_transcribed")]  # the sound, not the quiet after it
 
 
 def test_a_session_is_replaced_and_lines_stay_in_order() -> None:
