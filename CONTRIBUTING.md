@@ -1,0 +1,91 @@
+# Contributing to VIGILVOICE
+
+For a 36-hour hackathon team. Getting set up: [TEAM_SETUP.md](TEAM_SETUP.md).
+
+## Branches
+
+| Branch | For |
+|---|---|
+| `main` | The stable default branch. It must always run and be demonstrable. **No direct commits** |
+| `feature/recorded-audio` | The original backend work (Modules 1 to 3). Kept for history |
+| `feature/module-03-ai-detection` | Module 3 changes and fixes |
+| `feature/module-04-alerts` | Module 4: alerts and incidents |
+| `feature/module-05-dashboard` | Module 5: officer dashboard (Next.js) |
+| `feature/mobile-app` | Calling app |
+
+- Work on the branch for your module. For a larger task, branch from it
+  (`feature/module-04-alerts-escalation`) and merge back.
+- Bring `main` into your branch often (`git pull origin main`), so conflicts stay small.
+- Merge into `main` only through a **pull request** that someone else has reviewed.
+- Never force-push a shared branch. Never delete someone else's branch.
+
+## Commits
+
+Start with the task number from the module's `DEVELOPMENT_TASKS.md`, and say what
+changed:
+
+```text
+M4-02 Create alerts from reviewed-severity detections
+```
+
+## Before opening a pull request
+
+Run from `backend/`:
+
+```powershell
+.\.venv\Scripts\python -m pytest
+.\.venv\Scripts\python -m mypy --strict vigilvoice migrations tests
+```
+
+- Say in the pull request which tests you ran and their result, including failures
+  and skips. Do not report a test as passing unless you ran it.
+- The three known intermittent failures are listed in
+  [PROJECT_STATUS.md](PROJECT_STATUS.md#known-test-failures). Any other failure is yours
+  to explain.
+- Update the documents that describe what you changed.
+- Check that no key, password, recording or personal data is included
+  (`git diff --staged`).
+
+A second reviewer is required for changes to the call gate, permissions and
+row-level security, the audit log, database migrations, and the severity rules.
+
+## Database migrations
+
+- Migrations live in `backend/migrations/versions/`, numbered `0001` to `0007` so far.
+- **Claim the next number with the team before writing one.** `PROPOSED`: `0008` is
+  reserved for Module 4 (alerts). Anyone else asks first.
+- Never edit a migration that is already on `main`. Add a new one.
+- Each migration needs an upgrade, a downgrade (or a downgrade that refuses safely,
+  as `0006` and `0007` do), and a test.
+- Give new tables row-level security by `prison_id`, and grant the API and worker
+  roles only what they need.
+
+## Shared API contracts
+
+[API_CONTRACTS.md](API_CONTRACTS.md) lists every implemented endpoint and event that
+another module uses.
+
+- **Do not change an implemented contract without the team's agreement.** Update that
+  page in the same pull request.
+- Add fields instead of renaming or removing them.
+- Module 3 owns the detection data; Module 4 reads it and creates alerts; Module 5
+  displays alerts and incidents.
+
+## Rules that never bend
+
+1. **AI detections are preliminary indicators, not proof.** Never add code that
+   acts on a detection automatically: no automatic punishment, disciplinary step or
+   statement of guilt. An authorised officer reviews every one.
+2. Calls to an advocate are never recorded, transcribed or analysed.
+3. A finding must quote words that exist in the transcript.
+4. Severity comes from the fixed rules, never from a model's confidence.
+5. Use only synthetic or acted audio and text, from people who have agreed.
+6. **Never commit secrets.** No `.env` file, API key, database password, token,
+   certificate, database dump or recording. If a key is committed, tell the team at
+   once and replace the key: deleting the file does not remove it from Git history.
+
+## Things not to touch
+
+- Other projects' databases or containers on your machine. VIGILVOICE uses its own:
+  `vigilvoice-pg` (port 5433) and `vigilvoice-livekit` (7880 to 7882).
+- Another developer's database. Each developer runs their own.

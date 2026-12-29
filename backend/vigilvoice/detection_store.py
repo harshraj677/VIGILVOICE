@@ -1,0 +1,396 @@
+"""Module 3 storage: analysis jobs, findings and their evidence.
+
+The worker role schedules and runs jobs and writes findings awaiting review. The
+API role reads its own prison's rows and records reviews. Row-level security and
+column grants in migration 0007 enforce the same split.
+"""
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+
+from sqlalchemy import and_, func, or_, select, text, update
+from sqlalchemy.dialects.postgresql import insert as upsert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from . import audit
+from .config import Settings
+from .db import Sessions, transaction
+from .detection import SEVERITIES, Analysis, Checked, Classifier, Gap, Line, Reply, Window
+from .models import (Call, Detection, DetectionEvidence, DetectionJob, LiveEvent, Transcript,
+                     TranscriptSegment)
+from .records import lock
+
+ACTOR = "system:detection-worker"
+LOCK = 8  # with the call ID: one writer of a call's findings at a time
+OVERLAP = 40  # lines shared by neighbouring windows of a long call
+FINISHED = ("done", "failed", "needs_review")
+
+
+@dataclass(frozen=True)
+class Job:
+    id: int
+    call_id: uuid.UUID
+    prison_id: str
+    transcript_id: uuid.UUID
+    kind: str
+    first_index: int
+    last_index: int
+    attempts: int
+    invalid_outputs: int
+
+
+async def _now(s: AsyncSession) -> datetime:
+    value: datetime = (await s.execute(text("SELECT now()"))).scalar_one()
+    return value
+
+
+def full_windows(total: int, size: int) -> list[tuple[int, int]]:
+    """Index ranges covering a whole transcript, neighbours sharing OVERLAP lines."""
+    if total <= 0:
+        return []
+    step = max(1, size - OVERLAP)
+    ranges, first = [], 0
+    while True:
+        last = min(total - 1, first + size - 1)
+        ranges.append((first, last))
+        if last == total - 1:
+            return ranges
+        first += step
+
+
+class WorkerDetections:
+    def __init__(self, sessions: Sessions, cfg: Settings, classifier: Classifier) -> None:
+        self.sessions, self.cfg, self.classifier = sessions, cfg, classifier
+
+    def _job(self, call_id: uuid.UUID, prison_id: str, transcript_id: uuid.UUID, kind: str,
+             first: int, last: int) -> Any:
+        return upsert(DetectionJob).values(
+            call_id=call_id, prison_id=prison_id, transcript_id=transcript_id, kind=kind,
+            first_index=first, last_index=last, provider=self.classifier.provider,
+            model_name=self.classifier.model_name,
+            prompt_version=self.classifier.prompt_version,
+        ).on_conflict_do_nothing(constraint="detection_jobs_window_key").returning(DetectionJob.id)
+
+    async def schedule(self) -> int:
+        """Queue what is due: windows of live calls, then whole finished transcripts."""
+        created = 0
+        async with transaction(self.sessions) as s:
+            now = await _now(s)
+            live = await s.execute(
+                select(Transcript.id, Transcript.call_id, Transcript.prison_id,
+                       func.max(TranscriptSegment.segment_index))
+                .join(Call, Call.id == Transcript.call_id)
+                .join(TranscriptSegment, TranscriptSegment.transcript_id == Transcript.id)
+                .where(Transcript.status == "processing", Call.monitored, Call.source == "live")
+                .group_by(Transcript.id, Transcript.call_id, Transcript.prison_id))
+            for transcript_id, call_id, prison_id, last in live.all():
+                done = (await s.execute(
+                    select(func.max(DetectionJob.last_index), func.max(DetectionJob.created_at))
+                    .where(DetectionJob.transcript_id == transcript_id,
+                           DetectionJob.kind == "live_window"))).one()
+                if done[0] is not None and (last <= done[0] or now - done[1] < timedelta(
+                        seconds=self.cfg.detection_debounce_s)):
+                    continue
+                first = max(0, last - self.cfg.detection_window_lines + 1)
+                if await s.scalar(self._job(call_id, prison_id, transcript_id, "live_window",
+                                            first, last)) is not None:
+                    created += 1
+
+            finished = await s.execute(
+                select(Transcript.id, Transcript.call_id, Transcript.prison_id)
+                .join(Call, Call.id == Transcript.call_id)
+                .where(Transcript.is_current, Transcript.status.in_(("completed", "partial")),
+                       Call.monitored,
+                       ~select(DetectionJob.id).where(
+                           DetectionJob.transcript_id == Transcript.id,
+                           DetectionJob.kind == "full").exists()))
+            for transcript_id, call_id, prison_id in finished.all():
+                total = await s.scalar(select(func.count()).select_from(TranscriptSegment)
+                                       .where(TranscriptSegment.transcript_id == transcript_id))
+                windows = full_windows(total or 0, self.cfg.detection_full_lines)
+                if not windows:  # nothing was said: nothing to analyse
+                    await self._call_analysed(s, call_id, 0)
+                for first, last in windows:
+                    if await s.scalar(self._job(call_id, prison_id, transcript_id, "full",
+                                                first, last)) is not None:
+                        created += 1
+        return created
+
+    async def used_today(self) -> int:
+        async with transaction(self.sessions) as s:
+            return int(await s.scalar(
+                select(func.coalesce(func.sum(DetectionJob.attempts), 0)).where(
+                    DetectionJob.last_attempt_at > func.now() - text("interval '1 day'"))) or 0)
+
+    async def claim(self, owner: str) -> Job | None:
+        """The next due job, leased to `owner`. Each claim counts as a provider request."""
+        while True:
+            async with transaction(self.sessions) as s:
+                due = (select(DetectionJob.id).where(or_(
+                    and_(DetectionJob.status == "queued",
+                         DetectionJob.next_attempt_at <= func.now()),
+                    and_(DetectionJob.status == "running",
+                         DetectionJob.lease_until < func.now())))
+                    .order_by(DetectionJob.next_attempt_at, DetectionJob.id)
+                    .limit(1).with_for_update(skip_locked=True).scalar_subquery())
+                row = await s.scalar(
+                    update(DetectionJob).where(DetectionJob.id == due).values(
+                        status="running", lease_owner=owner, attempts=DetectionJob.attempts + 1,
+                        last_attempt_at=func.now(),
+                        lease_until=func.now() + timedelta(seconds=self.cfg.detection_lease_s))
+                    .returning(DetectionJob))
+                if row is None:
+                    return None
+                if row.attempts > self.cfg.detection_max_attempts:
+                    # Taken before and never settled: a worker died with it.
+                    await self._settle(s, row, "failed", row.error_code or "attempts_spent")
+                    continue
+                return Job(row.id, row.call_id, row.prison_id, row.transcript_id, row.kind,
+                           row.first_index, row.last_index, row.attempts, row.invalid_outputs)
+
+    async def window(self, job: Job) -> Window:
+        """Final lines only: interim captions are never read here."""
+        async with transaction(self.sessions) as s:
+            run = await s.get(Transcript, job.transcript_id)
+            assert run is not None
+            rows = list(await s.scalars(
+                select(TranscriptSegment).where(
+                    TranscriptSegment.transcript_id == job.transcript_id,
+                    TranscriptSegment.segment_index.between(job.first_index, job.last_index))
+                .order_by(TranscriptSegment.start_time_ms, TranscriptSegment.segment_index)))
+            gaps: set[tuple[str, int, int]] = {
+                (str(g.get("channel", "unknown")), int(g["startMs"]), int(g["endMs"]))
+                for g in run.gaps}
+            for payload in await s.scalars(select(LiveEvent.payload).where(
+                    LiveEvent.call_id == job.call_id, LiveEvent.type == "transcript.gap")):
+                gaps.add((payload["channel"], int(payload["startMs"]), int(payload["endMs"])))
+        lines = tuple(Line(r.id, r.channel, r.start_time_ms, r.end_time_ms, r.text, r.lang,
+                           r.timing) for r in rows)
+        if lines:
+            low, high = lines[0].start_ms, max(x.end_ms for x in lines)
+            gaps = {g for g in gaps if g[1] <= high and g[2] >= low}
+        return Window(str(job.call_id), lines,
+                      tuple(Gap(c, a, b) for c, a, b in sorted(gaps, key=lambda g: g[1])),
+                      complete=run.status != "partial")
+
+    async def _settle(self, s: AsyncSession, job: DetectionJob, status: str,
+                      code: str | None, **values: Any) -> None:
+        now = await _now(s)  # before any change: a query here would flush half of it
+        job.status, job.error_code, job.lease_owner, job.lease_until = status, code, None, None
+        job.finished_at = now if status in FINISHED else None
+        for key, value in values.items():
+            setattr(job, key, value)
+        await s.flush()
+        if status in ("failed", "needs_review"):
+            await audit.append(s, ACTOR, f"detection_job_{status}", f"call:{job.call_id}",
+                               {"jobId": job.id, "code": code or "", "kind": job.kind})
+
+    async def _owned(self, s: AsyncSession, job: Job, owner: str) -> DetectionJob | None:
+        row = await s.get(DetectionJob, job.id, with_for_update=True)
+        if row is None or row.status != "running" or row.lease_owner != owner:
+            return None  # the lease ran out and another worker has it
+        return row
+
+    async def failed(self, job: Job, owner: str, code: str, retry_s: float | None,
+                     review: bool = False, invalid: bool = False, refund: bool = False) -> None:
+        """retry_s None: never retry. review: a person must look at the window.
+        refund: the request was refused before any work (a rate limit), so it does
+        not count toward the job's attempts or the daily limit."""
+        async with transaction(self.sessions) as s:
+            row = await self._owned(s, job, owner)
+            if row is None:
+                return
+            if refund:
+                row.attempts -= 1
+            if invalid:
+                row.invalid_outputs += 1
+            spent = row.attempts >= self.cfg.detection_max_attempts
+            if review or (invalid and spent):
+                await self._settle(s, row, "needs_review", code)
+            elif retry_s is None or spent:
+                await self._settle(s, row, "failed", code)
+            else:
+                await self._settle(s, row, "queued", code, next_attempt_at=await _now(s)
+                                   + timedelta(seconds=retry_s))
+
+    async def save(self, job: Job, owner: str, analysis: Analysis, reply: Reply) -> int:
+        """Store checked findings, merged with ones awaiting review. Returns how many new."""
+        async with transaction(self.sessions) as s:
+            await lock(s, LOCK, str(job.call_id))
+            row = await self._owned(s, job, owner)
+            if row is None:
+                return 0
+            new = 0
+            for finding in analysis.findings:
+                new += await self._store(s, row, finding)
+            await self._settle(s, row, "done", None, findings=len(analysis.findings),
+                               rejected=analysis.rejected,
+                               provider_request_id=reply.request_id,
+                               input_tokens=reply.input_tokens, output_tokens=reply.output_tokens)
+            if job.kind == "full" and not await s.scalar(select(DetectionJob.id).where(
+                    DetectionJob.transcript_id == job.transcript_id, DetectionJob.kind == "full",
+                    DetectionJob.status != "done").limit(1)):
+                count = await s.scalar(select(func.count()).select_from(Detection).where(
+                    Detection.transcript_id == job.transcript_id)) or 0
+                await self._call_analysed(s, job.call_id, count)
+            return new
+
+    async def _call_analysed(self, s: AsyncSession, call_id: uuid.UUID, findings: int) -> None:
+        done = await s.scalar(update(Call).where(Call.id == call_id, Call.status == "analysing")
+                              .values(status="complete").returning(Call.id))
+        if done is not None:
+            await audit.append(s, ACTOR, "analysis_completed", f"call:{call_id}",
+                               {"findings": findings})
+
+    async def _store(self, s: AsyncSession, job: DetectionJob, f: Checked) -> int:
+        merge = int(self.cfg.detection_merge_s * 1000)
+        same = await s.scalar(
+            select(Detection).where(
+                Detection.call_id == job.call_id, Detection.category == f.category,
+                Detection.status == "pending_review",
+                Detection.start_ms <= f.end_ms + merge, Detection.end_ms >= f.start_ms - merge)
+            .order_by(Detection.created_at).limit(1).with_for_update())
+        if same is None:
+            found = Detection(
+                call_id=job.call_id, prison_id=job.prison_id, transcript_id=job.transcript_id,
+                job_id=job.id, last_job_id=job.id, category=f.category, severity=f.severity,
+                specificity=f.specificity, immediacy=f.immediacy, certainty=f.certainty,
+                explanation=f.explanation, innocent_reading=f.innocent_reading,
+                start_ms=f.start_ms, end_ms=f.end_ms, channels=f.channels,
+                languages=f.languages, incomplete=f.incomplete, provider=job.provider,
+                model_name=job.model_name, prompt_version=job.prompt_version)
+            s.add(found)
+            await s.flush()
+            await self._evidence(s, job, found, f)
+            await audit.append(s, ACTOR, "detection_created", f"call:{job.call_id}",
+                               {"detectionId": str(found.id), "category": f.category,
+                                "severity": f.severity, "jobId": job.id,
+                                "model": job.model_name, "promptVersion": job.prompt_version})
+            return 1
+        added = await self._evidence(s, job, same, f)
+        raised = SEVERITIES.index(f.severity) > SEVERITIES.index(same.severity)
+        if raised:  # never lowered automatically
+            before = same.severity
+            same.severity, same.specificity = f.severity, f.specificity
+            same.immediacy, same.certainty = f.immediacy, f.certainty
+        same.start_ms, same.end_ms = min(same.start_ms, f.start_ms), max(same.end_ms, f.end_ms)
+        same.channels = sorted(set(same.channels) | set(f.channels))
+        same.languages = sorted(set(same.languages) | set(f.languages))
+        same.incomplete = same.incomplete or f.incomplete
+        same.times_seen += 1
+        same.last_job_id = job.id
+        same.updated_at = await _now(s)
+        await s.flush()
+        if added or raised:
+            await audit.append(s, ACTOR, "detection_updated", f"call:{job.call_id}",
+                               {"detectionId": str(same.id), "jobId": job.id,
+                                "evidenceAdded": added,
+                                "severity": same.severity if raised else "",
+                                "severityBefore": before if raised else ""})
+        return 0
+
+    async def _evidence(self, s: AsyncSession, job: DetectionJob, found: Detection,
+                        f: Checked) -> int:
+        added = 0
+        for line, quote in f.lines:
+            inserted = await s.scalar(upsert(DetectionEvidence).values(
+                detection_id=found.id, prison_id=job.prison_id, segment_id=line.segment_id,
+                job_id=job.id, quote=quote, channel=line.channel, start_ms=line.start_ms,
+                end_ms=line.end_ms, lang=line.lang, timing=line.timing,
+            ).on_conflict_do_nothing(constraint="detection_evidence_quote_key")
+                .returning(DetectionEvidence.id))
+            added += inserted is not None
+        return added
+
+
+class ApiDetections:
+    """Reads and reviews, in the signed-in officer's prison only."""
+
+    def __init__(self, sessions: Sessions) -> None:
+        self.sessions = sessions
+
+    async def listing(self, prison_id: str, officer_id: str, filters: dict[str, Any],
+                      limit: int, before: tuple[datetime, uuid.UUID] | None
+                      ) -> list[Detection]:
+        async with transaction(self.sessions, prison_id) as s:
+            query = select(Detection)
+            for name in ("category", "severity", "status", "call_id"):
+                if filters.get(name) is not None:
+                    query = query.where(getattr(Detection, name) == filters[name])
+            if before is not None:
+                query = query.where(or_(Detection.created_at < before[0], and_(
+                    Detection.created_at == before[0], Detection.id < before[1])))
+            rows = list(await s.scalars(query.order_by(
+                Detection.created_at.desc(), Detection.id.desc()).limit(limit)))
+            await audit.append(s, officer_id, "detections_list", f"prison:{prison_id}", {
+                "count": len(rows), **{k: str(v) for k, v in filters.items() if v is not None}})
+            return rows
+
+    async def one(self, prison_id: str, officer_id: str, detection_id: uuid.UUID,
+                  context: int | None = None
+                  ) -> tuple[Detection, list[DetectionEvidence], list[TranscriptSegment]] | None:
+        """A finding and its evidence; with `context`, the lines around each quote."""
+        async with transaction(self.sessions, prison_id) as s:
+            found = await s.get(Detection, detection_id)
+            if found is None:
+                return None
+            evidence = list(await s.scalars(select(DetectionEvidence).where(
+                DetectionEvidence.detection_id == detection_id)
+                .order_by(DetectionEvidence.start_ms, DetectionEvidence.id)))
+            around: list[TranscriptSegment] = []
+            if context is not None:
+                quoted = select(TranscriptSegment.segment_index).where(
+                    TranscriptSegment.id.in_([e.segment_id for e in evidence]))
+                indexes = [i for i in await s.scalars(quoted)]
+                if indexes:
+                    ranges = [TranscriptSegment.segment_index.between(i - context, i + context)
+                              for i in indexes]
+                    around = list(await s.scalars(select(TranscriptSegment).where(
+                        TranscriptSegment.transcript_id == found.transcript_id, or_(*ranges))
+                        .order_by(TranscriptSegment.start_time_ms,
+                                  TranscriptSegment.segment_index)))
+            await audit.append(s, officer_id,
+                               "detection_open" if context is None else "detection_evidence_open",
+                               f"detection:{detection_id}", {"callId": str(found.call_id)})
+            return found, evidence, around
+
+    async def analysis(self, prison_id: str, call_id: uuid.UUID
+                       ) -> tuple[Call, list[DetectionJob], dict[str, int]] | None:
+        async with transaction(self.sessions, prison_id) as s:
+            call = await s.get(Call, call_id)
+            if call is None:
+                return None
+            jobs = list(await s.scalars(select(DetectionJob).where(
+                DetectionJob.call_id == call_id).order_by(DetectionJob.id)))
+            counts = dict((await s.execute(
+                select(Detection.status, func.count()).where(Detection.call_id == call_id)
+                .group_by(Detection.status))).tuples().all())
+            return call, jobs, counts
+
+    async def review(self, prison_id: str, officer_id: str, detection_id: uuid.UUID,
+                     outcome: str, note: str) -> tuple[str, Detection | None]:
+        """('ok', row), ('missing', None) or ('reviewed', row): reviewed once only."""
+        async with transaction(self.sessions, prison_id) as s:
+            # Read first: FOR UPDATE would apply the review policy and hide a reviewed row.
+            found = await s.get(Detection, detection_id)
+            if found is None:
+                return "missing", None
+            if found.status != "pending_review":
+                return "reviewed", found
+            now = await _now(s)
+            done = await s.scalar(
+                update(Detection).where(Detection.id == detection_id,
+                                        Detection.status == "pending_review")
+                .values(status="reviewed", review_outcome=outcome,
+                        reviewed_by=uuid.UUID(officer_id), reviewed_at=now, review_note=note,
+                        updated_at=now).returning(Detection.id))
+            if done is None:  # reviewed by someone else a moment ago
+                return "reviewed", found
+            await s.refresh(found)
+            await audit.append(s, officer_id, "detection_reviewed", f"detection:{detection_id}",
+                               {"callId": str(found.call_id), "outcome": outcome,
+                                "category": found.category, "severity": found.severity})
+            return "ok", found

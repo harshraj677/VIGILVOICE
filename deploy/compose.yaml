@@ -1,0 +1,31 @@
+# Development services only. Separate project, containers, ports and volume.
+name: vigilvoice
+services:
+  db:
+    image: postgres:16
+    container_name: vigilvoice-pg
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in deploy/.env}
+      POSTGRES_DB: vigilvoice
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - vigilvoice-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      retries: 30
+  livekit:
+    image: livekit/livekit-server:v1.14.1
+    container_name: vigilvoice-livekit
+    command: ["--config", "/etc/livekit.yaml", "--node-ip", "127.0.0.1"]
+    environment:
+      LIVEKIT_KEYS: ${LIVEKIT_KEYS:-}
+    volumes:
+      - ./livekit.yaml:/etc/livekit.yaml:ro
+    ports:
+      - "127.0.0.1:7880:7880"
+      - "127.0.0.1:7881:7881"
+      - "127.0.0.1:7882:7882/udp"
+volumes:
+  vigilvoice-pgdata:

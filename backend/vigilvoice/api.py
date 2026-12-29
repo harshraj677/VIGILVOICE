@@ -1,0 +1,134 @@
+import asyncio
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import Depends, FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel
+from starlette.datastructures import UploadFile
+from starlette.middleware.base import RequestResponseEndpoint
+
+from .auth import Officer, require_uploader
+from .body_limit import BodyLimit
+from .config import Settings
+from .db import API_ROLE, make_app_engine, make_sessions, verify
+from .errors import ApiError
+from .detection_api import calls_router as detection_calls_router
+from .detection_api import router as detection_router
+from .live import ApiLive
+from .live_api import general as live_general_router
+from .live_api import router as live_router
+from .live_watch import run as watch_live_calls
+from .live_ws import router as live_ws_router
+from .livekit_service import LiveKitRooms, Rooms, check_origin, check_url
+from .queue import JobQueue, make_queue
+from .read_api import router as transcript_router
+from .records import ApiCalls
+from .storage import LocalAudioStore
+from .upload import UploadService, parse_key
+
+log = logging.getLogger(__name__)
+
+
+class Accepted(BaseModel):
+    callId: str
+    status: str
+
+
+# The handler reads the form itself, after the sign-in check, so the request
+# body is described here for /openapi.json.
+UPLOAD_BODY: dict[str, Any] = {"requestBody": {"required": True, "content": {
+    "multipart/form-data": {"schema": {
+        "type": "object", "required": ["file", "authorityRef", "notLegalCall"],
+        "properties": {
+            "file": {"type": "string", "format": "binary"},
+            "authorityRef": {"type": "string"},
+            "notLegalCall": {"type": "string", "enum": ["true"]},
+            "recordedAt": {"type": "string", "format": "date-time"},
+            "confirmSeparate": {"type": "string", "enum": ["true"]}}}}}},
+    "parameters": [{"name": "Idempotency-Key", "in": "header", "required": True,
+                    "schema": {"type": "string", "format": "uuid"}}]}
+
+
+def create_app(settings: Settings | None = None, queue: JobQueue | None = None,
+               rooms: Rooms | None = None) -> FastAPI:
+    cfg = settings or Settings()
+    if cfg.dev_auth and cfg.app_env != "development":
+        raise RuntimeError("DEV_AUTH is allowed only with APP_ENV=development.")
+    check_url(cfg)
+    check_origin(cfg)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        engine = make_app_engine(cfg.database_url, API_ROLE)
+        try:
+            await verify(engine)  # no start without a checked role
+        except BaseException:
+            await engine.dispose()
+            raise
+        app.state.sessions = make_sessions(engine)
+        app.state.uploads = UploadService(
+            LocalAudioStore(cfg.audio_storage_path, cfg.disk_warn_percent, cfg.disk_stop_percent),
+            ApiCalls(app.state.sessions),
+            queue or make_queue(cfg.redis_url, cfg.state_path), cfg.max_upload_bytes)
+        app.state.rooms = rooms or LiveKitRooms(cfg)
+        watchdog = asyncio.create_task(
+            watch_live_calls(cfg, ApiLive(app.state.sessions), app.state.rooms))
+        yield
+        watchdog.cancel()
+        await app.state.rooms.close()
+        await engine.dispose()
+
+    app = FastAPI(title="VIGILVOICE", docs_url="/docs" if cfg.dev_auth else None,
+                  redoc_url=None, lifespan=lifespan)
+    app.state.settings = cfg
+    app.add_middleware(BodyLimit, path="/v1/recordings", max_bytes=cfg.max_upload_bytes)
+    if cfg.dashboard_origin:  # one origin; no cookies, so no credentials
+        dev_header = ["x-dev-officer"] if cfg.dev_auth else []
+        app.add_middleware(CORSMiddleware, allow_origins=[cfg.dashboard_origin],
+                           allow_methods=["GET", "POST"], allow_credentials=False,
+                           allow_headers=["content-type", "idempotency-key", *dev_header])
+    if cfg.dev_auth:
+        log.warning("DEV_AUTH is on. Anyone on this machine can upload.")
+
+    app.include_router(transcript_router)
+    app.include_router(live_ws_router)
+    app.include_router(live_router)
+    app.include_router(live_general_router)
+    app.include_router(detection_router)
+    app.include_router(detection_calls_router)
+
+    @app.middleware("http")
+    async def no_store(request: Request, call_next: RequestResponseEndpoint) -> Response:
+        response = await call_next(request)
+        if "/transcript" in request.url.path or request.url.path.startswith("/v1/live"):  # evidence is never cached
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.exception_handler(ApiError)
+    async def api_error(_: Request, error: ApiError) -> JSONResponse:
+        return JSONResponse({"detail": error.detail, **error.extra},
+                            status_code=error.status)
+
+    @app.post("/v1/recordings", status_code=202, openapi_extra=UPLOAD_BODY)
+    async def upload(request: Request, officer: Officer = Depends(require_uploader)) -> Accepted:
+        key = parse_key(request.headers.get("idempotency-key"))
+        async with request.form(max_files=1, max_fields=4) as form:
+            file = form.get("file")
+            if not isinstance(file, UploadFile):
+                raise ApiError(422, "Choose a recording to upload.")
+            recorded_at = form.get("recordedAt")
+            record = await request.app.state.uploads.accept(
+                officer, file.file,
+                str(form.get("authorityRef") or ""), str(form.get("notLegalCall") or ""),
+                str(recorded_at) if recorded_at else None, key,
+                form.get("confirmSeparate") == "true")
+        return Accepted(callId=str(record.id), status=record.status)
+
+    return app
+
+
+app = create_app()

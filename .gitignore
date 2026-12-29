@@ -1,0 +1,50 @@
+# Secrets: each developer keeps their own; never commit them
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+credentials*.json
+service-account*.json
+
+# Audio: test recordings live outside Git
+*.wav
+*.mp3
+*.m4a
+*.ogg
+
+# Database dumps and backups
+*.dump
+*.sql.gz
+*.backup
+
+# Local data: backups, generated speech, evaluation output, audio storage
+var/
+
+# Logs
+*.log
+
+# Python
+__pycache__/
+.venv/
+venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+.coverage
+htmlcov/
+
+# Node and Next.js (dashboard, later)
+node_modules/
+.next/
+out/
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

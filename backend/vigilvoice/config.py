@@ -1,0 +1,87 @@
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+MB = 1024 * 1024
+
+
+class Settings(BaseSettings):
+    """Values come from the environment or backend/.env."""
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    # PROPOSED: a private local directory until the team chooses an audio store.
+    audio_storage_path: Path = Path("var/audio")
+    database_url: str = ""  # API, as vigilvoice_api
+    worker_database_url: str = ""  # worker, as vigilvoice_worker
+    migration_database_url: str = ""  # Alembic and setup, as the owner
+    test_database_url: str = ""  # tests create and drop their own database
+    # Temporary file job queue.
+    state_path: Path = Path("var/state")
+    redis_url: str = ""  # empty: use the temporary file queue
+    max_upload_bytes: int = 500 * MB
+    disk_warn_percent: float = 80.0
+    disk_stop_percent: float = 95.0
+    # PROPOSED. Attempts and audio sent are counted in the database.
+    transcription_max_attempts: int = Field(default=5, ge=1, le=10)
+    transcription_retry_s: float = Field(default=30, gt=0)
+    transcription_timeout_s: float = Field(default=600, gt=0)
+    transcription_lease_s: float = Field(default=900, gt=0)
+    daily_audio_minutes: float = Field(default=120, ge=0)  # sent in any 24 hours; 0 sends nothing
+    # Live monitoring. The secret needs 32 characters or more.
+    livekit_url: str = ""
+    livekit_api_key: str = ""
+    livekit_api_secret: SecretStr = SecretStr("")
+    live_max_minutes: float = Field(default=30, gt=0, le=240)
+    live_chunk_ms: int = Field(default=250, ge=100, le=10_000)  # captions wait for a chunk
+    dashboard_origin: str = ""  # the only browser origin allowed, for CORS and WebSockets
+    # PROPOSED, all untried on real devices and networks. Seconds.
+    worker_heartbeat_s: float = Field(default=2, gt=0)
+    worker_stale_s: float = Field(default=10, gt=0)  # then its calls are ended
+    watchdog_s: float = Field(default=2, gt=0)
+    capture_start_s: float = Field(default=15, gt=0)  # from the notice to audio being received
+    audio_warn_s: float = Field(default=3, gt=0)  # a party without audio: unmonitored
+    audio_timeout_s: float = Field(default=15, gt=0)  # then the call is ended
+    ws_ticket_s: float = Field(default=30, gt=0, le=60)
+    ws_max_minutes: float = Field(default=15, gt=0, le=60)  # then sign in again
+    # Live speech-to-text. Off unless both are set. A free-tier key lets Google use
+    # the audio to improve its products: synthetic or acted audio only.
+    gemini_api_key: SecretStr = SecretStr("")
+    gemini_live_enabled: bool = False
+    gemini_live_model: str = "gemini-transcribe-live-1"  # stable, checked 29 Dec 2026
+    live_language_codes: str = ""  # BCP-47 hints, by comma. Empty: automatic
+    # PROPOSED, untried with real speech.
+    live_daily_audio_minutes: float = Field(default=120, ge=0)  # sent in 24 hours, all calls
+    live_session_max_s: float = Field(default=540, gt=10, le=590)  # Google's limit is 600
+    live_replay_ms: int = Field(default=15_000, ge=0, le=60_000)
+    live_stall_s: float = Field(default=20, gt=0)
+    live_cooldown_s: float = Field(default=15, gt=0)
+    live_rate_limit_s: float = Field(default=30, gt=0)
+    live_auth_block_s: float = Field(default=600, gt=0)
+    live_max_streams: int = Field(default=50, ge=1, le=200)  # sessions per side per call
+    # Module 3, threat detection (docs/THREAT_DETECTION.md). PROPOSED values.
+    detection_enabled: bool = False  # and GEMINI_API_KEY
+    # Stable, checked 29 Dec 2026, and the one tried for real. gemini-3.8-flash allows
+    # 20 requests a day on the free tier and timed out when tried: see THREAT_DETECTION.md.
+    detection_model: str = "gemini-3.5-flash-lite"
+    detection_timeout_s: float = Field(default=60, gt=0, le=600)
+    detection_window_lines: int = Field(default=40, ge=5, le=200)  # live: the latest lines
+    detection_full_lines: int = Field(default=1500, ge=50, le=5000)  # whole call: per request
+    detection_debounce_s: float = Field(default=5, ge=0)  # live: at most one window this often
+    detection_merge_s: float = Field(default=60, ge=0)  # same category this close: one finding
+    detection_max_attempts: int = Field(default=3, ge=1, le=10)
+    detection_retry_s: float = Field(default=30, gt=0)
+    detection_lease_s: float = Field(default=180, gt=0)
+    detection_daily_requests: int = Field(default=500, ge=0)  # all prisons, 24 hours
+    ffmpeg_path: str = "ffmpeg"
+    ffmpeg_timeout_s: float = 1800.0
+    # PROPOSED (gap G24). Confirm the model limit with a real file.
+    split_seconds: float = 14 * 60
+    overlap_seconds: float = 5.0
+    app_env: Literal["development", "production"] = "production"
+    # Stand-in until sign-in exists. Not authentication. Needs app_env=development.
+    dev_auth: bool = False
+    # Outside the database. Put it where the database administrator cannot write.
+    audit_checkpoint_path: Path = Path("var/audit-checkpoints.jsonl")

@@ -1,0 +1,101 @@
+# VIGILVOICE architecture
+
+*29 December 2026. What is built today, and how the planned parts attach to it. The
+specification's full design is in
+[System architecture](VIGILVOICE_DOCS/00_PROJECT_FOUNDATION/SYSTEM_ARCHITECTURE.md).*
+
+## The three components
+
+| Component | Purpose | State |
+|---|---|---|
+| **Calling app** | A prisoner calls an approved contact from a fixed device owned by the department | Not built. A development tool (`vigilvoice.dev_publish`) plays a tone or a WAV file as either side |
+| **Backend** | FastAPI API, background workers, PostgreSQL, LiveKit, Gemini | Partly built: Modules 1 to 3 |
+| **Officer dashboard** | Next.js screens for live calls, transcripts, alerts and reports | Not built |
+
+## Built today
+
+```text
+                 Recorded file                          Live call (two sides)
+                      |                                        |
+          POST /v1/recordings                         LiveKit room (Docker)
+                      |                                        |
+                      v                                        v
+              upload_worker                             live_worker
+       (checks, converts; no Gemini)          (one audio track per side, after
+                      |                          the notice; gaps when audio is lost)
+                      |                                        |
+                      |                          Gemini Live API, one session per side
+                      |                            (gemini-transcribe-live-1)
+                      v                                        v
+   +-------------------------------- PostgreSQL 16 ---------------------------------+
+   | calls, transcripts, transcript_segments, live_sessions, live_events, ...       |
+   | row-level security by prison; hash-chained audit_log                           |
+   +--------------------------------------------------------------------------------+
+                      |                                        ^
+                      v                                        |
+               detection_worker  --- final lines of monitored calls only --->
+               Gemini (gemini-3.5-flash-lite, JSON schema) ---> checked findings
+                      |
+                      v
+   detections + detection_evidence (pending_review)  ---->  REST API + WebSocket
+                                                              (/v1/..., /v1/live/events)
+                                                                       |
+                                                        officer dashboard (not built)
+```
+
+### Processes
+
+| Process | Command (from `backend/`) | Does |
+|---|---|---|
+| API | `python -m vigilvoice.serve` | REST and WebSocket on `127.0.0.1:8000` |
+| Upload worker | `python -m vigilvoice.upload_worker` | Checks and converts uploaded recordings |
+| Live worker | `python -m vigilvoice.live_worker` | Joins live rooms, captures each side, transcribes with Gemini, records gaps, sends heartbeats |
+| Detection worker | `python -m vigilvoice.detection_worker` | Analyses transcripts of monitored calls into findings for review |
+
+The live and detection workers coordinate through PostgreSQL: leases on job rows,
+`FOR UPDATE SKIP LOCKED`, and heartbeats in `live_workers`. Upload jobs use a file
+queue when `REDIS_URL` is empty; Redis code exists but has not been tested against a
+real server.
+
+### Database
+
+Migrations `0001` to `0007`, in `backend/migrations/versions/`:
+
+| Migration | Adds |
+|---|---|
+| `0001` | `officers`, `inmates`, `approved_contacts`, `calls`, `audit_log`; row-level security on `calls` |
+| `0002` | Idempotency keys, narrower grants, same-prison references, audit hardening |
+| `0003` | `transcripts`, `transcript_segments`, `transcription_parts`; no transcript for an unmonitored call |
+| `0004` | `live_sessions`, `live_participants`, `live_tracks`, `live_events` |
+| `0005` | `live_workers` (heartbeats), `live_partials` and `ws_tickets` behind row-level security |
+| `0006` | `transcription_streams`; provider sessions refused for calls that may not be transcribed |
+| `0007` | `detection_jobs`, `detections`, `detection_evidence`; jobs only for monitored calls |
+
+Two database roles: `vigilvoice_api` (sees only the signed-in officer's prison) and
+`vigilvoice_worker` (all prisons, narrow write rights). Migrations run as the owner.
+
+## Rules built into the design
+
+- **Calls to an advocate are never monitored.** No listener, transcript or analysis.
+  The database refuses a transcript for such a call, and refuses an analysis job.
+- **The two sides are transcribed separately.** That is how speakers are told apart;
+  no voice recognition is used.
+- **A finding must quote the transcript.** Every quote is checked against the stored
+  line it cites, in Kannada, Hindi and English scripts.
+- **Severity comes from fixed rules,** not from the model's confidence.
+- **AI detections are preliminary indicators, not proof.** They wait as
+  `pending_review` for an authorised officer. Nothing acts on them automatically.
+- Each read of transcript content is written to the audit log in the same
+  transaction.
+
+## Planned parts
+
+| Part | Attaches to |
+|---|---|
+| Module 4: alerts and incidents | Reads `detections`; adds alert tables and events on `/v1/live/events`. See [API_CONTRACTS.md](API_CONTRACTS.md#4-planned-contracts-not-built) |
+| Module 5: dashboard | Reads the REST endpoints and WebSocket events |
+| Calling app or browser call page | Joins the LiveKit room with a device token (needs device sign-in, G7) |
+| Real sign-in | Replaces the `x-dev-officer` development stand-in |
+| Gemini for recorded files | Writes into the same `transcripts` tables the live path uses |
+
+Interfaces between modules: [API_CONTRACTS.md](API_CONTRACTS.md).

@@ -1,0 +1,198 @@
+"""Module 3 API: findings, their evidence, analysis status and human review.
+
+Monitors and supervisors, their own prison only. Every read of a finding or its
+evidence is audited. A finding is a preliminary indicator for a person to review;
+nothing here acts on it, and a review records a person's judgement only.
+"""
+from __future__ import annotations
+
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import datetime
+from typing import Any, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, Request
+from pydantic import BaseModel, ConfigDict, Field
+
+from .auth import Officer, require_reader
+from .detection import CATEGORIES, SEVERITIES
+from .detection_store import ApiDetections
+from .errors import ApiError
+from .models import Detection, DetectionEvidence, DetectionJob, TranscriptSegment
+
+log = logging.getLogger(__name__)
+router = APIRouter(prefix="/v1/detections")
+calls_router = APIRouter(prefix="/v1/calls")
+NOTICE = ("Preliminary indicator from automatic analysis of an automatic transcript. "
+          "Not proof of anything. A person must review the evidence; no action follows "
+          "from it automatically.")
+NOT_FOUND = "Not found"
+
+
+@asynccontextmanager
+async def database() -> AsyncIterator[None]:
+    try:
+        yield
+    except ApiError:
+        raise
+    except Exception:
+        log.exception("detection request failed")
+        raise ApiError(503, "The service is unavailable. Try again.") from None
+
+
+def repo(request: Request) -> ApiDetections:
+    return ApiDetections(request.app.state.sessions)
+
+
+def summary(d: Detection) -> dict[str, Any]:
+    return {
+        "detectionId": str(d.id), "callId": str(d.call_id), "prisonId": d.prison_id,
+        "category": d.category, "severity": d.severity, "explanation": d.explanation,
+        "innocentReading": d.innocent_reading, "startMs": d.start_ms, "endMs": d.end_ms,
+        "channels": d.channels, "languages": d.languages,
+        "certainty": d.certainty, "specificity": d.specificity, "immediacy": d.immediacy,
+        "transcriptIncomplete": d.incomplete, "timesSeen": d.times_seen,
+        "model": {"provider": d.provider, "name": d.model_name,
+                  "promptVersion": d.prompt_version},
+        "status": d.status, "requiresHumanReview": d.status == "pending_review",
+        "review": None if d.status == "pending_review" else {
+            "outcome": d.review_outcome, "reviewedBy": str(d.reviewed_by),
+            "reviewedAt": d.reviewed_at.isoformat() if d.reviewed_at else None,
+            "note": d.review_note},
+        "createdAt": d.created_at.isoformat(), "updatedAt": d.updated_at.isoformat(),
+    }
+
+
+def evidence(e: DetectionEvidence) -> dict[str, Any]:
+    return {"segmentId": str(e.segment_id), "quote": e.quote, "channel": e.channel,
+            "startMs": e.start_ms, "endMs": e.end_ms, "language": e.lang,
+            "timing": e.timing}
+
+
+def line(s: TranscriptSegment) -> dict[str, Any]:
+    return {"segmentId": str(s.id), "index": s.segment_index, "channel": s.channel,
+            "startMs": s.start_time_ms, "endMs": s.end_time_ms, "text": s.text,
+            "language": s.lang, "timing": s.timing}
+
+
+def cursor_of(value: str | None) -> tuple[datetime, UUID] | None:
+    if not value:
+        return None
+    try:
+        at, found = value.split("|")
+        moment = datetime.fromisoformat(at.replace(" ", "+"))
+        if moment.tzinfo is None:
+            raise ValueError
+        return moment, UUID(found)
+    except ValueError:
+        raise ApiError(422, "The cursor is not valid.") from None
+
+
+@router.get("")
+async def listing(request: Request, limit: int = Query(50, ge=1, le=200),
+                  cursor: str | None = None,
+                  category: Literal[CATEGORIES] | None = None,  # type: ignore[valid-type]
+                  severity: Literal[SEVERITIES] | None = None,  # type: ignore[valid-type]
+                  status: Literal["pending_review", "reviewed"] | None = None,
+                  call_id: UUID | None = Query(None, alias="callId"),
+                  officer: Officer = Depends(require_reader)) -> dict[str, Any]:
+    filters = {"category": category, "severity": severity, "status": status,
+               "call_id": call_id}
+    async with database():
+        rows = await repo(request).listing(officer.prison_id, officer.id, filters, limit + 1,
+                                           cursor_of(cursor))
+    last = rows[limit - 1] if len(rows) > limit else None
+    return {"notice": NOTICE, "detections": [summary(d) for d in rows[:limit]],
+            "nextCursor": f"{last.created_at.isoformat()}|{last.id}" if last else None}
+
+
+@router.get("/{detection_id}")
+async def detail(detection_id: UUID, request: Request,
+                 officer: Officer = Depends(require_reader)) -> dict[str, Any]:
+    async with database():
+        found = await repo(request).one(officer.prison_id, officer.id, detection_id)
+    if found is None:
+        raise ApiError(404, NOT_FOUND)
+    d, quotes, _ = found
+    return {"notice": NOTICE, **summary(d), "evidence": [evidence(e) for e in quotes]}
+
+
+@router.get("/{detection_id}/evidence")
+async def supporting(detection_id: UUID, request: Request,
+                     context: int = Query(2, ge=0, le=10),
+                     officer: Officer = Depends(require_reader)) -> dict[str, Any]:
+    """Each quote, with the final lines around it as stored, so a reviewer can
+    judge the quote in its context."""
+    async with database():
+        found = await repo(request).one(officer.prison_id, officer.id, detection_id, context)
+    if found is None:
+        raise ApiError(404, NOT_FOUND)
+    d, quotes, around = found
+    quoted = {e.segment_id for e in quotes}
+    return {"notice": NOTICE, "detectionId": str(d.id), "callId": str(d.call_id),
+            "evidence": [evidence(e) for e in quotes],
+            "context": [{**line(s), "quoted": s.id in quoted} for s in around]}
+
+
+class Review(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    outcome: Literal["concern", "no_concern"]
+    note: str = Field(min_length=3, max_length=2000)
+
+
+@router.post("/{detection_id}/review")
+async def review(detection_id: UUID, body: Review, request: Request,
+                 officer: Officer = Depends(require_reader)) -> dict[str, Any]:
+    """Records a person's judgement. It starts no action: alerts and incidents
+    are Module 4, and any decision about a person stays with the prison."""
+    note = body.note.strip()
+    if len(note) < 3:
+        raise ApiError(422, "Write a note of at least 3 characters.")
+    async with database():
+        result, found = await repo(request).review(officer.prison_id, officer.id, detection_id,
+                                                   body.outcome, note)
+    if result == "missing" or found is None:
+        raise ApiError(404, NOT_FOUND)
+    if result == "reviewed":
+        raise ApiError(409, "This finding has already been reviewed.", code="already_reviewed")
+    return {"notice": NOTICE, **summary(found)}
+
+
+def job(j: DetectionJob) -> dict[str, Any]:
+    return {"jobId": str(j.id), "kind": j.kind, "firstIndex": j.first_index,
+            "lastIndex": j.last_index, "status": j.status, "attempts": j.attempts,
+            "invalidOutputs": j.invalid_outputs, "errorCode": j.error_code,
+            "findings": j.findings, "rejectedQuotes": j.rejected,
+            "model": {"provider": j.provider, "name": j.model_name,
+                      "promptVersion": j.prompt_version},
+            "providerRequestId": j.provider_request_id,
+            "createdAt": j.created_at.isoformat(),
+            "finishedAt": j.finished_at.isoformat() if j.finished_at else None}
+
+
+@calls_router.get("/{call_id}/analysis")
+async def analysis(call_id: UUID, request: Request,
+                   officer: Officer = Depends(require_reader)) -> dict[str, Any]:
+    async with database():
+        found = await repo(request).analysis(officer.prison_id, call_id)
+    if found is None:
+        raise ApiError(404, NOT_FOUND)
+    call, jobs, counts = found
+    states = {s: sum(j.status == s for j in jobs)
+              for s in ("queued", "running", "done", "failed", "needs_review")}
+    if not call.monitored:
+        overall = "not_analysed"  # private: never transcribed, never analysed
+    elif not jobs:
+        overall = "not_started"
+    elif states["queued"] or states["running"]:
+        overall = "in_progress"
+    elif states["failed"] or states["needs_review"]:
+        overall = "incomplete"
+    else:
+        overall = "done"
+    return {"callId": str(call_id), "monitored": call.monitored, "callStatus": call.status,
+            "analysis": overall, "jobs": [job(j) for j in jobs], "jobCounts": states,
+            "detections": {"pendingReview": counts.get("pending_review", 0),
+                           "reviewed": counts.get("reviewed", 0)}}
