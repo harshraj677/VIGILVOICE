@@ -162,7 +162,9 @@ async def me(request: Request, officer: Officer = allow(*ANYONE)) -> dict[str, A
 # Analysed: every whole-call analysis of the call finished. A failed or running one is not.
 ANALYSED = """(EXISTS (SELECT 1 FROM detection_jobs j WHERE j.call_id = c.id AND j.kind = 'full')
     AND NOT EXISTS (SELECT 1 FROM detection_jobs j WHERE j.call_id = c.id AND j.kind = 'full'
-                    AND j.status <> 'done'))"""
+                    AND j.status <> 'done' AND NOT EXISTS (
+                        SELECT 1 FROM detection_jobs n WHERE n.transcript_id = j.transcript_id
+                        AND n.kind = 'full' AND n.run > j.run)))"""
 RECORDINGS = f"""SELECT count(*) AS received,
     count(*) FILTER (WHERE {ANALYSED}) AS analysed,
     count(*) FILTER (WHERE c.status = 'failed') AS failed,

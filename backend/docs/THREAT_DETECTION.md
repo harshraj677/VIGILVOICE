@@ -83,23 +83,55 @@ done, a call waiting in `analysing` becomes `complete`.
 3. Channel, time and language come from the stored line, never from the model.
 4. Severity is decided by our rules, below.
 
+## What version 2 of the prompt adds (29 December 2026)
+
+Version 1 already checked quotes and stored an explanation, but the alert list showed only
+"Possible threat", a quote pointed at a whole line (for an upload often the whole recording),
+and nothing was translated or summarised. Version 2 asks for more, and each addition is checked:
+
+| Added | Check |
+|---|---|
+| Translation of each quote, and whether it is unsure | Dropped when it only repeats the quote. Labelled a machine translation on every page |
+| Who or what is named, time mentioned | Kept only if a line of the call says exactly those words |
+| `explicitness`: explicit, implied, unclear | Used by the severity rules below |
+| What is uncertain, what to check | Checks about a person's history, watching anyone or acting against them are removed (`NOT_A_CHECK`) |
+| Summary and limits of a finished transcript | Where no voice is identified, the model is told so again and the report always says so |
+
+**Where the words are.** `place()` finds a quote in its stored line and gives the exact letters. If the
+speech service timed every word of the line, and those times are complete and in order, the
+quote gets its own start and end (`timing: "word"`). Otherwise it has the line's times, `provider`
+or `estimated`, and every page says which. A quote that is no longer in its line is not shown.
+
+**The report** (`vigilvoice/intelligence.py`) is put together on reading, from stored findings,
+alerts and lines. Overall risk is the highest severity among findings that no officer has
+called a false alarm. With no findings it is `null` and "can miss things", never "safe".
+
+**Asking again.** `POST /v1/calls/{id}/analyse` adds a new `run` for the current transcript. A finding
+still waiting is updated, not doubled. Words that an officer has already judged are not
+raised again under the same category.
+
 ## Severity
 
-The model describes a finding; fixed rules decide its severity. First match wins.
+The model describes a finding; fixed rules decide its severity (`rule()` and `assess()`), and the
+reason is shown in words. First match wins. **PROPOSED: these rules changed in version 2 and need a
+second reviewer** (CONTRIBUTING.md).
 
 | Condition | Severity |
 |---|---|
-| Expected now, and distress, planned violence or escape | `critical` |
-| Highly specific (names a person, place, time or means), any category but abuse | `high` |
+| Distress, expected now | `critical` |
 | Any other distress | `high` |
-| Somewhat specific, or expected within days or now | `medium` |
+| Planned violence or escape, expected now, not only implied | `critical` |
+| Planned violence or escape, expected now, only implied | `high` |
+| Names who, where, when or how; any category but abuse | `high` |
+| Some detail, or a time is given | `medium` |
+| Threat, coercion, planned violence or escape in plain words | `medium` |
 | Everything else | `low` |
 
 `low` is the specification's `review`, renamed to the four levels asked for:
-LOW, MEDIUM, HIGH, CRITICAL.
+LOW, MEDIUM, HIGH, CRITICAL. `critical` asks for a person at once; it is still not verified.
 
 **Caution, PROPOSED:** if the model says its reading is uncertain (`certainty`
-low), or words are missing within 5 seconds of the evidence, or the transcript is
+low), or the words could easily mean something else (`explicitness` unclear), or words are missing within 5 seconds of the evidence, or the transcript is
 `partial`, the severity is at most `medium` and the finding is marked
 `transcriptIncomplete`. Distress is the exception: a possible request for care is
 never lowered. Severity is never raised by these rules, and a merge may raise a
@@ -116,14 +148,14 @@ Response times for each level belong to Module 4 and need the department's agree
 
 ## Duplicates
 
-- A stretch of a transcript is analysed once: `UNIQUE (transcript_id, kind, last_index)`.
+- A stretch of a transcript is analysed once in each run: `UNIQUE (transcript_id, kind, last_index, run)`.
 - Live windows overlap, so the same words are found again. A new finding merges
   into one awaiting review with the same category, within 60 seconds, instead of
   creating another. Evidence is unique per finding, line and quote.
 - Findings of a call are written under a lock on the call. A job whose lease has
   run out and been taken by another worker cannot save.
-- A reviewed finding is never changed by the worker; later sightings create a
-  new finding.
+- A reviewed finding is never changed by the worker. The same words are not raised again
+  in that category; other words, or another category, create a new finding.
 
 ## Failures and cost
 
@@ -131,7 +163,7 @@ Response times for each level belong to Module 4 and need the department's agree
 |---|---|
 | Invalid reply | Retried twice, then `needs_review`. Never a finding |
 | Provider blocks the content (safety) | `needs_review`: a person reads the window |
-| Rate limit | Worker pauses 30 s, doubling for each one in a row up to an hour. The job waits; a refused request does not count as an attempt or toward the daily limit, so a spent daily quota does not fail every job |
+| Rate limit | Worker pauses 30 s, doubling for each one in a row up to an hour. The job waits; a refused request does not count as an attempt or toward the daily limit, so a spent daily quota does not fail every job. When Google says that the day's allowance is spent, the wait is an hour at once |
 | Invalid key or permission | Worker pauses 10 minutes; job retried, then `failed` |
 | Timeout or server error | Retried with a growing wait, at most 3 requests in all |
 | Bad request | `failed`, not retried |
@@ -214,6 +246,15 @@ Applied to the development database (`vigilvoice` on `vigilvoice-pg`) only:
    reviewer from another prison is refused; the API cannot change, create or
    delete findings). Nothing remained afterwards. Identity counters may have moved.
 
+## Migration 0014 (29 December 2026)
+
+Adds `run`, `summary` and `limits` to `detection_jobs`; `explicitness`, `target`, `time_reference`,
+`uncertainty` and `review_steps` to `detections`; `translation` and `translation_unsure` to
+`detection_evidence`; `analysis_requested_at` to `calls`. The worker may fill these only while a
+finding is pending; the API may set only `analysis_requested_at`. Row-level security is unchanged.
+The downgrade refuses once a summary or a second run exists. Applied to the integration database
+only, after a backup.
+
 ## API
 
 All need a monitor or supervisor (`DEV_AUTH` until real sign-in, G7), and see
@@ -227,7 +268,10 @@ their own prison only. Every response carries the notice that a finding is not p
 | `GET /v1/calls/{id}/analysis` | Jobs and their state, counts, and `not_analysed` for a private call |
 | `POST /v1/detections/{id}/review` | `{"outcome": "concern" \| "no_concern", "note": "..."}`. Once; 409 after. Starts nothing |
 
-Reviewing is a stand-in until Module 4 builds alerts and their workflow.
+| `GET /v1/calls/{id}/report` | The conversation report: summary, risk, findings, quotes, context, limits. Audited |
+| `POST /v1/calls/{id}/analyse` | Analyse the finished transcript again. Audited |
+
+Reviews go through Module 4's alerts.
 
 ## Running
 
@@ -245,6 +289,7 @@ synthetic or acted transcripts only.
 |---|---|---|
 | `test_detection.py` | Schema, quote check in three scripts, severity table, the SDK request and errors | Google's server (local HTTP) |
 | `test_detection_flow.py` | PostgreSQL, row-level security, grants, the worker, the API, the migration | The model (scripted replies) |
+| `test_intelligence.py` | PostgreSQL, the report, word times, access, a second analysis, migration 0014 | The model (scripted replies) |
 | `test_detection_real.py` | Gemini, the labelled cases, the worker and database with the real model | Nothing; skipped unless `VIGILVOICE_REAL_GEMINI=1` |
 
 Results of the real runs are in [THREAT_DETECTION_RESULTS.md](THREAT_DETECTION_RESULTS.md).

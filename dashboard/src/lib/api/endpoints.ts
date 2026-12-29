@@ -81,6 +81,9 @@ export const recordings = {
     } while (cursor !== null);
     return all;
   },
+  /** Everything found in the call. Recorded by the backend as this officer opening it. */
+  report: (c: string, signal?: S) => api<T.CallReport>(`/v1/calls/${id(c)}/report`, { signal }),
+  analyse: (c: string) => post<{ analysis: string }>(`/v1/calls/${id(c)}/analyse`),
   analysis: (c: string, signal?: S) => api<T.Analysis>(`/v1/calls/${id(c)}/analysis`, { signal }),
   reprocess: (c: string) => post<{ callId: string; status: string }>(`/v1/recordings/${id(c)}/reprocess`),
   audioUrl: (c: string) => `/v1/recordings/${id(c)}/audio`,

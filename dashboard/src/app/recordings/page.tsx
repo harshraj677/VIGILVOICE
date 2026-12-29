@@ -2,10 +2,10 @@
 import { Upload as UploadIcon } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { AudioPlayer, usePlayback } from "@/components/audio-player";
 import { Busy, ErrorNote, PageHeader, Panel, TextLink } from "@/components/bits";
+import { CallView } from "@/components/call-view";
 import { StoredCalls } from "@/components/open-call";
-import { PENDING, TranscriptView } from "@/components/transcript";
+import { PENDING } from "@/components/transcript";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -30,7 +30,6 @@ export default function Recordings() {
 }
 
 function Recording({ id }: { id: string }) {
-  const playback = usePlayback(id);
   const me = useOfficer();
   const status = useLoad(`recording:${id}`, (signal) => recordings.status(id, signal));
   const { busy, error, run } = useAction();
@@ -52,8 +51,7 @@ function Recording({ id }: { id: string }) {
           {error && <ErrorNote className="mt-3" error={error.missingRoute ? new ApiError(404, "The running backend cannot transcribe a recording again yet.") : error} />}
         </Panel>
       )}
-      <Panel title="Audio"><AudioPlayer callId={id} playback={playback} /></Panel>
-      <TranscriptView key={round} callId={id} onTime={playback.playFrom} />
+      <CallView key={round} callId={id} />
     </div>
   );
 }

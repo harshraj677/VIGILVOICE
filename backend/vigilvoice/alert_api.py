@@ -20,11 +20,11 @@ from .alerts import CLOSED, HELP, PROCESS_LIMIT, SOURCES, STATUSES, ApiAlerts
 from .auth import Officer, require_alerts
 from .detection import CATEGORIES, SEVERITIES
 from .detection_api import cursor_of
-from .detection_api import evidence as quote
-from .detection_api import line
+from .detection_api import line, placed
 from .detection_api import summary as finding_summary
 from .detection_store import ApiDetections
 from .errors import ApiError
+from .intelligence import previews
 from .models import Alert, AlertHistory, IncidentHistory
 
 log = logging.getLogger(__name__)
@@ -157,7 +157,9 @@ async def listing(request: Request, limit: int = Query(50, ge=1, le=200),
                   detection_id: UUID | None = Query(None, alias="detectionId"),
                   assigned_to: str | None = Query(None, alias="assignedTo"),
                   prison_id: str | None = Query(None, alias="prisonId"),
+                  quotes: bool = False,
                   officer: Officer = Depends(require_alerts)) -> dict[str, Any]:
+    """`quotes`: also the first words quoted for each alert, which is audited by alert."""
     urgent = sort == "urgent"
     after = urgent_cursor(cursor) if urgent else cursor_of(cursor)
     filters = {"severity": severity, "status": status, "category": category, "source": source,
@@ -166,13 +168,16 @@ async def listing(request: Request, limit: int = Query(50, ge=1, le=200),
     async with guarded(request, officer, f"prison:{officer.prison_id}", "list") as alerts:
         own_prison(officer, prison_id)
         rows = await alerts.listing(officer, filters, urgent, limit + 1, after)
+        shown = await previews(alerts.sessions, officer, rows[:limit]) if quotes else {}
     following = None
     if len(rows) > limit:
         last = rows[limit - 1]
         following = f"{last.created_at.isoformat()}|{last.id}"
         if urgent:
             following = f"{SEVERITIES.index(last.severity)}|{following}"
-    return {"notice": NOTICE, "alerts": [summary(a) for a in rows[:limit]],
+    return {"notice": NOTICE, "alerts": [
+        {**summary(a), **({"preview": shown.get(a.detection_id) if a.detection_id else None}
+                          if quotes else {})} for a in rows[:limit]],
             "nextCursor": following}
 
 
@@ -223,7 +228,7 @@ async def evidence(alert_id: UUID, request: Request, context: int = Query(2, ge=
     quoted = {e.segment_id for e in quotes}
     return {"notice": NOTICE, "alertId": str(alert_id), "callId": str(alert.call_id),
             "detectionId": str(alert.detection_id) if alert.detection_id else None,
-            "evidence": [quote(e) for e in quotes],
+            "evidence": [placed(e, around) for e in quotes],
             "context": [{**line(s), "quoted": s.id in quoted} for s in around]}
 
 

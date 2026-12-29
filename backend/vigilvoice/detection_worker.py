@@ -90,6 +90,8 @@ class DetectionWorker:
         log.warning("job %s: provider failure %s", job.id, e.code)
         if e.kind == "rate":  # not billed: the attempt is given back, the wait grows
             wait = min(RATE_WAIT_S * 2 ** self.rate_limits, RATE_MAX_S)
+            if e.code.endswith(":day"):  # the day's allowance is spent: asking sooner is no use
+                wait = RATE_MAX_S
             self.rate_limits += 1
             self.block("rate", wait)
             await self.store.failed(job, self.owner, e.code, retry_s=wait, refund=True)

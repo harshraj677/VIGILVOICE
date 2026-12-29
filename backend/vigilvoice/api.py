@@ -27,6 +27,7 @@ from .db import API_ROLE, make_app_engine, make_sessions, transaction, verify
 from .errors import FAILED, UNAVAILABLE, ApiError
 from .detection_api import calls_router as detection_calls_router
 from .detection_api import router as detection_router
+from .intelligence import router as intelligence_router
 from .device_api import router as device_router
 from .incident_api import router as incident_router
 from .live import ApiLive
@@ -148,6 +149,7 @@ def create_app(settings: Settings | None = None, queue: JobQueue | None = None,
     app.include_router(call_page_router)
     app.include_router(detection_router)
     app.include_router(detection_calls_router)
+    app.include_router(intelligence_router)
     app.include_router(alert_router)
     app.include_router(help_router)
     app.include_router(incident_router)

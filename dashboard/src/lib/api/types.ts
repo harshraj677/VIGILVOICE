@@ -28,12 +28,19 @@ export interface Alert {
   acknowledgedAt: string | null; reviewStartedAt: string | null; escalatedAt: string | null;
   closure: { assessment: "confirmed" | "unclear" | "false_alarm"; reason: string; closedBy: string; closedAt: string } | null;
   createdAt: string; updatedAt: string;
+  /** Only when the list was asked for quotes. Null for a help request. */ preview?: AlertPreview | null;
+}
+export type Timing = "word" | "provider" | "estimated";
+export interface AlertPreview {
+  quote: string; language: string | null; quotes: number; translation: string | null; translationUnsure: boolean;
+  speaker: string | null; startMs: number; timing: Timing; explanation: string;
 }
 export interface Finding {
   detectionId: string; callId: string; category: AlertCategory; severity: Severity;
   explanation: string; innocentReading: string | null; startMs: number | null; endMs: number | null;
   channels: string[]; languages: string[]; certainty: string; specificity: string; immediacy: string;
   transcriptIncomplete: boolean; timesSeen: number;
+  explicitness: string | null; target: string | null; timeReference: string | null; uncertainty: string | null; reviewSteps: string[]; severityReason: string;
   model: { provider: string; name: string; promptVersion: string };
   status: "pending_review" | "reviewed";
   review: { outcome: "concern" | "no_concern"; reviewedBy: string; reviewedAt: string | null; note: string | null } | null;
@@ -42,7 +49,8 @@ export interface Finding {
 export interface AlertDetail extends Alert { notice: string; finding: Finding | null; transcriptId: string | null; incidentIds: string[] }
 export interface Quote {
   segmentId: string; quote: string; channel: string | null; startMs: number; endMs: number;
-  language: string | null; timing: "provider" | "estimated";
+  language: string | null; timing: Timing; translation: string | null; translationUnsure: boolean;
+  /** Where the words stand in their line. */ mark?: { start: number; end: number } | null;
 }
 export interface ContextLine {
   segmentId: string; index: number; channel: string | null; startMs: number; endMs: number;
@@ -97,6 +105,29 @@ export interface Analysis {
   callId: string; monitored: boolean; callStatus: string;
   analysis: "not_analysed" | "not_started" | "in_progress" | "incomplete" | "done";
   detections: { pendingReview: number; reviewed: number };
+}
+
+/** The intelligence report of a call. Its fields have the names of the specification; times are seconds. */
+export interface ReportQuote {
+  segment_id: string; evidence_text: string; language: string | null; translated_evidence: string | null; translation_uncertain: boolean;
+  speaker_id: string | null; start_time: number; end_time: number; timing: Timing; mark: { start: number; end: number };
+}
+export interface ReportLine { segment_id: string; speaker_id: string | null; start_time: number; language: string | null; text: string }
+export interface ReportFinding {
+  finding_id: string; alert_id: string | null; review_status: string; assigned_officer: string | null;
+  verdict: "not_verified" | "officer_confirmed" | "officer_unclear" | "officer_false_alarm";
+  threat_category: AlertCategory; risk_severity: Severity; severity_reason: string;
+  explicitness: "explicit" | "implied" | "unclear" | null; specificity: "none" | "some" | "high"; immediacy: "none" | "days" | "now"; certainty: "low" | "medium" | "high";
+  mentioned_target: string | null; time_reference: string | null;
+  evidence: ReportQuote[]; context_before: ReportLine[]; context_after: ReportLine[];
+  contextual_explanation: string; alternative_interpretation: string; uncertainty_notes: string[]; recommended_review_actions: string[];
+}
+export interface CallReport {
+  notice: string; recording_id: string; transcript_id: string | null; transcript_version: number | null;
+  analysis: Analysis["analysis"]; can_analyse_again: boolean; outdated: boolean; language: string[]; duration: number | null;
+  conversation_summary: string | null; overall_risk: Severity | null; overall_risk_reason: string; requires_human_review: boolean;
+  threat_categories: { category: AlertCategory; findings: number; highest_severity: Severity }[];
+  findings: ReportFinding[]; uncertainty_notes: string[]; recommended_review_actions: string[]; quotes_left_out: number;
 }
 
 /** Anything from the event feed. Unknown types are ignored. */

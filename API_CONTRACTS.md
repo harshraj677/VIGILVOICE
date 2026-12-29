@@ -187,6 +187,23 @@ listener token, no notice, no transcript and no analysis.
 `incomplete` (a job failed or needs a person; **never shown as "nothing found"**) and
 `done`.
 
+| `GET /v1/calls/{callId}/report` | | The conversation report, below. Audited as `intelligence_report_open` |
+| `POST /v1/calls/{callId}/analyse` | | `202 { callId, analysis: "in_progress" }`. `409`: `analysis_waiting`, `analysis_no_transcript`, `analysis_not_monitored`. Audited |
+
+**The report** uses the names of its own specification: snake_case, and times in **seconds**
+(everywhere else: camelCase and milliseconds). Schema: `Report` in `backend/vigilvoice/intelligence.py`.
+Main fields: `recording_id`, `analysis`, `language`, `conversation_summary`, `overall_risk` (`null` when nothing
+was found or it was not assessed; read `overall_risk_reason`), `threat_categories`, `findings`,
+`uncertainty_notes`, `recommended_review_actions`, `requires_human_review`, `quotes_left_out`. Each finding has
+`threat_category`, `risk_severity`, `severity_reason`, `contextual_explanation`, `alternative_interpretation`,
+`verdict` and `evidence`: `evidence_text`, `translated_evidence`, `speaker_id`, `start_time`, `end_time`, `timing`
+(`word`, `provider` for the line, `estimated`) and `mark` (`start`, `end` in the line, in UTF-16 units).
+
+Added to a detection (all may be `null` for older ones): `explicitness`, `target`, `timeReference`,
+`uncertainty`, `reviewSteps`, `severityReason`; to its evidence: `translation`, `translationUnsure`, `mark`.
+`GET /v1/alerts?quotes=true` adds `preview` to each alert (`quote`, `translation`, `startMs`, `timing`,
+`explanation`, …, or `null`) and is audited as `alert_quotes_shown`.
+
 **The detection object.** This is the stable structure Module 4 consumes:
 
 ```json

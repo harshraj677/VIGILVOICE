@@ -29,7 +29,7 @@ export function Panel({ title, note, actions, children, className, flush }: {
         <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
           <div>
             <h2 className="font-semibold">{title}</h2>
-            {note && <p className="text-sm text-muted-foreground">{note}</p>}
+            {note && <div className="text-sm text-muted-foreground">{note}</div>}
           </div>
           {actions}
         </div>

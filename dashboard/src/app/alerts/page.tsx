@@ -5,10 +5,11 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { AlertView } from "@/components/alert-view";
 import { Empty, ErrorNote, Loading, PageHeader, Select, SeverityTag, StatusTag } from "@/components/bits";
+import { QuoteWords } from "@/components/finding-card";
 import { Button } from "@/components/ui/button";
 import { alerts } from "@/lib/api/endpoints";
 import { ALERT_STATUSES, FINDING_CATEGORIES, SEVERITIES } from "@/lib/api/types";
-import { ago, categoryLabel, categoryShort, position, severityLabel, statusLabel } from "@/lib/format";
+import { ago, categoryLabel, categoryShort, position, severityLabel, shortId, statusLabel } from "@/lib/format";
 import { useLive, useLiveEvent, useRefreshOnReconnect } from "@/lib/live";
 import { usePages } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
@@ -29,7 +30,7 @@ export default function Alerts() {
   const inside = useRef(false);
   const list = useRef<HTMLDivElement>(null);
 
-  const query = { status: status === "active" ? ACTIVE : status, severity, category, assignedTo: owner, sort, limit: 50 };
+  const query = { status: status === "active" ? ACTIVE : status, severity, category, assignedTo: owner, sort, limit: 50, quotes: "true" };
   const queue = usePages(`alerts:${JSON.stringify(query)}`, async (cursor, signal) => {
     const page = await alerts.list({ ...query, cursor }, signal);
     return { items: page.alerts, nextCursor: page.nextCursor };
@@ -67,7 +68,7 @@ export default function Alerts() {
       <div className={id ? "max-xl:hidden" : ""}>
         <PageHeader title="AI alerts">Passages the system noticed and help requests. Each one is a prompt to look, not proof. Press J and K to move through the queue and Enter to open.</PageHeader>
       </div>
-      <div className="grid items-start gap-4 xl:grid-cols-[25rem_minmax(0,1fr)]">
+      <div className="grid items-start gap-4 xl:grid-cols-[27rem_minmax(0,1fr)]">
         <section aria-label="Alert queue" className={cn("rounded-lg border bg-card", id && "max-xl:hidden")}
           onPointerEnter={() => { inside.current = true; }} onPointerLeave={() => { inside.current = false; if (held) refresh(); }}
           onFocus={() => { inside.current = true; }} onBlur={() => { inside.current = false; }}>
@@ -89,7 +90,9 @@ export default function Alerts() {
                   className={cn("block px-3 py-2.5 outline-offset-[-2px] hover:bg-accent/60", a.alertId === id && "bg-accent shadow-[inset_4px_0_0_var(--gold)]")}>
                   <span className="flex items-center gap-2"><SeverityTag severity={a.severity} /><StatusTag status={a.status} /><span className="ml-auto text-xs text-muted-foreground">{ago(a.createdAt)}</span></span>
                   <span className="mt-1.5 block font-medium">{categoryLabel(a.category)}</span>
-                  <span className="block text-sm text-muted-foreground">{a.source === "help_button" ? "Help button, live call" : `At ${position(a.startMs)} in the call`}. {a.assignedTo ? nameOf(a.assignedTo) : "Nobody has it yet"}</span>
+                  {a.preview && <QuoteWords className="mt-1 text-sm" quote={a.preview.quote} translation={a.preview.translation} unsure={a.preview.translationUnsure} language={a.preview.language} />}
+                  {a.preview && <span className="mt-1 line-clamp-2 text-sm text-muted-foreground">Why: {a.preview.explanation}</span>}
+                  <span className="mt-1 block text-sm text-muted-foreground">{a.source === "help_button" ? "Help button, live call" : `Call ${shortId(a.callId)} at ${a.preview?.timing === "estimated" ? "about " : ""}${position(a.preview?.startMs ?? a.startMs)}`}{a.preview && a.preview.quotes > 1 && `, ${a.preview.quotes} quotes`}. {a.assignedTo ? nameOf(a.assignedTo) : "Nobody has it yet"}</span>
                 </Link>
               ))}
               {queue.hasMore && <div className="p-3"><Button variant="outline" className="w-full" onClick={queue.more}>Load more</Button></div>}

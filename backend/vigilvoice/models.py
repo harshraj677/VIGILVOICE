@@ -106,6 +106,7 @@ class Call(Base):
     failure_reason: Mapped[str | None]  # a short code, never content
     failed_at: Mapped[datetime | None]
     reprocess_requested_at: Mapped[datetime | None]  # by a supervisor (migration 0010)
+    analysis_requested_at: Mapped[datetime | None]  # by an officer (migration 0014)
     upload_key: Mapped[uuid.UUID | None]  # the client's Idempotency-Key
     request_hash: Mapped[str | None]
 
@@ -404,7 +405,8 @@ class DetectionJob(Base):
     __tablename__ = "detection_jobs"
     __table_args__ = (
         UniqueConstraint("id", "prison_id", name="detection_jobs_id_prison_key"),
-        UniqueConstraint("transcript_id", "kind", "last_index", name="detection_jobs_window_key"),
+        UniqueConstraint("transcript_id", "kind", "last_index", "run",
+                         name="detection_jobs_window_key"),
         ForeignKeyConstraint(["call_id", "prison_id"], ["calls.id", "calls.prison_id"],
                              name="detection_jobs_call_fkey"),
         ForeignKeyConstraint(["transcript_id", "prison_id"],
@@ -420,6 +422,7 @@ class DetectionJob(Base):
     kind: Mapped[str]  # live_window or full
     first_index: Mapped[int]
     last_index: Mapped[int]
+    run: Mapped[int] = mapped_column(server_default=sql_text("1"))  # 2: asked for again
     status: Mapped[str] = mapped_column(server_default=sql_text("'queued'"))
     attempts: Mapped[int] = mapped_column(server_default=sql_text("0"))
     invalid_outputs: Mapped[int] = mapped_column(server_default=sql_text("0"))
@@ -436,6 +439,8 @@ class DetectionJob(Base):
     findings: Mapped[int] = mapped_column(server_default=sql_text("0"))
     rejected: Mapped[int] = mapped_column(server_default=sql_text("0"))
     error_code: Mapped[str | None]
+    summary: Mapped[str | None]  # of a finished transcript, in English, by the model
+    limits: Mapped[str | None]  # what the model says cannot be relied on
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     finished_at: Mapped[datetime | None]
 
@@ -474,6 +479,13 @@ class Detection(Base):
     certainty: Mapped[str]
     explanation: Mapped[str]
     innocent_reading: Mapped[str]
+    # None: found before migration 0014, or the model did not say.
+    explicitness: Mapped[str | None]
+    target: Mapped[str | None]  # words that a line really says
+    time_reference: Mapped[str | None]  # words that a line really says
+    uncertainty: Mapped[str | None]
+    review_steps: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), server_default=sql_text("'{}'::text[]"))
     start_ms: Mapped[int]
     end_ms: Mapped[int]
     channels: Mapped[list[str]] = mapped_column(ARRAY(Text))
@@ -519,7 +531,9 @@ class DetectionEvidence(Base):
     start_ms: Mapped[int]
     end_ms: Mapped[int]
     lang: Mapped[str | None]
-    timing: Mapped[str]
+    timing: Mapped[str]  # word: the time of the quote itself. Otherwise of its whole line
+    translation: Mapped[str | None]
+    translation_unsure: Mapped[bool] = mapped_column(server_default=sql_text("false"))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 

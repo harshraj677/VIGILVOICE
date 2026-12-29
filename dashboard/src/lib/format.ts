@@ -53,6 +53,8 @@ export const assessmentLabel = (a: string) =>
   ({ confirmed: "Officer confirmed the concern", unclear: "Officer could not tell", false_alarm: "Officer dismissed as a false alarm" })[a] ?? words(a);
 export const sideLabel = (channel: string | null | undefined) =>
   channel === "inmate" ? "Prisoner" : channel === "outside" ? "Outside party" : "Speaker not identified";
+/** A side of a live call, or the label that the speech service gave a voice. */
+export const speakerLabel = (id: string | null | undefined) => (id && id !== "inmate" && id !== "outside" && id !== "unknown" ? id : sideLabel(id));
 export const languageLabel = (tag: string | null | undefined) => {
   if (!tag) return "Language not identified";
   try { return new Intl.DisplayNames(["en"], { type: "language" }).of(tag) ?? tag; } catch { return tag; }

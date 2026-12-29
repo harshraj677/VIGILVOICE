@@ -60,7 +60,10 @@ row-level security, the audit log, database migrations, and the severity rules.
   | `0010` | Module 1, reprocessing | `main` |
   | `0011` | Module 2, the recording of a live call | `main` |
   | `0012` | Proposed, not approved: dashboard audit viewer and closing accounts | `backend/proposals/` |
+  | `0013` | Proposed, not approved: monitoring orders | `backend/proposals/` |
+  | `0014` | Module 3, conversation report and second analysis. **Needs a second reviewer** | `feature/threat-intelligence` |
 
+- `0014` follows `0008`. If `0012` is approved later, its `down_revision` must become `0014`; `0013` stays after it.
 - **Claim the next number with the team before writing one**, by adding it here.
 - `0009` to `0011` reached `main` first, so Module 4 joined the chain: `0008_alerts.py` has
   `down_revision = "0011"`. `alembic heads` must then print one line. Chained this way, `0008`

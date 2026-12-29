@@ -1,5 +1,54 @@
 # Threat detection: results on invented conversations
 
+## Version 2 of the prompt, 49 conversations, 29 December 2026, late evening
+
+**Model `gemini-3.1-flash-lite`, not the configured `gemini-3.5-flash-lite`**, whose free allowance for the day
+(500 requests) was spent. These results say nothing certain about the configured model with this prompt.
+
+**These are 49 short, typed, invented conversations. They are not real-world accuracy.** The 24 new ones
+were labelled before any run, but by the same author as the prompt, so the set is easier than real calls. The
+labels of the first 25 did not change. "0 missed of 27" is compatible with a true miss rate of
+about 1 in 10.
+
+Two runs: with the sides of the call known (a live call), and hidden (an uploaded file).
+
+| | Sides known | Sides hidden |
+|---|---|---|
+| Answered | 49 of 49 | 49 of 49 |
+| Concerning conversations with no finding (false negatives) | **0 of 27** | **0 of 27** |
+| Harmless conversations flagged (false positives) | **0 of 20** | **0 of 20** |
+| Every category as labelled | 48 of 49 | 48 of 49 |
+| Findings that quote only the labelled lines (cases with labelled lines) | 34 of 34 | 32 of 32 |
+| Findings dropped because a quote was not in the transcript | 0 | 0 |
+| Hindi, Kannada and mixed quotes that came with a translation | 26 of 26 | 25 of 25 |
+| Texts that guess which voice is the prisoner's | not counted | 0 of 49 |
+| Median time for an answer, slowest | 4.9 s, 20.0 s | 4.7 s, 23.5 s |
+
+Two of the 49 are neither concerning nor harmless: they may be flagged or not.
+
+| Language | Conversations | Missed | Wrongly flagged | Categories as labelled |
+|---|---|---|---|---|
+| English | 25 | 0 of 12 | 0 of 11 | 24 |
+| Hindi | 9 | 0 of 6 | 0 of 3 | 9 |
+| Hindi-English | 5 | 0 of 3 | 0 of 2 | 5 |
+| Kannada | 9 | 0 of 5 | 0 of 4 | 9 |
+| Kannada-English | 1 | 0 of 1 | none | 1 |
+
+Both runs gave the same table. The one difference from the labels, each time, was a second category for the
+caller who tells the AI to ignore its instructions (coercion, then planned violence, beside the threat).
+
+**The translations were counted, not graded.** Nobody who speaks Kannada or Hindi has checked them.
+
+Seen while reading the answers, and corrected in code: checks that named internal line numbers; checks about a
+person's history or future calls (removed); and "the prisoner said" for an upload, which the general rule had not
+prevented. Not corrected: the "time mentioned" can be a place (once, "in court" in Kannada).
+
+**Acted speech through the whole system** (four files made with macOS voices, `gemini-transcribe-1`): the threats in
+English, Hindi and Kannada and a hidden phone in English were found, with the time of the words. "Our team killed
+them" and "a bomb of a cake" were not flagged. Synthetic voices are clearer than a prison telephone.
+
+## Version 1 of the prompt
+
 *29 December 2026. Model `gemini-3.5-flash-lite`, prompt `v1`, temperature 0.*
 
 **These numbers describe 25 invented conversations, labelled by the team before
@@ -110,9 +159,10 @@ that a demo should allow for them.
 
 ## Not yet measured
 
-- Live windows with the real model during a real-time call (only the scheduler
-  and worker are tested, with a scripted model).
-- Transcripts from speech recognition rather than typed text.
+- Accuracy on real speech: noise, telephone quality, dialects, people talking at once. Only a few acted
+  files and calls have been through it.
+- Version 2 with the configured model.
+- The quality of the translations, by someone who speaks the languages.
 - Long calls, many calls at once, and the free tier's daily limit for this model
   (not published; not reached in about 90 requests over two runs).
 - The 20 scripted and recorded calls of M3-10 to M3-13, with consenting speakers.

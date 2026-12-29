@@ -589,7 +589,7 @@ def test_help_needs_an_open_call_of_this_prison(api: TestClient, db: Database  #
 
 # Migration
 
-def test_migration_0008_reverses_but_not_once_there_are_alerts(cfg: Settings) -> None:
+def test_migration_0008_reverses_but_not_once_there_are_alerts() -> None:
     for scratch in make_database():
         command.upgrade(scratch.alembic(), "0007")
         call_id, _ = call_with(scratch, THREAT)  # existing records are kept
@@ -599,8 +599,10 @@ def test_migration_0008_reverses_but_not_once_there_are_alerts(cfg: Settings) ->
         assert query(scratch.owner, CATALOG) == before
         command.upgrade(scratch.alembic(), "0008")
         assert query(scratch.owner, "SELECT id::text FROM calls") == [(call_id,)]
-        run(cfg.model_copy(update={"worker_database_url": scratch.worker}),
-            Scripted(quoting(WORDS, "threat")))
+        # By hand: today's worker needs the tables of today.
+        query(scratch.owner, "INSERT INTO alerts(prison_id,source,source_event_id,call_id,category,"
+              "severity,source_at) VALUES ('prison-a','help_button',gen_random_uuid(),:c,"
+              "'help_request','critical',now())", c=call_id)
         assert query(scratch.owner, "SELECT count(*) FROM alerts") == [(1,)]
         with pytest.raises(Exception, match="there are alerts"):
             command.downgrade(scratch.alembic(), "0007")

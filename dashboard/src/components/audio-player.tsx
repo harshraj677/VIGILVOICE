@@ -8,27 +8,36 @@ import { recordings } from "@/lib/api/endpoints";
 import { position } from "@/lib/format";
 import { useLoad } from "@/lib/use-load";
 
-export interface Seek { ms: number; n: number }
+export interface Seek { ms: number; n: number; play: boolean }
 /** Whether a call can be played, and playing it from a line in the transcript.
  *  `playFrom` is missing when there is no audio, so no line offers it. */
 export function usePlayback(callId: string | null) {
   const [seek, setSeek] = useState<Seek | null>(null); // `n` makes a second click on one line count
   const check = useLoad(callId && `audio:${callId}`, async (signal) => { await recordings.checkAudio(callId!, signal); return true; });
-  const from = useCallback((ms: number) => setSeek((s) => ({ ms, n: (s?.n ?? 0) + 1 })), []);
-  return { check, seek, playFrom: check.data ? from : undefined };
+  const go = useCallback((ms: number, play: boolean) => setSeek((s) => ({ ms, play, n: (s?.n ?? 0) + 1 })), []);
+  const from = useCallback((ms: number) => go(ms, true), [go]);
+  /** Ready at a position, silent until someone presses Play. */
+  const cue = useCallback((ms: number) => go(ms, false), [go]);
+  return { check, seek, cue, playFrom: check.data ? from : undefined };
 }
 
-export function AudioPlayer({ callId, playback: { check, seek } }: { callId: string; playback: ReturnType<typeof usePlayback> }) {
+/** Drawn under the controls, with where the sound is now and the length, both in milliseconds. */
+type Track = (now: number | null, length: number | null) => React.ReactNode;
+export type Playback = ReturnType<typeof usePlayback>;
+
+export function AudioPlayer({ callId, playback: { check, seek }, track }: { callId: string; playback: Playback; track?: Track }) {
   if (check.loading) return <Loading rows={1} label="Checking for audio" />;
-  if (check.error) {
-    if (check.error.missingRoute) return <Unavailable title="Playback is not available yet">The running backend has no audio endpoint. The transcript can still be read.</Unavailable>;
-    if (check.error.code === "no_audio") return <Unavailable title="No audio is stored for this call">Live calls are transcribed but not recorded, and private calls are never kept.</Unavailable>;
-    return <ErrorNote error={check.error} retry={check.reload} />;
-  }
-  return <Player key={callId} src={recordings.audioUrl(callId)} seek={seek} />;
+  if (check.error) return <div className="space-y-3">{missing(check.error, check.reload)}{track?.(null, null)}</div>;
+  return <Player key={callId} src={recordings.audioUrl(callId)} seek={seek} track={track} />;
 }
 
-function Player({ src, seek }: { src: string; seek?: Seek | null }) {
+function missing(error: ApiError, retry: () => void) {
+  if (error.missingRoute) return <Unavailable title="Playback is not available yet">The running backend has no audio endpoint. The transcript can still be read.</Unavailable>;
+  if (error.code === "no_audio") return <Unavailable title="No audio is stored for this call">Live calls are transcribed but not recorded, and private calls are never kept.</Unavailable>;
+  return <ErrorNote error={error} retry={retry} />;
+}
+
+function Player({ src, seek, track }: { src: string; seek?: Seek | null; track?: Track }) {
   const audio = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [now, setNow] = useState(0);
@@ -44,7 +53,7 @@ function Player({ src, seek }: { src: string; seek?: Seek | null }) {
   useEffect(() => {
     if (!seek || !audio.current) return;
     audio.current.currentTime = Math.max(0, seek.ms / 1000 - 1); // a second of lead-in
-    start();
+    if (seek.play) start();
   }, [seek, start]);
   const jump = (by: number) => { if (audio.current) audio.current.currentTime = Math.min(length, Math.max(0, audio.current.currentTime + by)); };
   return (
@@ -69,6 +78,7 @@ function Player({ src, seek }: { src: string; seek?: Seek | null }) {
         </span>
         <span role="status" className="text-sm text-muted-foreground">{waiting && !error ? "Loading audio…" : ""}</span>
       </div>
+      {track?.(now * 1000, length ? length * 1000 : null)}
       {error && <ErrorNote error={error} retry={() => { setError(null); setWaiting(false); audio.current?.load(); }} />}
     </div>
   );

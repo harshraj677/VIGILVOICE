@@ -11,9 +11,10 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, func, or_, select, text, update
+from sqlalchemy import and_, exists, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from . import audit
 from .alerts import CLOSED, EVENTS, follow_finding, raise_alert
@@ -28,6 +29,7 @@ ACTOR = "system:detection-worker"
 LOCK = 8  # with the call ID: one writer of a call's findings at a time
 OVERLAP = 40  # lines shared by neighbouring windows of a long call
 FINISHED = ("done", "failed", "needs_review")
+DETAILS = ("explicitness", "target", "time_reference", "uncertainty", "review_steps")
 
 
 @dataclass(frozen=True)
@@ -41,11 +43,18 @@ class Job:
     last_index: int
     attempts: int
     invalid_outputs: int
+    run: int = 1
 
 
 async def _now(s: AsyncSession) -> datetime:
     value: datetime = (await s.execute(text("SELECT now()"))).scalar_one()
     return value
+
+
+def line_of(r: TranscriptSegment) -> Line:
+    return Line(r.id, r.channel, r.start_time_ms, r.end_time_ms, r.text, r.lang, r.timing,
+                r.speaker_label, tuple((str(w["text"]), int(w["startMs"]), int(w["endMs"]))
+                                       for w in r.words))
 
 
 def full_windows(total: int, size: int) -> list[tuple[int, int]]:
@@ -67,12 +76,14 @@ class WorkerDetections:
         self.sessions, self.cfg, self.classifier = sessions, cfg, classifier
 
     def _job(self, call_id: uuid.UUID, prison_id: str, transcript_id: uuid.UUID, kind: str,
-             first: int, last: int) -> Any:
+             first: int, last: int, run: int = 1) -> Any:
         return upsert(DetectionJob).values(
             call_id=call_id, prison_id=prison_id, transcript_id=transcript_id, kind=kind,
-            first_index=first, last_index=last, provider=self.classifier.provider,
+            first_index=first, last_index=last, run=run, provider=self.classifier.provider,
             model_name=self.classifier.model_name,
             prompt_version=self.classifier.prompt_version,
+            # Not now(): that is when this transaction began, perhaps before the request.
+            created_at=func.clock_timestamp(),
         ).on_conflict_do_nothing(constraint="detection_jobs_window_key").returning(DetectionJob.id)
 
     async def schedule(self) -> int:
@@ -105,10 +116,15 @@ class WorkerDetections:
                 .join(Call, Call.id == Transcript.call_id)
                 .where(Transcript.is_current, Transcript.status.in_(("completed", "partial")),
                        Call.monitored,
+                       # Never analysed, or an officer asked again since.
                        ~select(DetectionJob.id).where(
                            DetectionJob.transcript_id == Transcript.id,
-                           DetectionJob.kind == "full").exists()))
+                           DetectionJob.kind == "full",
+                           or_(Call.analysis_requested_at.is_(None),
+                               DetectionJob.created_at >= Call.analysis_requested_at)).exists()))
             for transcript_id, call_id, prison_id in finished.all():
+                earlier = await s.scalar(select(func.max(DetectionJob.run)).where(
+                    DetectionJob.transcript_id == transcript_id, DetectionJob.kind == "full"))
                 total = await s.scalar(select(func.count()).select_from(TranscriptSegment)
                                        .where(TranscriptSegment.transcript_id == transcript_id))
                 windows = full_windows(total or 0, self.cfg.detection_full_lines)
@@ -116,7 +132,7 @@ class WorkerDetections:
                     await self._call_analysed(s, call_id, 0)
                 for first, last in windows:
                     if await s.scalar(self._job(call_id, prison_id, transcript_id, "full",
-                                                first, last)) is not None:
+                                                first, last, (earlier or 0) + 1)) is not None:
                         created += 1
         return created
 
@@ -150,7 +166,8 @@ class WorkerDetections:
                     await self._settle(s, row, "failed", row.error_code or "attempts_spent")
                     continue
                 return Job(row.id, row.call_id, row.prison_id, row.transcript_id, row.kind,
-                           row.first_index, row.last_index, row.attempts, row.invalid_outputs)
+                           row.first_index, row.last_index, row.attempts, row.invalid_outputs,
+                           row.run)
 
     async def window(self, job: Job) -> Window:
         """Final lines only: interim captions are never read here."""
@@ -168,14 +185,13 @@ class WorkerDetections:
             for payload in await s.scalars(select(LiveEvent.payload).where(
                     LiveEvent.call_id == job.call_id, LiveEvent.type == "transcript.gap")):
                 gaps.add((payload["channel"], int(payload["startMs"]), int(payload["endMs"])))
-        lines = tuple(Line(r.id, r.channel, r.start_time_ms, r.end_time_ms, r.text, r.lang,
-                           r.timing) for r in rows)
+        lines = tuple(line_of(r) for r in rows)
         if lines:
             low, high = lines[0].start_ms, max(x.end_ms for x in lines)
             gaps = {g for g in gaps if g[1] <= high and g[2] >= low}
         return Window(str(job.call_id), lines,
                       tuple(Gap(c, a, b) for c, a, b in sorted(gaps, key=lambda g: g[1])),
-                      complete=run.status != "partial")
+                      complete=run.status != "partial", full=job.kind == "full")
 
     async def _settle(self, s: AsyncSession, job: DetectionJob, status: str,
                       code: str | None, **values: Any) -> None:
@@ -230,12 +246,13 @@ class WorkerDetections:
             for finding in analysis.findings:
                 new += await self._store(s, row, finding)
             await self._settle(s, row, "done", None, findings=len(analysis.findings),
-                               rejected=analysis.rejected,
+                               rejected=analysis.rejected, summary=analysis.summary,
+                               limits=analysis.limits,
                                provider_request_id=reply.request_id,
                                input_tokens=reply.input_tokens, output_tokens=reply.output_tokens)
             if job.kind == "full" and not await s.scalar(select(DetectionJob.id).where(
                     DetectionJob.transcript_id == job.transcript_id, DetectionJob.kind == "full",
-                    DetectionJob.status != "done").limit(1)):
+                    DetectionJob.run == job.run, DetectionJob.status != "done").limit(1)):
                 count = await s.scalar(select(func.count()).select_from(Detection).where(
                     Detection.transcript_id == job.transcript_id)) or 0
                 await self._call_analysed(s, job.call_id, count)
@@ -249,6 +266,8 @@ class WorkerDetections:
                                {"findings": findings})
 
     async def _store(self, s: AsyncSession, job: DetectionJob, f: Checked) -> int:
+        if await self._judged(s, job, f):
+            return 0
         merge = int(self.cfg.detection_merge_s * 1000)
         same = await s.scalar(
             select(Detection).where(
@@ -265,6 +284,7 @@ class WorkerDetections:
                 job_id=job.id, last_job_id=job.id, category=f.category, severity=f.severity,
                 specificity=f.specificity, immediacy=f.immediacy, certainty=f.certainty,
                 explanation=f.explanation, innocent_reading=f.innocent_reading,
+                **{name: getattr(f, name) for name in DETAILS},
                 start_ms=f.start_ms, end_ms=f.end_ms, channels=f.channels,
                 languages=f.languages, incomplete=f.incomplete, provider=job.provider,
                 model_name=job.model_name, prompt_version=job.prompt_version)
@@ -283,6 +303,11 @@ class WorkerDetections:
             before = same.severity
             same.severity, same.specificity = f.severity, f.specificity
             same.immediacy, same.certainty = f.immediacy, f.certainty
+        if raised or same.explicitness is None:  # its words go with its severity
+            for name in ("explanation", "innocent_reading", *DETAILS):
+                setattr(same, name, getattr(f, name))
+            same.provider, same.model_name = job.provider, job.model_name
+            same.prompt_version = job.prompt_version
         same.start_ms, same.end_ms = min(same.start_ms, f.start_ms), max(same.end_ms, f.end_ms)
         same.channels = sorted(set(same.channels) | set(f.channels))
         same.languages = sorted(set(same.languages) | set(f.languages))
@@ -300,18 +325,51 @@ class WorkerDetections:
         await follow_finding(s, same, ACTOR)
         return 0
 
+    async def _judged(self, s: AsyncSession, job: DetectionJob, f: Checked) -> bool:
+        """An officer has already decided on these very words, so nothing new is raised.
+        A finding that also quotes other words is new. A recording may be one long line,
+        so the time within the line counts too."""
+        seen = (await s.execute(
+            select(DetectionEvidence.segment_id, DetectionEvidence.start_ms,
+                   DetectionEvidence.end_ms)
+            .join(Detection, Detection.id == DetectionEvidence.detection_id)
+            .where(Detection.call_id == job.call_id, Detection.category == f.category,
+                   DetectionEvidence.segment_id.in_({p.line.segment_id for p in f.proofs}),
+                   or_(Detection.status == "reviewed",
+                       exists().where(Alert.detection_id == Detection.id,
+                                      Alert.status.in_(CLOSED)))))).all()
+        return all(any(line == p.line.segment_id and start < p.end_ms and end > p.start_ms
+                       for line, start, end in seen) for p in f.proofs)
+
     async def _evidence(self, s: AsyncSession, job: DetectionJob, found: Detection,
                         f: Checked) -> int:
         added = 0
-        for line, quote in f.lines:
+        for p in f.proofs:
             inserted = await s.scalar(upsert(DetectionEvidence).values(
-                detection_id=found.id, prison_id=job.prison_id, segment_id=line.segment_id,
-                job_id=job.id, quote=quote, channel=line.channel, start_ms=line.start_ms,
-                end_ms=line.end_ms, lang=line.lang, timing=line.timing,
+                detection_id=found.id, prison_id=job.prison_id, segment_id=p.line.segment_id,
+                job_id=job.id, quote=p.quote, channel=p.line.channel, start_ms=p.start_ms,
+                end_ms=p.end_ms, lang=p.line.lang, timing=p.timing, translation=p.translation,
+                translation_unsure=p.translation_unsure,
             ).on_conflict_do_nothing(constraint="detection_evidence_quote_key")
                 .returning(DetectionEvidence.id))
             added += inserted is not None
+            if inserted is None and p.translation:  # found before it had a translation
+                await s.execute(update(DetectionEvidence).where(
+                    DetectionEvidence.detection_id == found.id,
+                    DetectionEvidence.segment_id == p.line.segment_id,
+                    DetectionEvidence.quote == p.quote, DetectionEvidence.translation.is_(None))
+                    .values(translation=p.translation, translation_unsure=p.translation_unsure))
         return added
+
+
+async def latest_jobs(s: AsyncSession, call_id: uuid.UUID) -> list[DetectionJob]:
+    """Every analysis of a call that still counts: not one that was asked for again since."""
+    newer = aliased(DetectionJob)
+    return list(await s.scalars(select(DetectionJob).where(
+        DetectionJob.call_id == call_id,
+        ~exists().where(newer.transcript_id == DetectionJob.transcript_id,
+                        newer.kind == DetectionJob.kind, newer.run > DetectionJob.run))
+        .order_by(DetectionJob.id)))
 
 
 class ApiDetections:
@@ -371,12 +429,37 @@ class ApiDetections:
             call = await s.get(Call, call_id)
             if call is None:
                 return None
-            jobs = list(await s.scalars(select(DetectionJob).where(
-                DetectionJob.call_id == call_id).order_by(DetectionJob.id)))
+            jobs = await latest_jobs(s, call_id)
             counts = dict((await s.execute(
                 select(Detection.status, func.count()).where(Detection.call_id == call_id)
                 .group_by(Detection.status))).tuples().all())
             return call, jobs, counts
+
+    async def ask_again(self, prison_id: str, officer_id: str, call_id: uuid.UUID) -> str:
+        """Ask the worker to analyse a finished transcript once more: 'ok', or why not."""
+        async with transaction(self.sessions, prison_id) as s:
+            await lock(s, LOCK, str(call_id))
+            call = await s.get(Call, call_id, populate_existing=True)
+            if call is None:
+                return "missing"
+            if not call.monitored:
+                return "not_monitored"
+            finished = await s.scalar(select(Transcript.id).where(
+                Transcript.call_id == call_id, Transcript.is_current,
+                Transcript.status.in_(("completed", "partial"))))
+            if finished is None:
+                return "no_transcript"
+            jobs = [j for j in await latest_jobs(s, call_id)
+                    if j.kind == "full" and j.transcript_id == finished]
+            asked = call.analysis_requested_at
+            if not jobs or any(j.status in ("queued", "running") for j in jobs) or (
+                    asked and all(j.created_at < asked for j in jobs)):
+                return "waiting"
+            call.analysis_requested_at = await _now(s)
+            await s.flush()
+            await audit.append(s, officer_id, "analysis_requested", f"call:{call_id}",
+                               {"previousRun": max(j.run for j in jobs)})
+            return "ok"
 
     async def review(self, prison_id: str, officer_id: str, detection_id: uuid.UUID,
                      outcome: str, note: str) -> tuple[str, Detection | None]:

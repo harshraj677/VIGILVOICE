@@ -1,15 +1,16 @@
 "use client";
 import { Flag as FlagIcon, Search } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTable } from "@/components/alert-table";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Empty, ErrorNote, Facts, Loading, Panel, Select, SeverityTag } from "@/components/bits";
+import { MarkedLine } from "@/components/marked-line";
 import { Input } from "@/components/ui/input";
-import { alerts, dashboard, live, recordings } from "@/lib/api/endpoints";
+import { dashboard, live, recordings } from "@/lib/api/endpoints";
 import { ApiError } from "@/lib/api/client";
-import type { Gap, Line } from "@/lib/api/types";
-import { useFlags, type Flag } from "@/lib/calls";
+import type { CallReport, Gap, Line } from "@/lib/api/types";
+import type { Flag } from "@/lib/calls";
 import { categoryLabel, languageLabel, plural, position, sideLabel, when, words } from "@/lib/format";
 import { useLiveEvent } from "@/lib/live";
+import { marksOf, worst, type Mark } from "@/lib/marks";
 import { useLoad } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
 
@@ -40,8 +41,10 @@ export function LineTime({ ms, approximate, onTime }: { ms: number; approximate?
 }
 
 type Row = { at: number; line: Line } | { at: number; gap: Gap };
-export function Lines({ lines, gaps = [], flags, find = "", onTime, approximate }: {
-  lines: Line[]; gaps?: Gap[]; flags?: Map<string, Flag> | null; find?: string; onTime?: (ms: number) => void; approximate?: boolean;
+const EDGE = { critical: "shadow-[inset_4px_0_0_var(--risk-critical)]", high: "shadow-[inset_4px_0_0_var(--risk-high)]", medium: "shadow-[inset_4px_0_0_var(--risk-medium)]", low: "shadow-[inset_4px_0_0_var(--risk-low)]" };
+export function Lines({ lines, gaps = [], flags, marks, find = "", onTime, onQuote, approximate }: {
+  lines: Line[]; gaps?: Gap[]; /** Lines with a finding, when the quotes themselves are not known. */ flags?: Map<string, Flag> | null;
+  marks?: Map<string, Mark[]>; find?: string; onTime?: (ms: number) => void; onQuote?: (ms: number, findingId: string) => void; approximate?: boolean;
 }) {
   const rows = useMemo<Row[]>(() => [
     ...lines.map((line) => ({ at: line.startMs, line })), ...gaps.map((gap) => ({ at: gap.startMs, gap })),
@@ -58,13 +61,16 @@ export function Lines({ lines, gaps = [], flags, find = "", onTime, approximate 
         }
         const { line } = row;
         const flag = flags?.get(line.id);
+        const quotes = marks?.get(line.id) ?? [];
+        const mark = worst(quotes);
         return (
-          <li key={line.id} className={cn("grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 px-4 py-2 sm:grid-cols-[4.5rem_8rem_minmax(0,1fr)]", flag && "bg-gold-soft shadow-[inset_4px_0_0_var(--gold)]")}>
+          <li key={line.id} data-line={line.id} className={cn("grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 px-4 py-2 sm:grid-cols-[4.5rem_8rem_minmax(0,1fr)]", flag && "bg-gold-soft shadow-[inset_4px_0_0_var(--gold)]", mark && EDGE[mark.severity])}>
             <LineTime ms={line.startMs} approximate={approximate} onTime={onTime} />
             <span className={cn("text-sm font-semibold", line.channel === "outside" ? "text-gold-ink" : line.channel === "inmate" ? "text-primary" : "text-muted-foreground")}>{line.speaker ?? sideLabel(line.channel)}</span>
             <div className="max-sm:col-start-2">
-              <p lang={line.language ?? undefined} className="break-words"><Marked text={line.text} find={find} /></p>
+              <p lang={line.language ?? undefined} className="break-words"><MarkedLine text={line.text} marks={quotes} find={find} onPlay={onQuote} /></p>
               {flag && <p className="mt-1 flex flex-wrap items-center gap-2 text-sm"><FlagIcon className="size-3.5" aria-hidden /><SeverityTag severity={flag.severity} />{categoryLabel(flag.category)} (AI finding)</p>}
+              {mark && <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground"><SeverityTag severity={mark.severity} />{[...new Set(quotes.map((q) => categoryLabel(q.category)))].join(", ")}</p>}
             </div>
           </li>
         );
@@ -78,8 +84,10 @@ const ANALYSIS: Record<string, string> = {
 };
 export const PENDING = ["queued", "transcribing", "analysing", "running", "pending"];
 
-/** A finished or running transcript of any call, with its search, findings and alerts. */
-export function TranscriptView({ callId, onTime }: { callId: string; onTime?: (ms: number) => void }) {
+/** A finished or running transcript of any call, with its search and the quotes of its report. */
+export function TranscriptView({ callId, report, onTime, onQuote, onChanged }: {
+  callId: string; report: CallReport | null; onTime?: (ms: number) => void; onQuote?: (ms: number, findingId: string) => void; /** The call moved on, so its report may have too. */ onChanged?: () => void;
+}) {
   const [find, setFind] = useState("");
   const [side, setSide] = useState("");
   const [only, setOnly] = useState("");
@@ -98,8 +106,7 @@ export function TranscriptView({ callId, onTime }: { callId: string; onTime?: (m
     }
   });
   const analysis = useLoad(`analysis:${callId}:${status.data?.callStatus}`, (signal) => recordings.analysis(callId, signal));
-  const flagged = useLoad(`call-alerts:${callId}`, (signal) => alerts.list({ callId, limit: 50 }, signal));
-  const flags = useFlags(callId);
+  const marks = useMemo(() => marksOf(report), [report]);
   const about = useLoad(`about:${callId}:${version}`, (signal) => dashboard.call(callId, signal));
   const busy = waiting || analysis.data?.analysis === "in_progress";
   const { reload: again } = status;
@@ -109,17 +116,20 @@ export function TranscriptView({ callId, onTime }: { callId: string; onTime?: (m
     const timer = setInterval(() => { again(); analysisAgain(); }, 4000);
     return () => clearInterval(timer);
   }, [busy, again, analysisAgain]);
+  const moved = useEffectEvent(() => onChanged?.());
+  const state = `${status.data?.callStatus}:${analysis.data?.analysis}`;
+  useEffect(() => { moved(); }, [state]);
   useLiveEvent((e) => {
     if (e.callId !== callId) return;
-    if (e.type.startsWith("alert.")) { flagged.reload(); analysisAgain(); }
+    if (e.type.startsWith("alert.")) analysisAgain();
     if (e.type === "transcript.final" || e.type === "transcript.gap") content.reload();
   });
 
   const query = find.trim().toLowerCase();
   const data = content.data;
   const shown = useMemo(() => (data?.lines ?? []).filter((l) =>
-    (!query || l.text.toLowerCase().includes(query)) && (!side || l.channel === side) && (!only || flags.data?.has(l.id))),
-  [data, query, side, only, flags.data]);
+    (!query || l.text.toLowerCase().includes(query)) && (!side || l.channel === side) && (!only || marks.has(l.id))),
+  [data, query, side, only, marks]);
   if (status.error) return <ErrorNote error={status.error} retry={status.reload} />;
   if (!status.data) return <Loading />;
   const failed = status.data.callStatus === "failed" || status.data.transcription?.status === "failed";
@@ -143,8 +153,7 @@ export function TranscriptView({ callId, onTime }: { callId: string; onTime?: (m
         ]} />
       </Panel>
       {failed && <ErrorNote error={new ApiError(0, `Transcription failed${status.data.transcription?.errorCode ? ` (${status.data.transcription.errorCode.replace(/_/g, " ")})` : ""}. This call has not been fully screened, so having no alerts says nothing about it.`)} />}
-      {flagged.data && flagged.data.alerts.length > 0 && <Panel title="Alerts from this call" flush><AlertTable alerts={flagged.data.alerts} compact /></Panel>}
-      <Panel title="Transcript" note={<MachineNote estimated={rough} />} flush>
+      <Panel title="Transcript" note={<><MachineNote estimated={rough} />{marks.size > 0 && <p className="text-sm text-muted-foreground">Marked words are the AI&apos;s exact quotes.{onQuote && " Select one to hear it."}</p>}</>} flush>
         {content.error ? <div className="p-4"><ErrorNote error={content.error} retry={content.reload} /></div>
           : content.loading ? <Loading rows={6} />
             : !data?.lines.length ? (
@@ -162,7 +171,7 @@ export function TranscriptView({ callId, onTime }: { callId: string; onTime?: (m
                   <Select hideLabel label="Lines" value={only} onChange={setOnly} options={[["", "All lines"], ["flagged", "Lines with findings"]]} />
                   <p role="status" className="py-2 text-sm text-muted-foreground">{filtered ? `${shown.length} of ${data.lines.length} lines` : plural(data.lines.length, "line")}</p>
                 </div>
-                {shown.length ? <div className="max-h-[70vh] overflow-y-auto py-2" tabIndex={0} role="region" aria-label="Transcript lines"><Lines lines={shown} gaps={filtered ? [] : data.gaps} flags={flags.data} find={query} onTime={onTime} approximate={rough} /></div>
+                {shown.length ? <div className="max-h-[70vh] overflow-y-auto py-2" tabIndex={0} role="region" aria-label="Transcript lines"><Lines lines={shown} gaps={filtered ? [] : data.gaps} marks={marks} find={query} onTime={onTime} onQuote={onQuote} approximate={rough} /></div>
                   : <Empty title="No line matches">Try fewer letters, or show both sides.</Empty>}
               </>
             )}

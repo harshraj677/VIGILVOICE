@@ -32,6 +32,11 @@
   --good: #1d6b45;
   --good-soft: #e6f3ec;
   --chart: #2a5a9c;
+  /* Marks for severity, checked for colour-blind readers. Always beside a word or an icon. */
+  --risk-critical: #b3202c;
+  --risk-high: #e06a10;
+  --risk-medium: #d9ad1f;
+  --risk-low: #8a94a6;
 }
 
 @theme inline {
@@ -68,6 +73,10 @@
   --color-good: var(--good);
   --color-good-soft: var(--good-soft);
   --color-chart: var(--chart);
+  --color-risk-critical: var(--risk-critical);
+  --color-risk-high: var(--risk-high);
+  --color-risk-medium: var(--risk-medium);
+  --color-risk-low: var(--risk-low);
 }
 
 @layer base {
