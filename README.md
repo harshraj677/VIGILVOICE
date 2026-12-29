@@ -158,8 +158,9 @@ cd backend
 $env:VIGILVOICE_REAL_GEMINI = "1"; .\.venv\Scripts\python -m pytest tests\test_gemini_real.py tests\test_detection_real.py -s   # real Google calls, uses quota
 ```
 
-**Latest full run** (29 December 2026): **477 passed, 0 failed, 17 skipped**; `mypy --strict`
-clean on 80 files. The 17 skipped are the real-Google tests, which run only when asked for.
+**Latest full run** (29 December 2026, on `main`): **476 passed, 1 failed, 17 skipped**;
+`mypy` clean on 80 files. The failed test passed 6 of 6 times when run alone, and one other test
+is intermittent. The 17 skipped are the real-Google tests, which run only when asked for.
 Details: [PROJECT_STATUS.md](PROJECT_STATUS.md#test-status).
 
 ## Team development

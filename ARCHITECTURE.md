@@ -59,7 +59,7 @@ real server.
 
 ### Database
 
-Migrations in `backend/migrations/versions/`. `0008` (alerts) is on Module 4's branch:
+Migrations in `backend/migrations/versions/`. `0008` (alerts) is on Module 4's branch, not yet on `main`:
 
 | Migration | Adds |
 |---|---|

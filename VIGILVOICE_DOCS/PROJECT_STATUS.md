@@ -2,7 +2,7 @@
 
 *As of 29 December 2026. Specification: Sections 1 and 13.*
 
-Parts of the backend for Modules 1, 2 and 3 are built. Module 1 is on `feature/recorded-audio` and Module 2 on `feature/live-audio`, which contains it. Live calls can be made between two browsers. They are transcribed by Gemini, tested on 29 December with **synthetic** English, Hindi and Kannada speech. Module 3 analyses transcripts into findings for a person to review, tested with the real model on 25 invented conversations. Recordings are transcribed by Gemini as well. No dashboard or app work exists.
+Parts of the backend for Modules 1, 2 and 3 are built. Modules 1 to 3 are on `main`; Module 4 is in an open pull request. Live calls can be made between two browsers. They are transcribed by Gemini, tested on 29 December with **synthetic** English, Hindi and Kannada speech. Module 3 analyses transcripts into findings for a person to review, tested with the real model on 25 invented conversations. Recordings are transcribed by Gemini as well. No dashboard or app work exists.
 
 **The event runs on 29 and 30 December 2026, for 36 hours.**
 
@@ -16,7 +16,7 @@ Labels: `CONFIRMED` was decided by the team. `PROPOSED` needs team approval. `PE
 | Dashboard event hook | The specification reports that it builds with Next.js 16 |
 | Severity rules and quote check | Run again for these documents. They behave as written, including on Kannada text |
 | `LiveLeg` reconnection | Run again with a simulated connection. Two defects found, [G1](PROJECT_STATUS.md#known-gaps-in-the-specification) and [G2](PROJECT_STATUS.md#known-gaps-in-the-specification) |
-| Database schema | Migrations `0001` to `0007` (19 tables) applied to the development database and tested on PostgreSQL 16.16. The specification's other tables are not built |
+| Database schema | Migrations `0001` to `0007` and `0009` to `0011` are on `main`. `0001` to `0007` (19 tables) applied to the development database and tested on PostgreSQL 16.16. The specification's other tables are not built |
 | Technology choices | Backend, PostgreSQL and LiveKit run here. Dashboard and app not installed |
 | Official problem statement | **Not found** in the project files. Requirements come from our specification |
 | Real Gemini API | Tested 29 December: `gemini-transcribe-live-1` (live speech), `gemini-3.8-flash-tts` (making test speech), `gemini-3.5-flash-lite` (detection). `gemini-3.8-flash` timed out and its free tier allows 20 requests a day |
@@ -50,7 +50,7 @@ Stages are defined in [Development roadmap](10_TEAM_PROJECT_MANAGEMENT/DEVELOPME
 | 1 | FastAPI, database, login, roles, audit log | Built, with password sign-in. No second factor |
 | 2 | Upload, transcription, transcript viewer, player | Upload, Gemini transcription, storage, reading, playback and reprocessing built. No search or screens |
 | 3 | Detection | Backend built: jobs, findings, evidence, review, API. Tested with the real model on invented text. M3-10 to M3-13 (scripted calls with people) not done |
-| 4 | Alerts | Not started |
+| 4 | Alerts | Built on `feature/module-04-alerts`, in review. Not on `main` |
 | 5 | Live calls | Backend built and tested with real speech-to-text. Browser page and recording built. No spoken notice or phone line. T4 to T6 not run |
 | 6, 7 | Dashboard, app | Not started |
 

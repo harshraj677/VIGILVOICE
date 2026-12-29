@@ -177,6 +177,8 @@ being captured, and the gaps say where the words are missing.
 - Session resumption is not used. A new session starts with the unanswered audio
   sent again, which is billed again.
 - A line that takes more than 8 seconds at the end of a call is lost, and marked as a gap.
+- A session that drops while the last lines are collected is not replaced, so they are lost and
+  marked as a gap. See the known limitation in [PROJECT_STATUS.md](../../PROJECT_STATUS.md).
 - Steady loud noise can cost a few extra sessions.
 
 ### What is stored

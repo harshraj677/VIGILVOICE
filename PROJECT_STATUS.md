@@ -81,17 +81,43 @@ a Hindi-English threat to a witness's family that the model called coercion. Res
 Migration `0007` was reviewed, and applied to the original developer's development
 database after a verified backup. It changed no existing rows.
 
-## Modules 04 and 05, calling app
+## Known limitation: the last words of a live call can be lost
+
+If Google's session drops or stalls while the worker is collecting the last lines of a call,
+those lines are not transcribed. **The loss is not silent:** the missing time is stored as a
+`not_transcribed` gap, the transcript is marked `partial`, and the call's recording still
+holds the audio.
+
+- **Why:** the last step (`finish()` in `backend/vigilvoice/live_pipeline.py`) is tried once.
+  A retry alone would not help a normally ended call: the call is already `ending` by then, and
+  both the code and a database trigger (migration `0006`) allow a new provider session only
+  while a call is `active`.
+- **How often:** the regression test `test_a_dropped_session_is_resumed_without_losing_or_repeating`
+  is intermittent for this reason. It failed in 2 of 35 repeated runs on 29 December, and every
+  time when the drop was forced on the last piece of audio.
+- **Not fixed.** The choices are to allow one reconnect while a normally ended call closes (a
+  change to the call gate, which needs a second reviewer), or to transcribe the gap afterwards
+  from the recording (M2-12).
+
+## Module 04: alerts and incidents
+
+Built by a teammate on `feature/module-04-alerts` and open as
+[pull request 1](https://github.com/harshraj677/VIGILVOICE/pull/1). **It is not on `main`** and was
+not tested here. Before it can merge it has to take in the current `main`: see
+[CONTRIBUTING.md](CONTRIBUTING.md#database-migrations).
+
+## Module 05 and the calling app
 
 Not started. Planned interfaces: [API_CONTRACTS.md](API_CONTRACTS.md#4-planned-contracts-not-built).
 
 ## Test status
 
-29 December 2026, on the original developer's laptop, on `feature/live-audio`.
+29 December 2026, on the original developer's laptop, on `main` after Modules 1 and 2 were merged in.
+Run as three groups in parallel.
 
 | Kind of test | Result |
 |---|---|
-| Full suite (494 tests) | **477 passed, 0 failed, 17 skipped** |
+| Full suite (494 tests) | **476 passed, 1 failed, 17 skipped** (the failure is explained below) |
 | Skipped | The 17 real-Google tests, which run only with `VIGILVOICE_REAL_GEMINI=1` |
 | `mypy --strict` on the whole backend | No issues in 80 files |
 | **Mocked parts**, in the suite | Google is a local fake speaking its protocol. In the browser and LiveKit tests the browsers, LiveKit, sign-in and PostgreSQL are real; the voices are tones |
@@ -101,9 +127,16 @@ Not started. Planned interfaces: [API_CONTRACTS.md](API_CONTRACTS.md#4-planned-c
 | Real Google, Module 3, run earlier that day | 1 of 3 passed; the other 2 failed because Google returned `503` and a timeout |
 | Human speakers, phones, two separate computers | **Not tested** |
 
-There are no known failures. In the last checks one LiveKit test failed in 1 of 490 because
-of how it measured sound at the edge of a dropout. Its check was replaced by a stricter one,
-which then passed 24 of 24 times under load.
+**Two tests are intermittent:**
+
+- `test_two_browsers_hold_a_monitored_call` failed in the run above: one of 18 sound readings
+  had the wrong pitch. It then passed 6 of 6 times on its own, so it appears to be sensitive to
+  load. The cause was not investigated further.
+- `test_a_dropped_session_is_resumed_without_losing_or_repeating` passed in the run above, but
+  fails at times because of the [known limitation](#known-limitation-the-last-words-of-a-live-call-can-be-lost).
+
+The real-Google results in this table come from earlier runs; they were **not repeated** for this
+merge.
 
 ## Security and privacy
 
