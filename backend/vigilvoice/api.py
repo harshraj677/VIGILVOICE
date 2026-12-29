@@ -77,6 +77,7 @@ def create_app(settings: Settings | None = None, queue: JobQueue | None = None,
             ApiCalls(app.state.sessions),
             queue or make_queue(cfg.redis_url, cfg.state_path), cfg.max_upload_bytes)
         app.state.rooms = rooms or LiveKitRooms(cfg)
+        app.state.hashing = asyncio.Semaphore(2)  # integrity checks at one time
         watchdog = asyncio.create_task(
             watch_live_calls(cfg, ApiLive(app.state.sessions), app.state.rooms))
         yield

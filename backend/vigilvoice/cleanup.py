@@ -9,8 +9,9 @@ Looks for:
   - worker folders (vigilvoice-work-*) in the temporary directory, left by a crash.
 Only files older than --grace-hours (default 24) are touched, so an upload or a
 worker still running is never disturbed. A call whose original is missing is
-reported, never changed. Each removal is audited. Runs as the worker role, which
-sees every prison's calls.
+reported, never changed. So is the recording of a live call that was never completed:
+it may be the only copy of that call. Each removal is audited. Runs as the worker
+role, which sees every prison's calls.
 """
 
 import argparse
@@ -46,6 +47,7 @@ class Found:
     orphans: list[Path] = field(default_factory=list)
     work_folders: list[Path] = field(default_factory=list)
     unexpected: list[Path] = field(default_factory=list)  # reported, never removed
+    unfinished: list[Path] = field(default_factory=list)  # live recordings: the same
     missing: list[str] = field(default_factory=list)  # call IDs; reported, never changed
 
     def removable(self) -> list[Path]:
@@ -66,6 +68,8 @@ async def survey(cfg: Settings, sessions: Sessions, grace_hours: float,
     async with transaction(sessions) as s:
         calls = [(str(i), str(k)) for i, k in await s.execute(
             select(Call.id, Call.audio_key).where(Call.audio_key.is_not(None)))]
+        unstored = {str(i) for i in await s.scalars(
+            select(Call.id).where(Call.source == "live", Call.audio_key.is_(None)))}
     keys = {key for _, key in calls}
     root = Path(os.path.abspath(cfg.audio_storage_path))
     originals = root / "originals"
@@ -75,6 +79,9 @@ async def survey(cfg: Settings, sessions: Sessions, grace_hours: float,
             if path.name.startswith(".") and path.name.endswith(".part"):
                 if old(path, cutoff):
                     found.partial_uploads.append(path)
+            elif path.name.endswith(".live") or path.name in unstored:
+                if old(path, cutoff):
+                    found.unfinished.append(path)
             elif not path.is_file() or not ORIGINAL.match(path.name):
                 found.unexpected.append(path)
             elif key not in keys and old(path, cutoff):
@@ -130,9 +137,11 @@ def report(found: Found) -> str:
     lines = [f"partial uploads: {len(found.partial_uploads)}",
              f"originals no call uses: {len(found.orphans)}",
              f"worker folders: {len(found.work_folders)}",
+             f"live recordings never completed (left alone): {len(found.unfinished)}",
              f"unexpected files (left alone): {len(found.unexpected)}",
              f"calls whose original is missing (left alone): {len(found.missing)}"]
     lines += [f"  missing: call {c}" for c in found.missing]
+    lines += [f"  never completed: {p.name}" for p in found.unfinished]
     lines += [f"  unexpected: {p.name}" for p in found.unexpected]
     return "\n".join(lines)
 

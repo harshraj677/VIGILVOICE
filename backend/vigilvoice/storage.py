@@ -36,9 +36,16 @@ class LocalAudioStore:
             raise ValueError("audio key leaves the storage folder")
         return path
 
-    def _check_space(self) -> None:
+    def _percent_used(self) -> float:
         usage = shutil.disk_usage(self.root)
-        percent = 100 * (usage.total - usage.free) / usage.total
+        return 100 * (usage.total - usage.free) / usage.total
+
+    def full(self) -> bool:
+        self.root.mkdir(parents=True, exist_ok=True)
+        return self._percent_used() >= self.stop_percent
+
+    def check_space(self) -> None:
+        percent = self._percent_used()
         if percent >= self.stop_percent:
             log.error("audio disk %.0f%% full, refusing new recordings", percent)
             raise ApiError(503, "Storage is full. New recordings cannot be saved.")
@@ -49,7 +56,7 @@ class LocalAudioStore:
         key = f"originals/{call_id}"
         final = self.path(key)
         final.parent.mkdir(parents=True, exist_ok=True)
-        self._check_space()
+        self.check_space()
         if final.exists():
             raise FileExistsError(key)
         temp = final.with_name(f".{uuid4().hex}.part")

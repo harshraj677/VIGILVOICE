@@ -1,8 +1,11 @@
-"""A recording's audio, and asking for a failed one to be transcribed again.
+"""A recording's audio, a check that it is unchanged, and transcribing it again.
 
-GET  /v1/recordings/{id}/audio      the original as uploaded; Range requests work,
-                                    so a browser <audio> element can seek. Each
-                                    request is audited before any byte is sent.
+GET  /v1/recordings/{id}/audio      the original as uploaded, or a live call's
+                                    recording; Range requests work, so a browser
+                                    <audio> element can seek. Each request is
+                                    audited before any byte is sent.
+GET  /v1/recordings/{id}/integrity  hash the stored file again and compare it with
+                                    the hash taken when it was saved.
 POST /v1/recordings/{id}/reprocess  supervisors only: queue a recording whose
                                     transcription failed. The worker makes the
                                     next transcript version; earlier ones stay.
@@ -14,6 +17,7 @@ simply not found.
 import asyncio
 import base64
 import logging
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -81,6 +85,43 @@ async def audio(call_id: UUID, request: Request,
         content_disposition_type="inline",
         headers={"Repr-Digest": f"sha-256=:{digest}:",  # the whole file, as stored
                  "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/integrity")
+async def integrity(call_id: UUID, request: Request,
+                    officer: Officer = Depends(require_reader)) -> dict[str, Any]:
+    """`intact: false` means the file is not the one that was saved, or is gone. It
+    does not say who changed it. The stored hash is also in the audit log."""
+    store = request.app.state.uploads.store
+    try:
+        async with transaction(request.app.state.sessions, officer.prison_id) as s:
+            call = await s.get(Call, call_id)
+            if call is None:
+                raise ApiError(404, NOT_FOUND)
+            key, stored = call.audio_key, call.audio_sha256
+        if key is None or stored is None:
+            raise ApiError(404, "This call has no recording.", code="no_audio")
+        found: str | None = None
+        async with request.app.state.hashing:  # large files: a few at a time
+            try:
+                found = await asyncio.to_thread(store.sha256, key)
+            except FileNotFoundError:
+                pass
+        problem = "missing" if found is None else None if found == stored else "changed"
+        if problem:
+            log.error("call %s: its recording is %s", call_id, problem)
+        async with transaction(request.app.state.sessions) as s:
+            await audit.append(s, officer.id, "recording_integrity_checked",
+                               f"call:{call_id}", {"intact": problem is None,
+                                                   "problem": problem, "sha256": found})
+    except ApiError:
+        raise
+    except Exception:
+        log.exception("integrity request failed")
+        raise unavailable() from None
+    return {"callId": str(call_id), "intact": problem is None, "problem": problem,
+            "storedSha256": stored, "computedSha256": found,
+            "checkedAt": datetime.now(UTC).isoformat()}
 
 
 @router.post("/reprocess", status_code=202)

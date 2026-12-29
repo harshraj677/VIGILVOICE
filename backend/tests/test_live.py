@@ -82,7 +82,7 @@ class FakeIngest:
 
     def __init__(self, live: Any) -> None:
         self.live, self.stop = live, asyncio.Event()
-        self.joined = False
+        self.joined = self.recording_failed = False
         self.quiet: dict[str, float] = {}
 
     def silent(self, present: set[str]) -> dict[str, float]:

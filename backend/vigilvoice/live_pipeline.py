@@ -171,11 +171,12 @@ class SidePipeline:
 
     # Audio side
 
-    def push(self, pcm: bytes, at_ms: int) -> None:
-        """Add one frame that arrived `at_ms` after capture started."""
+    def push(self, pcm: bytes, at_ms: int) -> int | None:
+        """Add one frame that arrived `at_ms` after capture started. Returns where it
+        begins on the clock the transcript uses, or None if it is not a valid frame."""
         if not pcm or len(pcm) % 2 or len(pcm) > MAX_FRAME_BYTES:
             self.invalid_frames += 1
-            return
+            return None
         arrived_start = max(at_ms - len(pcm) // BYTES_PER_MS, 0)
         if self.clock_ms is None:
             self.clock_ms = self._buffer_start = arrived_start
@@ -183,10 +184,12 @@ class SidePipeline:
             self._cut()
             self._queue.put_nowait((self.clock_ms, arrived_start, "audio_missing"))
             self.clock_ms = self._buffer_start = arrived_start
+        start = self.clock_ms
         self.clock_ms += len(pcm) // BYTES_PER_MS
         self._buffer += pcm
         if len(self._buffer) >= self.chunk_bytes:
             self._cut()
+        return start
 
     def _cut(self) -> None:
         if not self._buffer:

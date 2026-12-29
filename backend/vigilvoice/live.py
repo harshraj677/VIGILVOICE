@@ -109,8 +109,9 @@ async def finish_session(s: AsyncSession, live: LiveSession, reason: str, actor:
     gaps = list((await s.scalars(select(LiveEvent.payload).where(
         LiveEvent.call_id == live.call_id, LiveEvent.type == "transcript.gap")
         .order_by(LiveEvent.seq))).all())
-    monitored = bool(await s.scalar(select(Call.monitored).where(Call.id == live.call_id)))
-    failure = live.failure_code
+    monitored, audio = (await s.execute(select(Call.monitored, Call.audio_key).where(
+        Call.id == live.call_id))).one()
+    failure, recorded = live.failure_code, audio is not None
     lines = 0
     if run is not None:
         rows = list(await s.scalars(select(TranscriptSegment).where(
@@ -138,9 +139,11 @@ async def finish_session(s: AsyncSession, live: LiveSession, reason: str, actor:
 
     live.status, live.ended_at, live.end_reason = "ended", at, reason
     await s.flush()
-    await emit(s, live, "session.ended", reason=reason, callStatus=call_values["status"])
+    await emit(s, live, "session.ended", reason=reason, callStatus=call_values["status"],
+               recorded=recorded)
     await audit.append(s, actor, "live_session_ended", f"call:{live.call_id}",
-                       {"reason": reason, "segments": lines, "gaps": len(gaps)})
+                       {"reason": reason, "segments": lines, "gaps": len(gaps),
+                        "recorded": recorded})
 
 
 async def _lost_gaps(s: AsyncSession, live: LiveSession) -> None:
@@ -266,13 +269,15 @@ class ApiLive:
             return live, monitored
 
     async def detail(self, prison_id: str, call_id: UUID
-                     ) -> tuple[list[LiveParticipant], list[LiveTrack]]:
+                     ) -> tuple[list[LiveParticipant], list[LiveTrack], bool]:
+        """Who took part, their tracks, and whether a recording is stored."""
         async with transaction(self.sessions, prison_id) as s:
             people = list(await s.scalars(select(LiveParticipant).where(
                 LiveParticipant.call_id == call_id).order_by(LiveParticipant.side)))
             tracks = list(await s.scalars(select(LiveTrack).where(
                 LiveTrack.call_id == call_id).order_by(LiveTrack.id)))
-            return people, tracks
+            audio = await s.scalar(select(Call.audio_key).where(Call.id == call_id))
+            return people, tracks, audio is not None
 
     async def history(self, prison_id: str, limit: int, before: tuple[datetime, UUID] | None
                       ) -> list[tuple[LiveSession, bool]]:
@@ -444,6 +449,23 @@ class WorkerLive:
                 await _lost_gaps(s, live)
                 await s.execute(delete(LivePartial).where(LivePartial.call_id == call_id))
                 await finish_session(s, live, live.end_reason or "ended", SYSTEM)
+
+    async def store_recording(self, call_id: UUID, key: str, sha256: str,
+                              duration_ms: int, cut_short: bool) -> None:
+        """Once. The hash also goes into the audit chain, apart from the row it is in."""
+        async with transaction(self.sessions) as s:
+            await lock(s, 3, str(call_id))
+            live = await s.get(LiveSession, call_id)
+            stored = await s.scalar(
+                update(Call).where(Call.id == call_id, Call.audio_key.is_(None))
+                .values(audio_key=key, audio_sha256=sha256).returning(Call.id))
+            if live is None or stored is None:
+                return
+            if cut_short:
+                await emit(s, live, "session.error", code="recording_cut_short")
+            await audit.append(s, SYSTEM, "live_recording_stored", f"call:{call_id}",
+                               {"sha256": sha256, "durationMs": duration_ms,
+                                "cutShort": cut_short})
 
     async def error(self, call_id: UUID, code: str) -> None:
         async with transaction(self.sessions) as s:

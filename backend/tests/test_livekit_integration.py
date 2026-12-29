@@ -1,16 +1,18 @@
 """REAL LiveKit server, REAL WebRTC audio (synthetic tones), real PostgreSQL.
 
 Only the transcriber is FAKE: it measures the audio it is given, so the test can
-tell that each side's tone stayed on its own channel.
+tell that each side's tone stayed on its own channel. The recording is the real one.
 
 Skipped when LIVEKIT_URL is not set or the server is not running.
 """
 
 import asyncio
+import io
 import math
 import socket
 import statistics
 import struct
+import wave
 from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import urlsplit
@@ -189,6 +191,8 @@ def test_separate_audio_from_both_sides_reaches_the_pipeline(real: Settings,
 
         present = work(real, call)
         body = api.get(f"/v1/live-sessions/{sid}", headers=DEV).json()
+        audio = api.get(f"/v1/recordings/{sid}/audio", headers=DEV)
+        check = api.get(f"/v1/recordings/{sid}/integrity", headers=DEV).json()
 
     assert AGENT in present
     assert body["status"] == "ended"
@@ -206,6 +210,26 @@ def test_separate_audio_from_both_sides_reaches_the_pipeline(real: Settings,
         assert pitches and not [p for p in pitches if abs(p - other) < other * 0.15], (
             channel, pitches)
         assert abs(statistics.median(pitches) - hz) < hz * 0.15, (channel, pitches)
+
+    # So does the recording: the inmate left, the outside party right.
+    assert body["recorded"] is True and audio.status_code == 200 and check["intact"] is True
+    with wave.open(io.BytesIO(audio.content), "rb") as w:
+        assert (w.getnchannels(), w.getframerate(), w.getsampwidth()) == (2, RATE, 2)
+        both = struct.unpack(f"<{w.getnframes() * 2}h", w.readframes(w.getnframes()))
+    for channel, hz in (("inmate", 440), ("outside", 880)):
+        samples = both[0 if channel == "inmate" else 1::2]
+        heard = [p for i in range(0, len(samples), RATE // 2)
+                 if (p := pitch_of(samples[i:i + RATE // 2]))]
+        assert len(heard) >= 6 and all(abs(p - hz) < hz * 0.15 for p in heard), (channel, heard)
+        # A line's time is its place in the file: what was measured live is found there.
+        rows = query(db.owner, "SELECT text, start_time_ms, end_time_ms FROM transcript_segments "
+                     "WHERE channel = :c", c=channel)
+        for text, start, end in rows:
+            assert pitch_of(samples[start * RATE // 1000:end * RATE // 1000]) == int(text)
+    # While the inmate's device was gone, only that side is silent.
+    middle = (first["endedMs"] + second["startedMs"]) // 2 * RATE // 1000
+    assert not any(both[0::2][middle - 80:middle + 80])
+    assert any(both[1::2][middle - 80:middle + 80])
 
 
 def test_a_private_call_is_never_joined(real: Settings, db: Database) -> None:
@@ -236,6 +260,8 @@ def test_a_private_call_is_never_joined(real: Settings, db: Database) -> None:
         assert work(real, call) == {"inmate"}
     assert query(db.owner, "SELECT capture_started_at FROM live_sessions") == [(None,)]
     assert query(db.owner, "SELECT 1 FROM transcripts") == []
+    assert query(db.owner, "SELECT audio_key FROM calls") == [(None,)]
+    assert not list(real.audio_storage_path.glob("originals/*"))
 
 
 def monitored_call(api: TestClient, db: Database) -> tuple[str, dict[str, Any]]:
