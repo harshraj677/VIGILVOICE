@@ -2,6 +2,8 @@
 
 *Specification: Section 8.*
 
+> **What is built differs from this page.** The migrations in `backend/migrations/versions/` are the source. Two branches both continue from `0007`: read [the proposed order](../../backend/proposals/integration/README.md) before adding or running one.
+
 PostgreSQL 16, queried with `asyncpg`. Changes go through Alembic migrations, starting from this schema.
 
 ```mermaid

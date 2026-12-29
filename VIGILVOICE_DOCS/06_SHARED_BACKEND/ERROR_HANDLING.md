@@ -2,6 +2,8 @@
 
 *Specification: Sections 8 and 11.*
 
+> **Built, 29 December.** One set of handlers in `api.py` covers every route. A `422` list holds only `type`, `loc` and `msg`, never what was sent.
+
 ## Status codes
 
 | Code | Meaning | Dashboard response |

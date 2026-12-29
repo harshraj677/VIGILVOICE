@@ -118,11 +118,19 @@ The API is on `http://127.0.0.1:8000` (`/openapi.json` lists the endpoints). Sen
 header `x-dev-officer: TEST-001`. This development sign-in works only on your own
 machine and is **not authentication**.
 
-Workers, each in its own terminal:
+To check the settings, or to start the API, the workers and the built dashboard together
+(tried on macOS only):
 
 ```powershell
-.\.venv\Scripts\python -m vigilvoice.live_worker        # live calls
-.\.venv\Scripts\python -m vigilvoice.detection_worker   # needs DETECTION_ENABLED=true and GEMINI_API_KEY
+.\.venv\Scripts\python -m vigilvoice.check
+.\.venv\Scripts\python -m vigilvoice.dev        # Ctrl+C stops it
+```
+
+Or start the workers yourself, each in its own terminal:
+
+```powershell
+.\.venv\Scripts\python -m vigilvoice.worker live        # live calls
+.\.venv\Scripts\python -m vigilvoice.worker detection   # needs DETECTION_ENABLED=true and GEMINI_API_KEY
 ```
 
 Gemini is optional. If you use it, create **your own** key, use only synthetic or acted

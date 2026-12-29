@@ -76,6 +76,8 @@ async def _officer(request: HTTPConnection, denied: str) -> Officer:
         raise ApiError(503, "The service is unavailable. Try again.") from None
     if row is None:
         raise ApiError(401, "Sign in again")
-    if row.role not in ("monitor", "supervisor"):
+    officer = Officer(id=str(row.id), prison_id=row.prison_id, role=row.role)
+    request.state.officer = officer  # so that a refusal can be audited: see api.py
+    if officer.role not in ("monitor", "supervisor"):
         raise ApiError(403, denied)
-    return Officer(id=str(row.id), prison_id=row.prison_id, role=row.role)
+    return officer

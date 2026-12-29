@@ -30,7 +30,16 @@ ROLE_CHECK = """
     FROM pg_roles r WHERE r.rolname = current_user"""
 
 
+# A database that hangs must not hold requests for ever. The workers set no limit on a
+# statement, because they may wait for each other's locks.
+CONNECT_S, STATEMENT_S, POOL_S = 5.0, 30.0, 10.0
+
+
 class UnsafeRole(RuntimeError):
+    pass
+
+
+class OldSchema(RuntimeError):
     pass
 
 
@@ -56,10 +65,11 @@ def make_app_engine(url: str, role: str) -> AsyncEngine:
     if not url:
         raise RuntimeError("Database URL is not set. See backend/.env.example.")
     parts = make_url(url)
+    limits = {"timeout": CONNECT_S, "command_timeout": STATEMENT_S if role == API_ROLE else None}
 
     async def connect() -> Any:
         connection = await asyncpg.connect(**parts.translate_connect_args(username="user"),
-                                           **dict(parts.query))
+                                           **{**limits, **parts.query})
         try:
             await check_role(connection, role)
         except BaseException:
@@ -67,13 +77,27 @@ def make_app_engine(url: str, role: str) -> AsyncEngine:
             raise
         return connection
 
-    return create_async_engine(url, pool_pre_ping=True, async_creator=connect)
+    return create_async_engine(url, pool_pre_ping=True, pool_timeout=POOL_S,
+                               async_creator=connect)
 
 
 async def verify(engine: AsyncEngine) -> None:
-    """Open one connection now, so that start-up fails if it cannot be checked."""
-    async with engine.connect():
-        pass
+    """Open one connection now, so that start-up fails if it cannot be checked, and
+    compare the tables with this code. The version number alone is not enough: two
+    branches have used the same number for different changes."""
+    from .models import Base
+
+    needed = {(t.name, c.name) for t in Base.metadata.tables.values() for c in t.columns}
+    async with engine.connect() as c:
+        rows = await c.execute(text(  # the catalog shows columns the role may not read
+            "SELECT c.relname, a.attname FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid "
+            "WHERE c.relnamespace = to_regnamespace('public') AND a.attnum > 0 "
+            "AND NOT a.attisdropped"))
+        missing = needed - {(str(t), str(n)) for t, n in rows}
+    if missing:
+        names = ", ".join(sorted({t for t, _ in missing}))
+        raise OldSchema(f"The database does not match this version of VIGILVOICE ({names}). "
+                        "Run python -m vigilvoice.check.")
 
 
 def make_sessions(engine: AsyncEngine) -> Sessions:
