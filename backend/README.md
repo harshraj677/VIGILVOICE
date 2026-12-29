@@ -53,7 +53,7 @@ code 1. **On a free-tier key Google may use the audio: synthetic or acted audio 
 
 ## Sign in
 
-Real sign-in (migration 0008) needs a password, set by an operator:
+Real sign-in (migration 0009) needs a password, set by an operator:
 
 ```powershell
 .\.venv\Scripts\python -m vigilvoice.officers set-password TEST-001   # asks twice, not shown

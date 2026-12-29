@@ -105,7 +105,7 @@ class Call(Base):
     status: Mapped[str]
     failure_reason: Mapped[str | None]  # a short code, never content
     failed_at: Mapped[datetime | None]
-    reprocess_requested_at: Mapped[datetime | None]  # by a supervisor (migration 0009)
+    reprocess_requested_at: Mapped[datetime | None]  # by a supervisor (migration 0010)
     upload_key: Mapped[uuid.UUID | None]  # the client's Idempotency-Key
     request_hash: Mapped[str | None]
 

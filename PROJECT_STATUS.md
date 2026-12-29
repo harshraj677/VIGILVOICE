@@ -108,7 +108,7 @@ three passed in the two latest full runs.
 
 ## Security and privacy
 
-- **Officer sign-in exists** (passwords and session cookies, migration 0008) but has
+- **Officer sign-in exists** (passwords and session cookies, migration 0009) but has
   **no second factor** and no limit by network address. Devices (the calling app)
   still have no sign-in (G7). The `x-dev-officer` stand-in remains for development on
   one machine only, and is not authentication.

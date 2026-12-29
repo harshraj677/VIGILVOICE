@@ -29,9 +29,9 @@
 - [x] M1-17 Stopping the worker halfway and restarting it leaves no duplicate segments (`test_a_killed_worker_leaves_no_duplicates`)
 - [x] M1-18 One real request to Gemini with acted Kannada speech, as early as possible. *Done with **synthetic** (text-to-speech) Kannada, Hindi and English, and a 4.7-minute file in 2 parts: `tests/test_gemini_file_real.py`. Not yet with human speakers*
 
-Also built, outside the original list (29 Dec 2026): officer sign-in (migration 0008),
+Also built, outside the original list (29 Dec 2026): officer sign-in (migration 0009),
 `POST /v1/recordings/{id}/reprocess` for a failed transcription (supervisors, migration
-0009), and `python -m vigilvoice.cleanup` for files nothing uses.
+0010), and `python -m vigilvoice.cleanup` for files nothing uses.
 
 **Real results, synthetic speech, 29 Dec 2026** (word similarity to the script; one worker pass,
 conversion and storage included): English 0.985 (11.3 s audio, 5.7 s), Hindi 0.981

@@ -1,4 +1,4 @@
-"""Officer sign-in (migration 0008): passwords, sessions, lockout and origins.
+"""Officer sign-in (migration 0009): passwords, sessions, lockout and origins.
 
 The app runs with DEV_AUTH off, so only a real session lets a request in.
 """

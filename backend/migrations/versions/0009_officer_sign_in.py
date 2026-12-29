@@ -10,8 +10,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import TIMESTAMP, UUID
 
-revision = "0008"
-down_revision = "0007"
+revision = "0009"
+down_revision = "0007"  # 0008 is Module 4 (alerts), on its own branch: see CONTRIBUTING.md
 
 TIME = TIMESTAMP(timezone=True)
 API = "vigilvoice_api"

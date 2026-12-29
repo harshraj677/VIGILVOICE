@@ -51,13 +51,21 @@ row-level security, the audit log, database migrations, and the severity rules.
 
 ## Database migrations
 
-- Migrations live in `backend/migrations/versions/`, numbered `0001` to `0009` so far.
-  `0008` (officer sign-in) and `0009` (Module 1 reprocessing) are on
-  `feature/recorded-audio` until it is merged.
-- **Claim the next number with the team before writing one.** `PROPOSED`: `0010` is
-  reserved for Module 4 (alerts), which was offered `0008` before sign-in needed it.
-  Anyone else asks first. If two branches pick the same number, the second to merge
-  renumbers and sets its `down_revision` to the other.
+- Migrations live in `backend/migrations/versions/`. `0001` to `0007` are on `main`.
+
+  | Number | For | Branch |
+  |---|---|---|
+  | `0008` | Module 4, alerts and incidents | `feature/module-04-alerts` |
+  | `0009` | Officer sign-in | `feature/recorded-audio` |
+  | `0010` | Module 1, reprocessing | `feature/recorded-audio` |
+
+- **Claim the next number with the team before writing one**, by adding it here.
+- Both branches continue from `0007`, so the second to merge joins the chain: it sets
+  `down_revision` in its first migration to the last one already on `main` (`"0008"` in
+  `0009`, or `"0010"` in `0008`). `alembic heads` must then print one line.
+- `0009` and `0010` were pushed as `0008` and `0009` for a few hours on 29 December. If
+  you ran them on a local database then, correct its version once: `alembic stamp 0009`
+  if it says `0008`, or `alembic stamp 0010` if it says `0009`.
 - Never edit a migration that is already on `main`. Add a new one.
 - Each migration needs an upgrade, a downgrade (or a downgrade that refuses safely,
   as `0006` and `0007` do), and a test.

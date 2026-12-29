@@ -68,7 +68,7 @@ failures return `503` without saying what failed.
 
 ### Authentication (implemented: password sign-in, no second factor)
 
-Officer sign-in exists since migration 0008 (gap G7, partly closed):
+Officer sign-in exists since migration 0009 (gap G7, partly closed):
 
 | Method and path | Request | Response |
 |---|---|---|
