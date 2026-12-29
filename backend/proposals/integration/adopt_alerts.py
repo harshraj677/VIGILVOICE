@@ -1,9 +1,12 @@
-"""PROPOSED, NOT ADOPTED. Add alerts to a database that ran the recorded-audio branch alone.
+"""PROPOSED, NOT ADOPTED. Add alerts to a database that ran feature/recorded-audio or
+feature/live-audio alone.
 
-On that branch 0009 (officer sign-in) and 0010 (reprocessing) followed 0007. In the merged
-code 0008 (alerts) comes before them. Such a database says 0009 or 0010 but lacks alerts,
-so `alembic upgrade head` fails at 0011. This runs 0008 in one transaction and leaves the
-number as it is. It changes no existing row.
+On those branches 0009 (officer sign-in), 0010 (reprocessing) and 0011 (live recording)
+followed 0007. In the merged code 0008 (alerts) comes before them. Such a database says
+0009 to 0011 but lacks alerts. `alembic upgrade head` does not notice: it either fails at
+0012, or, where 0012 is not adopted, ends without an error and without alerts. The API
+then refuses to start. This runs 0008 in one transaction and leaves the number as it is.
+It changes no existing row.
 
 In the merged code this file belongs in backend/tools/:
 
@@ -44,8 +47,10 @@ def check(c: Connection) -> None:
     reprocess = bool(c.scalar(text(
         "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' "
         "AND table_name = 'calls' AND column_name = 'reprocess_requested_at'")))
+    recording = bool(c.scalar(text("SELECT to_regproc('public.calls_audio_guard') IS NOT NULL")))
     sign_in = has("officer_sessions")
-    if sign_in and version != (right := "0010" if reprocess else "0009"):
+    right = "0011" if recording else "0010" if reprocess else "0009"
+    if sign_in and version != right:
         raise Refused(f"This database says {version} but holds the migrations up to {right}: "
                       "it ran the old numbers. First: "
                       f"python -m alembic stamp {right}   (see CONTRIBUTING.md)")

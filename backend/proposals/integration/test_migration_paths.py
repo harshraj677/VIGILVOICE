@@ -22,7 +22,7 @@ from vigilvoice.db import (API_ROLE, WORKER_ROLE, OldSchema, make_app_engine, ma
 from vigilvoice.verify_audit import verify_chain
 
 sys.path.insert(0, str(ROOT / "tools"))
-from adopt_alerts import Refused, main  # noqa: E402
+from adopt_alerts import Refused, main  # type: ignore[import-not-found]  # noqa: E402
 
 
 @pytest.fixture
@@ -30,12 +30,13 @@ def base() -> Iterator[Database]:
     yield from make_database()
 
 
-def recorded_audio(db: Database, folder: Path) -> Config:
-    """The migrations as they are on the recorded-audio branch: 0009 follows 0007."""
+def without_alerts(db: Database, folder: Path) -> Config:
+    """The migrations as they are on feature/recorded-audio (to 0010) and feature/live-audio
+    (to 0011): 0009 follows 0007."""
     shutil.copytree(ROOT / "migrations", folder / "migrations")
     versions = folder / "migrations" / "versions"
-    for name in ("0008_alerts.py", "0011_dashboard_access.py"):
-        (versions / name).unlink()
+    for name in ("0008_alerts.py", "0012_dashboard_access.py"):  # 0012 may not be adopted
+        (versions / name).unlink(missing_ok=True)
     sign_in = versions / "0009_officer_sign_in.py"
     sign_in.write_text(sign_in.read_text("utf-8").replace(
         'down_revision = "0008"', 'down_revision = "0007"'), "utf-8")
@@ -121,7 +122,7 @@ def starts(db: Database) -> None:
     asyncio.run(go())
 
 
-@pytest.mark.parametrize("start", ["0007", "0008", "0009", "0010"])
+@pytest.mark.parametrize("start", ["0007", "0008", "0009", "0010", "0011"])
 def test_a_database_in_the_agreed_order_upgrades(base: Database, clean: list[str],
                                                  start: str, tmp_path: Path) -> None:
     """0007 is main, 0008 is Module 04, and the others are the merged code itself."""
@@ -136,11 +137,11 @@ def test_a_database_in_the_agreed_order_upgrades(base: Database, clean: list[str
     arrived(base, before, clean, tmp_path / "points")
 
 
-@pytest.mark.parametrize("old_numbers", [False, True])
-@pytest.mark.parametrize("start", ["0009", "0010"])
-def test_a_recorded_audio_database_is_adopted(base: Database, clean: list[str], start: str,
+@pytest.mark.parametrize("start,old_numbers", [
+    ("0009", False), ("0009", True), ("0010", False), ("0010", True), ("0011", False)])
+def test_a_database_without_alerts_is_adopted(base: Database, clean: list[str], start: str,
                                               old_numbers: bool, tmp_path: Path) -> None:
-    command.upgrade(recorded_audio(base, tmp_path), start)
+    command.upgrade(without_alerts(base, tmp_path), start)
     fill(base, alerts=False)
     sign_ins(base)
     before = rows(base)
@@ -161,16 +162,21 @@ def test_a_recorded_audio_database_is_adopted(base: Database, clean: list[str], 
         asyncio.run(main(base.owner, True))
 
 
-def test_without_adoption_the_missing_alerts_are_noticed(base: Database, tmp_path: Path) -> None:
-    command.upgrade(recorded_audio(base, tmp_path), "0010")
-    with pytest.raises(Exception, match="alerts. does not exist"):
+@pytest.mark.parametrize("start", ["0010", "0011"])
+def test_without_adoption_the_missing_alerts_are_noticed(base: Database, start: str,
+                                                         tmp_path: Path) -> None:
+    command.upgrade(without_alerts(base, tmp_path), start)
+    if list((ROOT / "migrations/versions").glob("0012_*.py")):
+        with pytest.raises(Exception, match="alerts. does not exist"):
+            command.upgrade(base.alembic(), "head")
+    else:  # Alembic reports success, so only the check at start notices
         command.upgrade(base.alembic(), "head")
     with pytest.raises(OldSchema, match="alert"):
         starts(base)
 
 
 def test_adoption_waits_until_the_services_are_stopped(base: Database, tmp_path: Path) -> None:
-    command.upgrade(recorded_audio(base, tmp_path), "0010")
+    command.upgrade(without_alerts(base, tmp_path), "0011")
 
     async def go() -> None:
         engine = make_app_engine(base.api, API_ROLE)

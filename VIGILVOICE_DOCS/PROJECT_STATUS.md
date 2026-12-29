@@ -2,7 +2,7 @@
 
 *As of 29 December 2026. Specification: Sections 1 and 13.*
 
-Parts of the backend for Modules 1, 2 and 3 are built, on the branch `feature/recorded-audio`. Nothing is committed yet. Live calls are transcribed by Gemini, tested on 29 December with **synthetic** English, Hindi and Kannada speech. Module 3 analyses transcripts into findings for a person to review, tested with the real model on 25 invented conversations. The dashboard is built ([report](05_MODULE_5_OFFICER_DASHBOARD/MODULE_05_FINAL_REPORT.md)), no app work exists here, and recordings are not sent to Gemini.
+Parts of the backend for Modules 1, 2 and 3 are built, on the branch `feature/recorded-audio`. Live calls are transcribed by Gemini, tested on 29 December with **synthetic** English, Hindi and Kannada speech. Module 3 analyses transcripts into findings for a person to review, tested with the real model on 25 invented conversations. The dashboard is built ([report](05_MODULE_5_OFFICER_DASHBOARD/MODULE_05_FINAL_REPORT.md)), two apps are built and were tested in a browser only ([report](07_MOBILE_APPLICATION/MODULE_07_FINAL_REPORT.md)), and recordings are not sent to Gemini on this branch.
 
 **The event runs on 29 and 30 December 2026, for 36 hours.**
 

@@ -61,6 +61,9 @@ def test_every_route_needs_an_officer(client: TestClient) -> None:
     for method, path in listed:
         for headers in ({}, {"x-dev-officer": "NOBODY"}, {"x-dev-officer": "OFF-A"}):
             answer = ask(client, method, path, headers)
+            if path.startswith("/v1/device/"):  # a party's room token, never an officer
+                assert answer.status_code == 401, path
+                continue
             assert (answer.status_code, answer.json()) == (401, {"detail": "Sign in again"}), path
 
 

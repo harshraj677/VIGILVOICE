@@ -37,6 +37,9 @@ compliance or readiness for production.
 > without the Module 02 fixes. The merged copy results and browser flows in section 10 are from before
 > that change.
 
+> **Later still:** the proposal was made again for `feature/live-audio`. The dashboard's migration is now
+> `0012`, because `0011` is the recording of a live call; read `0011` below as `0012`. Patch 3 is no longer needed.
+
 ### Audit of each part, on this branch
 
 | Class | Parts |

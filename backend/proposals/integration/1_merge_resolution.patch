@@ -1,3 +1,561 @@
+diff --git a/API_CONTRACTS.md b/API_CONTRACTS.md
+index 2a8f612..962ba23 100644
+--- a/API_CONTRACTS.md
++++ b/API_CONTRACTS.md
+@@ -33,6 +33,7 @@ first (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+ | Segment ID | `bigint` | **string** | `"1042"` | Sent as text so JavaScript keeps it exact |
+ | Detection ID | `uuid` | string | | Stable; Module 4 should keep it on each alert |
+ | Detection job ID | `bigint` | string | | |
++| Alert, incident ID | `uuid` | string | | |
+ | Event ID | `bigint` | **number** | `5812` | Ordered within the whole database; used to resume the event feed |
+ 
+ Times are ISO 8601 with a time zone (`2026-12-29T10:15:00.123456+00:00`). Positions in a
+@@ -63,6 +64,9 @@ Every refusal is JSON:
+ { "detail": "This finding has already been reviewed.", "code": "already_reviewed" }
+ ```
+ 
++`GET /v1/ready` needs no sign-in: `200 { "ready": true }`, or `503`. A `422` for invalid
++fields holds a list of `{ type, loc, msg }` instead, without the values sent.
++
+ `code` appears where a client may need to tell cases apart. Database or provider
+ failures return `503` without saying what failed.
+ 
+@@ -215,6 +219,157 @@ It never changes a reviewed detection.
+ `{ segmentId, quote, channel, startMs, endMs, language, timing: "provider|estimated" }`.
+ Every quote has been checked to occur, as whole words, in the stored line it cites.
+ 
++### Module 4: alerts and incidents
++
++Every endpoint needs a `monitor` or `supervisor` (see [Authentication](#authentication-implemented-as-a-stand-in)),
++and answers only about that officer's prison. Something in another prison gives the
++same `404` as something that does not exist. Reads, changes and refusals (`403`,
++`404`) are written to the audit log. Bodies are JSON; unknown fields are refused.
++Notes and reasons are 3 to 2000 characters.
++
++| Method and path | Request | Response |
++|---|---|---|
++| `GET /v1/alerts` | Filters below | `{ notice, alerts: [alert], nextCursor }` |
++| `GET /v1/alerts/assignees` | | `{ officers: [{ officerId, name, role }] }`: who an alert here can go to |
++| `POST /v1/alerts/process-detections` | `{ detectionIds?: [uuid], up to 200 }` | `{ created: [alertId], skipped }`. For findings older than Module 4: new findings get an alert by themselves. Safe to repeat. Without IDs, takes up to 200 findings at a time |
++| `GET /v1/alerts/{alertId}` | | Alert plus `finding` (the whole detection object, or `null`), `transcriptId`, `evidence: [{ segmentId, channel, startMs, endMs }]`, `incidentIds` |
++| `GET /v1/alerts/{alertId}/evidence?context=0..10` | | `{ notice, alertId, callId, detectionId, evidence, context }`, in Module 3's shapes. **Opening it is recorded, and required before a decision** |
++| `GET /v1/alerts/{alertId}/history` | | `{ alertId, history: [entry] }`, oldest first |
++| `POST /v1/alerts/{alertId}/acknowledge` | | Alert. Assigns it to the officer if nobody has it |
++| `POST /v1/alerts/{alertId}/assign` | `{ officerId, note? }` | Alert |
++| `POST /v1/alerts/{alertId}/start-review` | | Alert |
++| `POST /v1/alerts/{alertId}/notes` | `{ note }` | Alert |
++| `POST /v1/alerts/{alertId}/escalate` | `{ reason }` | Alert |
++| `POST /v1/alerts/{alertId}/resolve` | `{ assessment: "confirmed" \| "unclear", reason }` | Alert |
++| `POST /v1/alerts/{alertId}/dismiss` | `{ reason }` | Alert, with assessment `false_alarm` |
++| `POST /v1/live-sessions/{callId}/help` | `{ eventId: uuid }` | `201` alert; `200` if this event already raised it. **Development stand-in**, see below |
++| `POST /v1/incidents` | `{ title, description, alertIds: [1 to 50], category?, severity?, assignedTo? }` | `201` incident detail |
++| `GET /v1/incidents` | Filters below | `{ incidents: [incident], nextCursor }`, newest first |
++| `GET /v1/incidents/{incidentId}` | | Incident plus `notice`, `alerts: [alert]`, `callIds`, `evidence: [{ detectionId, segmentId, channel, startMs, endMs }]` |
++| `GET /v1/incidents/{incidentId}/history` | | `{ incidentId, history: [entry] }` |
++| `POST /v1/incidents/{incidentId}/update` | Any of `{ title, description, category, severity }` | Incident detail |
++| `POST /v1/incidents/{incidentId}/alerts` | `{ alertIds: [1 to 50] }` | Incident detail. Linking twice changes nothing |
++| `POST /v1/incidents/{incidentId}/assign` | `{ officerId, note? }` | Incident detail |
++| `POST /v1/incidents/{incidentId}/notes` | `{ note }` | Incident detail; the note is in the history |
++| `POST /v1/incidents/{incidentId}/status` | `{ status: "in_progress" \| "resolved" \| "closed", reason? }` | Incident detail |
++
++**Filters and pages.** Alerts: `severity` and `status` (repeat for several), `category`,
++`source`, `callId`, `detectionId`, `assignedTo` (an officer ID, `me` or `none`),
++`prisonId` (only the officer's own; any other gives `403 other_prison`), `limit` (1 to
++200, default 50), `sort=newest` (default) or `urgent` (most severe, then newest).
++Incidents: `severity`, `status`, `category`, `alertId`, `assignedTo` (ID or `me`),
++`prisonId`, `limit`. Send `nextCursor` back as `cursor`, URL-encoded, with the same
++filters and sort.
++
++**The alert object:**
++
++```json
++{
++  "alertId": "uuid", "prisonId": "prison-a", "callId": "uuid",
++  "source": "ai", "detectionId": "uuid",
++  "category": "threat", "severity": "high", "startMs": 4000, "endMs": 7500,
++  "sourceAt": "…", "status": "resolved", "requiresHumanReview": false,
++  "assignedTo": "officer uuid or null", "assignedAt": "…", "acknowledgedAt": "…",
++  "reviewStartedAt": "…", "escalatedAt": null,
++  "closure": { "assessment": "confirmed", "reason": "…", "closedBy": "officer uuid", "closedAt": "…" },
++  "createdAt": "…", "updatedAt": "…"
++}
++```
++
++`closure` is `null` until the alert is closed. `sourceAt` is when the finding was stored
++or help was asked for; `startMs` is the place in the call. `category` is a detection
++category or `help_request`. `source` is `ai` or `help_button`; a help alert has no
++`detectionId`, `startMs`, `endMs` or `finding`. `confirmed` means an officer agrees the
++passage needs attention. **It is not a finding of guilt.**
++
++**The incident object:**
++
++```json
++{
++  "incidentId": "uuid", "prisonId": "prison-a", "title": "…", "description": "…",
++  "category": "threat", "severity": "high", "status": "open",
++  "assignedTo": "officer uuid", "createdBy": "officer uuid",
++  "closureReason": null, "resolvedAt": null, "closedAt": null,
++  "createdAt": "…", "updatedAt": "…"
++}
++```
++
++`category` may also be `help_request` or `other`. Left out, category and severity come from the most
++severe alert. An officer may change an incident's severity; an alert's always follows
++the rules in Module 3.
++
++**A history entry:**
++`{ historyId, action, actor, officerId, fromStatus, toStatus, note, detail, at }`.
++`officerId` is `null` when the system acted. Assignments are the entries with action
++`assigned`, with `detail.assignedFrom` and `detail.assignedTo`.
++
++**Alert lifecycle.** The database refuses any other change.
++
++| From | To | Who |
++|---|---|---|
++| `open` | `acknowledged` | Any officer, or only the assigned one if it has one |
++| `acknowledged` | `under_review` | The assigned officer |
++| `open`, `acknowledged`, `under_review` | `escalated` | The assigned officer, or a supervisor |
++| `escalated` | `under_review` | A supervisor, who then has the alert |
++| `under_review` | `resolved`, `dismissed` | The assigned officer, after opening the evidence |
++| `escalated` | `resolved`, `dismissed` | A supervisor, after opening the evidence |
++
++`resolved` and `dismissed` are final. There is no reopening (G4).
++
++**Incident lifecycle.** `open` → `in_progress` → `resolved` → `closed`. `open` and
++`in_progress` can also go straight to `resolved` or `closed`. A supervisor can take
++`resolved` back to `in_progress`. `closed` is final. `resolved`, `closed` and reopening
++need a `reason`.
++
++**Who may do what:**
++
++| Action | Monitor | Supervisor |
++|---|---|---|
++| Read alerts and incidents | Yes | Yes |
++| Assign an alert | To themselves, if nobody has it | To any active monitor or supervisor here. An escalated one only to a supervisor |
++| Add notes to an alert | Their own | Any |
++| Open an incident | Yes, for themselves | Yes, for anyone here |
++| Change, link, note, start or resolve an incident | Their own | Any |
++| Assign, close or reopen an incident | No | Yes |
++
++**Refusals** use the shape in [Errors](#errors):
++
++```json
++{ "detail": "This alert is open. Refresh and try again.", "code": "invalid_transition" }
++```
++
++| Status | `code` |
++|---|---|
++| `403` | `not_assigned`, `needs_supervisor`, `other_prison` |
++| `409` | `invalid_transition`, `alert_closed`, `incident_closed`, `already_assigned`, `alert_not_acknowledged`, `alert_dismissed`, `event_reused`, `call_ended` |
++| `422` | `evidence_not_reviewed`, `unknown_officer`, `needs_supervisor`, `unknown_alert`, `reason_required`, `too_many_alerts`; or FastAPI's list of invalid fields, without a `code` |
++
++`401` (not signed in), `404` and `503` have no `code`.
++
++**Example:**
++
++```text
++POST /v1/alerts/3f2a…/dismiss
++x-dev-officer: TEST-001
++{ "reason": "A figure of speech; the next line is a joke." }
++
++200 { "alertId": "3f2a…", "status": "dismissed", "closure": { "assessment": "false_alarm", … }, … }
++```
++
++**How it fits Module 3.** The detection worker raises the alert in the transaction that
++stores the finding, so there is one alert per finding. While the alert is not closed, it follows the
++finding if a later window raises the severity. Closing an alert as `confirmed` or
++`false_alarm` also records Module 3's own review (`concern` or `no_concern`) unless
++someone already did. `unclear` does not, because Module 3 has no such outcome: the
++finding stays `pending_review`. `POST /v1/detections/{id}/review` still works and does
++**not** close the alert. The dashboard should use the alert endpoints.
++
++**Help requests.** Implemented for the backend only. **No calling app exists.** When it
++does, it should send one `eventId` per press and repeat it on retry. The alert is
++`critical`, is marked `help_button`, and says only that help was asked for, also on a
++private call. Until devices can sign in (G7) a development officer stands in for the
++device, and the endpoint gives `503` outside development.
++
+ ---
+ 
+ ## 3. WebSocket events (implemented)
+@@ -230,7 +385,8 @@ WS /v1/live/events?after=<eventId>
+    also when a proxy ends TLS). Refusals close with `1008`.
+    After `WS_MAX_MINUTES` the server closes with `4001`: get a new ticket.
+ 
+-Every stored event has `type`, `eventId`, `callId` and `at`, plus the fields below.
++Every stored event has `type`, `eventId` and `at`, plus the fields below. All but
++incident events have `callId`.
+ Events of other prisons are never sent. Reconnect with `?after=<last eventId>` to
+ receive what was missed.
+ 
+@@ -245,53 +401,57 @@ receive what was missed.
+ | `transcript.final` | `segmentId`, `channel`, `startMs`, `endMs`; on the WebSocket also `text`, `language` | Yes |
+ | `transcript.gap` | `channel`, `startMs`, `endMs`, `reason` | Yes |
+ | `transcript.partial` | `callId`, `channel`, `startMs`, `text`. No `eventId`; may still change | No |
++| `alert.created` | The alert fields below | Yes |
++| `alert.assigned`, `alert.acknowledged`, `alert.escalated` | `change` and the alert fields | Yes |
++| `alert.updated` | `change`: `review_started`, `resolved`, `dismissed` or `severity_raised`; and the alert fields | Yes |
++| `incident.created`, `incident.status_changed` | `change` and the incident fields below | Yes |
++| `incident.updated` | `change`: `updated`, `alert_linked` or `assigned`; and the incident fields | Yes |
+ | `ping` | | After 10 s of quiet |
+ 
++Alert fields: `alertId`, `callId`, `detectionId`, `source`, `category`, `severity`,
++`startMs`, `status`, `assignedTo`. Incident fields: `incidentId`, `category`, `severity`,
++`status`, `assignedTo`. They never carry names, notes, reasons, titles or transcript
++words. Notes send no event. Alert and incident events are not in
++`GET /v1/live-sessions/{callId}/events`.
++
++```json
++{ "type": "alert.created", "eventId": 5813, "at": "…", "alertId": "uuid", "callId": "uuid",
++  "detectionId": "uuid", "source": "ai", "category": "threat", "severity": "high",
++  "startMs": 4000, "status": "open", "assignedTo": null }
++```
++
+ Clients must ignore types they do not know.
+ 
+ **Differences from the specification's page** (`WEBSOCKET_CONTRACTS.md`): the path is
+ `/v1/live/events`, not `/v1/events`; sign-in is a one-use ticket, not a cookie; events
+ come from PostgreSQL, not Redis Streams; `transcript.final` is the specification's
+ `segment.final`, `transcript.partial` its `caption.interim`, and `transcript.gap` its
+-`call.gap`. **`alert.created`, `alert.updated` and `system.health` are not sent yet.**
++`call.gap`. **`system.health` is not sent yet.**
+ 
+ ---
+ 
+ ## 4. Planned contracts (not built)
+ 
+-### Module 4: alerts (consumes detections)
+-
+-`PROPOSED`, from the specification's alert schema, adapted to the detection data that
+-exists:
+-
+-- An alert is created **from a detection**, by the Module 4 code, never by the model.
+-  Keep `detectionId` on the alert so evidence and review history stay linked.
+-- `alertId`: `uuid`.
+-- `severity`: the four values above, copied from the detection.
+-- `state`: `new`, `acknowledged`, `in_review`, `escalated`, `closed` (specification).
+-- `outcome` when closed: `confirmed`, `false_alarm`, `unclear` (specification).
+-- Events, sent on `/v1/live/events` with an `eventId`:
+-  - `alert.created { alertId, detectionId, callId, category, severity, startMs }`
+-  - `alert.updated { alertId, state, assignedTo }`
+-- Endpoints (specification): `GET /v1/alerts`, `POST /v1/alerts/{id}/acknowledge`,
+-  `/playback`, `/close`, `/escalate`.
+-- Open decisions before building: G3 (automatic actions have no officer), G4
+-  (reopening), G5 (play before acknowledging), G6 (help-button alerts), G9 (blind
+-  samples and invalid output), G17 (who is on duty), G21 (reliable events). See
+-  `VIGILVOICE_DOCS/PROJECT_STATUS.md`.
+-- **To decide:** whether `POST /v1/detections/{id}/review` stays once alerts exist,
+-  or the alert workflow replaces it.
+-
+-### Incidents
+-
+-The specification has **no separate incident entity**: an alert's lifecycle
+-(`VIGILVOICE_DOCS/04_MODULE_4_ALERT_INCIDENT/INCIDENT_LIFECYCLE.md`) is the incident.
+-An `incidentId` should not be introduced without a team decision.
++### Module 4: what is left
++
++Alerts and incidents are [implemented](#module-4-alerts-and-incidents). They follow the
++Module 4 brief, which differs from the specification. **The team should confirm these:**
++
++| Specification | Built |
++|---|---|
++| States `new`, `in_review`, `closed` | `open`, `under_review`, and `resolved` or `dismissed` |
++| No separate incident: an alert is the incident | An incident entity that groups alerts |
++| Play the audio before closing | Open the transcript evidence before closing. Audio playback does not exist (M1-12) |
++| Escalates by itself when nobody acknowledges in time | **Not built.** Needs the team's answer on who is on duty (G17) |
++| Reopen a closed alert | **Not built** (G4). An incident can be reopened before it is closed |
++
++Also not built: blind samples and windows whose AI output was invalid (G9).
+ 
+ ### Module 5: dashboard (displays)
+ 
+-The dashboard reads the endpoints and events above. It does not exist yet. Planned
+-endpoints in the specification and not built:
++The dashboard is built. Its own endpoints are under `/v1/dashboard`: see
++[its report](VIGILVOICE_DOCS/05_MODULE_5_OFFICER_DASHBOARD/MODULE_05_FINAL_REPORT.md#endpoints).
++These endpoints of the specification have other paths there, or are not built:
+ `GET /v1/dashboard/summary`, `GET /v1/calls?status=live`,
+ `GET /v1/search`, `GET /v1/reports`, `GET /v1/audit`, `/v1/admin/*`.
+ 
+diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
+index 5bf9902..b7ebfb5 100644
+--- a/ARCHITECTURE.md
++++ b/ARCHITECTURE.md
+@@ -8,9 +8,9 @@ specification's full design is in
+ 
+ | Component | Purpose | State |
+ |---|---|---|
+-| **Calling app** | A prisoner calls an approved contact from a fixed device owned by the department | Not built. A browser page (`/call`) stands in for it, with a link the officer hands out |
+-| **Backend** | FastAPI API, background workers, PostgreSQL, LiveKit, Gemini | Partly built: Modules 1 to 3 |
+-| **Officer dashboard** | Next.js screens for live calls, transcripts, alerts and reports | Not built |
++| **Calling app** | A prisoner calls an approved contact from a fixed device owned by the department | Built in `mobile/`, tested in a browser only; the backend has no device sign-in. A browser page (`/call`) also connects two sides, with a link the officer hands out |
++| **Backend** | FastAPI API, background workers, PostgreSQL, LiveKit, Gemini | Partly built: Modules 1 to 6 |
++| **Officer dashboard** | Next.js screens for live calls, transcripts, alerts and reports | Built in `dashboard/` |
+ 
+ ## Built today
+ 
+@@ -37,7 +37,7 @@ specification's full design is in
+                Gemini (gemini-3.5-flash-lite, JSON schema) ---> checked findings
+                       |
+                       v
+-   detections + detection_evidence (pending_review)  ---->  REST API + WebSocket
++   detections + detection_evidence + one alert each   ---->  REST API + WebSocket
+                                                               (/v1/..., /v1/live/events)
+                                                                        |
+                                                         officer dashboard (not built)
+@@ -48,9 +48,9 @@ specification's full design is in
+ | Process | Command (from `backend/`) | Does |
+ |---|---|---|
+ | API | `python -m vigilvoice.serve` | REST, WebSocket and the call page `/call` on `127.0.0.1:8000` |
+-| Upload worker | `python -m vigilvoice.upload_worker` | Checks, converts and transcribes uploaded recordings |
+-| Live worker | `python -m vigilvoice.live_worker` | Joins live rooms, captures and records each side, transcribes with Gemini, records gaps, sends heartbeats |
+-| Detection worker | `python -m vigilvoice.detection_worker` | Analyses transcripts of monitored calls into findings for review |
++| Upload worker | `python -m vigilvoice.worker upload` | Checks, converts and transcribes uploaded recordings |
++| Live worker | `python -m vigilvoice.worker live` | Joins live rooms, captures and records each side, transcribes with Gemini, records gaps, sends heartbeats |
++| Detection worker | `python -m vigilvoice.worker detection` | Analyses transcripts of monitored calls into findings for review, and raises an alert for each |
+ 
+ The live and detection workers coordinate through PostgreSQL: leases on job rows,
+ `FOR UPDATE SKIP LOCKED`, and heartbeats in `live_workers`. Upload jobs use a file
+@@ -59,7 +59,7 @@ real server.
+ 
+ ### Database
+ 
+-Migrations in `backend/migrations/versions/`. `0008` (alerts) is on Module 4's branch:
++Migrations `0001` to `0011`, in `backend/migrations/versions/`:
+ 
+ | Migration | Adds |
+ |---|---|
+@@ -70,6 +70,7 @@ Migrations in `backend/migrations/versions/`. `0008` (alerts) is on Module 4's b
+ | `0005` | `live_workers` (heartbeats), `live_partials` and `ws_tickets` behind row-level security |
+ | `0006` | `transcription_streams`; provider sessions refused for calls that may not be transcribed |
+ | `0007` | `detection_jobs`, `detections`, `detection_evidence`; jobs only for monitored calls |
++| `0008` | `alerts`, `alert_history`, `incidents`, `incident_alerts`, `incident_history`; alert and incident events in `live_events` |
+ | `0009` | `officer_credentials` (scrypt hashes, lockout) and `officer_sessions` (token hashes); the API cannot set a password |
+ | `0010` | `calls.reprocess_requested_at`: a supervisor's request to transcribe a failed recording again |
+ | `0011` | The live worker may store a call's recording and its SHA-256, once; nobody can change them |
+@@ -91,11 +92,14 @@ Two database roles: `vigilvoice_api` (sees only the signed-in officer's prison)
+ - Each read of transcript content is written to the audit log in the same
+   transaction.
+ 
++- **Officers decide about alerts.** The worker can raise an alert and follow its finding;
++  its database role cannot assign, review or close one. No code opens an incident by
++  itself.
++
+ ## Planned parts
+ 
+ | Part | Attaches to |
+ |---|---|
+-| Module 4: alerts and incidents | Reads `detections`; adds alert tables and events on `/v1/live/events`. See [API_CONTRACTS.md](API_CONTRACTS.md#4-planned-contracts-not-built) |
+ | Module 5: dashboard | Reads the REST endpoints and WebSocket events |
+ | Calling app | Joins the LiveKit room as the browser page does (needs device sign-in, G7) |
+ | Phone line | A SIP trunk joins the outside party's phone to the room. Blocked: [what it needs](backend/docs/LIVE_MONITORING.md#the-phone-line-sip-not-built-and-what-it-needs) |
+diff --git a/CONTRIBUTING.md b/CONTRIBUTING.md
+index 0218cbb..823d530 100644
+--- a/CONTRIBUTING.md
++++ b/CONTRIBUTING.md
+@@ -59,17 +59,18 @@ row-level security, the audit log, database migrations, and the severity rules.
+   | `0009` | Officer sign-in | `feature/recorded-audio` |
+   | `0010` | Module 1, reprocessing | `feature/recorded-audio` |
+   | `0011` | Module 2, the recording of a live call | `feature/live-audio` |
++  | `0012` | Proposed, not approved: dashboard audit viewer and closing accounts | `backend/proposals/` |
+ 
+ - **Claim the next number with the team before writing one**, by adding it here.
+-- `0008` and `0009` both continue from `0007`, so the second to merge joins the chain: it sets
+-  `down_revision` in its first migration to the last one already on `main` (`"0008"` in
+-  `0009`, or `"0011"` in `0008`). `alembic heads` must then print one line.
++- `0008` and `0009` were written side by side. In the merged code `0009` follows `0008`, so
++  `alembic heads` prints one line. A database that ran `feature/recorded-audio` or
++  `feature/live-audio` alone lacks alerts: see `backend/proposals/integration/README.md`.
+ - `0009` and `0010` were pushed as `0008` and `0009` for a few hours on 29 December. If
+   you ran them on a local database then, correct its version once: `alembic stamp 0009`
+   if it says `0008`, or `alembic stamp 0010` if it says `0009`.
+ - Never edit a migration that is already on `main`. Add a new one.
+ - Each migration needs an upgrade, a downgrade (or a downgrade that refuses safely,
+-  as `0006` and `0007` do), and a test.
++  as `0006` to `0008` do), and a test.
+ - Give new tables row-level security by `prison_id`, and grant the API and worker
+   roles only what they need.
+ 
+diff --git a/PROJECT_STATUS.md b/PROJECT_STATUS.md
+index a7f0c9f..3e80453 100644
+--- a/PROJECT_STATUS.md
++++ b/PROJECT_STATUS.md
+@@ -59,13 +59,13 @@ T6 have not been run as written.
+ 
+ | Built and tested | Remaining |
+ |---|---|
+-| Detection worker with PostgreSQL job leases, live windows (last 40 lines) and whole-call analysis | `alert.created` and the alert workflow (Module 4) |
++| Detection worker with PostgreSQL job leases, live windows (last 40 lines) and whole-call analysis | |
+ | Gemini `gemini-3.5-flash-lite` with a strict JSON schema; every reply validated with Pydantic | A warning when rejected quotes rise (M3-09) |
+ | Seven categories: threat, abuse, coercion, planned violence, escape, prohibited activity, distress | Scripted and recorded test calls with consenting speakers (M3-10, M3-11, M3-13) |
+ | **Evidence validation**: each quote must occur, as whole words, in the line it cites (Kannada, Hindi, English) | Expected times in the test set (M3-14) |
+ | **Severity** low, medium, high, critical from fixed rules; capped at medium when uncertain or words are missing (except distress) | Ten unbroken repeats of the demo pair (M3-18) |
+ | Migration `0007`: jobs only for monitored calls (database trigger), **row-level security by prison**, column-level grants | The real model on live windows during a call |
+-| **Officer review**: once per finding, own prison only, audited; it starts nothing | Decision on whether review moves into Module 4 alerts |
++| **Officer review**: once per finding, own prison only, audited; it starts nothing | The team to confirm: closing an alert also records this review |
+ 
+ **Synthetic evaluation, not real-world accuracy:** 25 invented, typed conversations
+ (15 concerning, 9 harmless, 1 with missing words). First run: 24 of 25 matched their
+@@ -81,13 +81,35 @@ a Hindi-English threat to a witness's family that the model called coercion. Res
+ Migration `0007` was reviewed, and applied to the original developer's development
+ database after a verified backup. It changed no existing rows.
+ 
+-## Modules 04 and 05, calling app
++## Module 04: alerts and incidents
++
++| Built and tested | Remaining |
++|---|---|
++| **One alert for each new finding**, in the transaction that stores it; a repeat never makes a second | A run with real Gemini findings: tests use the real worker with a fake model |
++| Lifecycle `open`, `acknowledged`, `under_review`, `escalated`, `resolved`, `dismissed`, enforced by the API and by a database trigger | Escalation by itself when nobody acknowledges in time (M4-05, G17) |
++| Assignment, notes, evidence that must be opened before deciding, full history | Playing the audio before closing: there is no playback (M1-12) |
++| Incidents from one or more alerts: details, assignment, notes, status, history | Reopening an alert (G4) |
++| Eight alert and incident events on the existing WebSocket feed, by prison, without words or notes | A dashboard to show them (Module 5) |
++| Help-request endpoint, marked apart from AI findings | A calling app to press the button, and device sign-in (G7) |
++| Migration `0008`: row-level security by prison, column-level grants, nothing can be deleted by the app roles; refused access is audited (G12, Module 4 only) | Real officer sign-in (G7). **Not production security** |
++
++It follows the Module 4 brief, which differs from the specification in state names and in
++having incidents. The differences for the team to confirm are in
++[API_CONTRACTS.md](API_CONTRACTS.md#module-4-what-is-left).
++
++Changes outside Module 4: the detection worker raises alerts and starts a new finding
++once an alert on the old one is closed; `live_events.call_id` may be null; and the live worker
++takes the event lock before the audit lock when it starts a transcript, as the rest of the code does, to
++avoid a deadlock.
++
++## Module 05, calling app
+ 
+ Not started. Planned interfaces: [API_CONTRACTS.md](API_CONTRACTS.md#4-planned-contracts-not-built).
+ 
+ ## Test status
+ 
+-29 December 2026, on the original developer's laptop, on `feature/live-audio`.
++**The merged code has its own results in the pull request.** The table below is for
++`feature/live-audio` alone, 29 December 2026, on the original developer's laptop.
+ 
+ | Kind of test | Result |
+ |---|---|
+diff --git a/README.md b/README.md
+index 60672f2..e28acf4 100644
+--- a/README.md
++++ b/README.md
+@@ -49,7 +49,7 @@ be missed, while most calls are ordinary family conversations.
+ | 1. Recorded audio analysis | Upload, checks, conversion, transcript storage and reading | Built and tested with synthetic audio: Gemini transcription, playback, reprocessing. **Not complete**: no search or encryption |
+ | 2. Live monitoring and transcription | LiveKit calls, each side captured separately, Gemini live transcription, events | Calls between two browsers, live transcript and two-channel recording, tested with synthetic speech. **Not complete**: no phone line, no spoken notice |
+ | 3. AI threat detection | Analysis of transcripts into evidence-backed findings for review | Backend built and tested on invented text. Not real-world accuracy |
+-| 4. Alerts and incidents | Alert queue, acknowledge, escalate, close | Not started |
++| 4. Alerts and incidents | Alert queue, assignment, review, escalation, incidents | Backend built and tested with a fake model. No timed escalation; no real sign-in |
+ | 5. Officer dashboard | Screens, reports, analytics | Not started |
+ 
+ Details: [PROJECT_STATUS.md](PROJECT_STATUS.md).
+diff --git a/TEAM_SETUP.md b/TEAM_SETUP.md
+index e95bdbc..1ce48d9 100644
+--- a/TEAM_SETUP.md
++++ b/TEAM_SETUP.md
+@@ -120,11 +120,19 @@ machine and is **not authentication**.
+ Live calls can be made in the browser at `http://127.0.0.1:8000/call`, after
+ `.\.venv\Scripts\python -m vigilvoice.officers set-password TEST-001`.
+ 
+-Workers, each in its own terminal:
++To check the settings, or to start the API, the workers and the built dashboard together
++(tried on macOS only):
+ 
+ ```powershell
+-.\.venv\Scripts\python -m vigilvoice.live_worker        # live calls
+-.\.venv\Scripts\python -m vigilvoice.detection_worker   # needs DETECTION_ENABLED=true and GEMINI_API_KEY
++.\.venv\Scripts\python -m vigilvoice.check
++.\.venv\Scripts\python -m vigilvoice.dev        # Ctrl+C stops it
++```
++
++Or start the workers yourself, each in its own terminal:
++
++```powershell
++.\.venv\Scripts\python -m vigilvoice.worker live        # live calls
++.\.venv\Scripts\python -m vigilvoice.worker detection   # needs DETECTION_ENABLED=true and GEMINI_API_KEY
+ ```
+ 
+ Gemini is optional. If you use it, create **your own** key, use only synthetic or acted
+@@ -140,7 +148,7 @@ Worked examples (upload, live call, detections): [backend/README.md](backend/REA
+ |---|---|---|
+ | Module 2: live calls | `feature/live-audio` | [Task list](VIGILVOICE_DOCS/02_MODULE_2_LIVE_MONITORING/DEVELOPMENT_TASKS.md), [design](backend/docs/LIVE_MONITORING.md) |
+ | Module 3: detection | `feature/module-03-ai-detection` | [Task list](VIGILVOICE_DOCS/03_MODULE_3_AI_DETECTION/DEVELOPMENT_TASKS.md), [design](backend/docs/THREAT_DETECTION.md) |
+-| Module 4: alerts and incidents | `feature/module-04-alerts` | [Task list](VIGILVOICE_DOCS/04_MODULE_4_ALERT_INCIDENT/DEVELOPMENT_TASKS.md), [planned contracts](API_CONTRACTS.md#4-planned-contracts-not-built) |
++| Module 4: alerts and incidents | `feature/module-04-alerts` | [Task list](VIGILVOICE_DOCS/04_MODULE_4_ALERT_INCIDENT/DEVELOPMENT_TASKS.md), [contracts](API_CONTRACTS.md#module-4-alerts-and-incidents) |
+ | Module 5: dashboard | `feature/module-05-dashboard` | [Task list](VIGILVOICE_DOCS/05_MODULE_5_OFFICER_DASHBOARD/DEVELOPMENT_TASKS.md), [implemented contracts](API_CONTRACTS.md) |
+ | Calling app | `feature/mobile-app` | [Task list](VIGILVOICE_DOCS/07_MOBILE_APPLICATION/DEVELOPMENT_TASKS.md) |
+ 
+diff --git a/VIGILVOICE_DOCS/PROJECT_STATUS.md b/VIGILVOICE_DOCS/PROJECT_STATUS.md
+index d5a3e11..00ad293 100644
+--- a/VIGILVOICE_DOCS/PROJECT_STATUS.md
++++ b/VIGILVOICE_DOCS/PROJECT_STATUS.md
+@@ -2,7 +2,7 @@
+ 
+ *As of 29 December 2026. Specification: Sections 1 and 13.*
+ 
+-Parts of the backend for Modules 1, 2 and 3 are built. Module 1 is on `feature/recorded-audio` and Module 2 on `feature/live-audio`, which contains it. Live calls can be made between two browsers. They are transcribed by Gemini, tested on 29 December with **synthetic** English, Hindi and Kannada speech. Module 3 analyses transcripts into findings for a person to review, tested with the real model on 25 invented conversations. Recordings are transcribed by Gemini as well. No dashboard or app work exists.
++Parts of the backend for Modules 1, 2 and 3 are built. Module 1 is on `feature/recorded-audio` and Module 2 on `feature/live-audio`, which contains it. Live calls can be made between two browsers. They are transcribed by Gemini, tested on 29 December with **synthetic** English, Hindi and Kannada speech. Module 3 analyses transcripts into findings for a person to review, tested with the real model on 25 invented conversations. Recordings are transcribed by Gemini as well. The dashboard is built ([report](05_MODULE_5_OFFICER_DASHBOARD/MODULE_05_FINAL_REPORT.md)). Two apps are built and were tested in a browser only ([report](07_MOBILE_APPLICATION/MODULE_07_FINAL_REPORT.md)).
+ 
+ **The event runs on 29 and 30 December 2026, for 36 hours.**
+ 
+@@ -50,9 +50,11 @@ Stages are defined in [Development roadmap](10_TEAM_PROJECT_MANAGEMENT/DEVELOPME
+ | 1 | FastAPI, database, login, roles, audit log | Built, with password sign-in. No second factor |
+ | 2 | Upload, transcription, transcript viewer, player | Upload, Gemini transcription, storage, reading, playback and reprocessing built. No search or screens |
+ | 3 | Detection | Backend built: jobs, findings, evidence, review, API. Tested with the real model on invented text. M3-10 to M3-13 (scripted calls with people) not done |
+-| 4 | Alerts | Not started |
++| 4 | Alerts | Backend built and tested with a fake model, 29 December: see [the summary](../PROJECT_STATUS.md#module-04-alerts-and-incidents). No timed escalation, playback rule or reopening |
+ | 5 | Live calls | Backend built and tested with real speech-to-text. Browser page and recording built. No spoken notice or phone line. T4 to T6 not run |
+-| 6, 7 | Dashboard, app | Not started |
++| 6 | Dashboard | Built and tested, 29 December, but blocked by integration: see [the final report](05_MODULE_5_OFFICER_DASHBOARD/MODULE_05_FINAL_REPORT.md) |
++| 7 | App | Calling app and officer app built in `mobile/`, tested in a browser. Not run on Android, and the backend has no device sign-in: see [the Module 07 report](07_MOBILE_APPLICATION/MODULE_07_FINAL_REPORT.md) |
++| 8 | Security and privacy | Prepared, not started: see [the baseline](08_SECURITY_PRIVACY/SECURITY_BASELINE.md) and [the tasks](08_SECURITY_PRIVACY/DEVELOPMENT_TASKS.md). Module 08, not a stage of the roadmap |
+ 
+ ## Backend milestone: database (29 December 2026)
+ 
+diff --git a/backend/README.md b/backend/README.md
+index 7e3160e..a417a36 100644
+--- a/backend/README.md
++++ b/backend/README.md
+@@ -206,6 +206,30 @@ Invoke-RestMethod "http://127.0.0.1:8000/v1/detections/DETECTION_ID/review" -Met
+ 
+ Real-model tests: `$env:VIGILVOICE_REAL_GEMINI = "1"; .\.venv\Scripts\python -m pytest tests\test_detection_real.py -s`.
+ 
++## Alerts and incidents (Module 4)
++
++The detection worker raises **one alert for each new finding**. No extra process or
++setting is needed. An officer acknowledges it, reads the evidence and decides; nothing
++happens by itself. Every endpoint, state, role and event is in
++[API_CONTRACTS.md](../API_CONTRACTS.md#module-4-alerts-and-incidents).
++
++```powershell
++.\.venv\Scripts\python -m vigilvoice.setup_db --dev-officer SUP-001 --prison prison-a --role supervisor
++$api = "http://127.0.0.1:8000/v1"
++Invoke-RestMethod "$api/alerts?sort=urgent&status=open" -Headers $h
++Invoke-RestMethod "$api/alerts/ALERT_ID/acknowledge" -Method Post -Headers $h
++Invoke-RestMethod "$api/alerts/ALERT_ID/start-review" -Method Post -Headers $h
++Invoke-RestMethod "$api/alerts/ALERT_ID/evidence" -Headers $h       # required before deciding
++$body = @{ title = "Threat on a call"; description = "What was heard"; alertIds = @("ALERT_ID") } | ConvertTo-Json
++Invoke-RestMethod "$api/incidents" -Method Post -Headers $h -ContentType application/json -Body $body
++$body = @{ assessment = "confirmed"; reason = "The words match the concern." } | ConvertTo-Json
++Invoke-RestMethod "$api/alerts/ALERT_ID/resolve" -Method Post -Headers $h -ContentType application/json -Body $body
++Invoke-RestMethod "$api/alerts/ALERT_ID/history" -Headers $h
++```
++
++Findings stored before migration `0008` have no alert. To raise them once:
++`Invoke-RestMethod "$api/alerts/process-detections" -Method Post -Headers $h -ContentType application/json -Body "{}"`.
++
+ ## Upgrading an existing database
+ 
+ ```powershell
+@@ -213,7 +237,9 @@ Real-model tests: `$env:VIGILVOICE_REAL_GEMINI = "1"; .\.venv\Scripts\python -m
+ ```
+ 
+ Migrations `0009` (sign-in), `0010` (reprocessing) and `0011` (the recording of a live call,
+-stored once) change no rows. `0008` belongs to Module 4 and is on its branch. Migration `0007` adds `detection_jobs`, `detections` and `detection_evidence`, and
++stored once) change no rows. Migration `0008` adds the five alert and incident tables and lets
++`live_events` hold their events. It changes no rows, and its downgrade refuses once there is an
++alert. **Restart the API and the workers after them.** Migration `0007` adds `detection_jobs`, `detections` and `detection_evidence`, and
+ two keys on existing tables; it changes no rows, and its downgrade refuses once a
+ call has been analysed. Migration `0006` adds `transcription_streams` and three columns on
+ `transcript_segments`; it changes no rows, and its downgrade refuses once audio
 diff --git a/backend/tests/conftest.py b/backend/tests/conftest.py
 index b14e762..2f6727b 100644
 --- a/backend/tests/conftest.py
@@ -13,10 +571,10 @@ index b14e762..2f6727b 100644
                    "approved_contacts", "inmates"):
          query(migrated.owner, f"DELETE FROM {table}")
 diff --git a/backend/vigilvoice/api.py b/backend/vigilvoice/api.py
-index fd31619..bc4dc08 100644
+index 9bf5512..ba9b78b 100644
 --- a/backend/vigilvoice/api.py
 +++ b/backend/vigilvoice/api.py
-@@ -6,19 +6,27 @@ from typing import Any
+@@ -6,21 +6,29 @@ from typing import Any
  
  from fastapi import Depends, FastAPI, Request
  from fastapi.middleware.cors import CORSMiddleware
@@ -34,6 +592,7 @@ index fd31619..bc4dc08 100644
  from .auth import Officer, require_uploader
  from .auth_api import router as auth_router
  from .body_limit import BodyLimit
+ from .call_page import router as call_page_router
  from .config import Settings
 -from .db import API_ROLE, make_app_engine, make_sessions, verify
 -from .errors import ApiError
@@ -42,11 +601,12 @@ index fd31619..bc4dc08 100644
 +from .errors import FAILED, UNAVAILABLE, ApiError
  from .detection_api import calls_router as detection_calls_router
  from .detection_api import router as detection_router
+ from .device_api import router as device_router
 +from .incident_api import router as incident_router
  from .live import ApiLive
  from .live_api import general as live_general_router
  from .live_api import router as live_router
-@@ -35,6 +43,27 @@ from .upload import UploadService, parse_key
+@@ -37,6 +45,27 @@ from .upload import UploadService, parse_key
  log = logging.getLogger(__name__)
  
  
@@ -74,8 +634,8 @@ index fd31619..bc4dc08 100644
  class Accepted(BaseModel):
      callId: str
      status: str
-@@ -106,20 +135,51 @@ def create_app(settings: Settings | None = None, queue: JobQueue | None = None,
-     app.include_router(live_general_router)
+@@ -111,21 +140,51 @@ def create_app(settings: Settings | None = None, queue: JobQueue | None = None,
+     app.include_router(call_page_router)
      app.include_router(detection_router)
      app.include_router(detection_calls_router)
 +    app.include_router(alert_router)
@@ -87,7 +647,8 @@ index fd31619..bc4dc08 100644
      async def no_store(request: Request, call_next: RequestResponseEndpoint) -> Response:
          response = await call_next(request)
 -        path = request.url.path  # evidence and sign-in answers are never cached
--        if "/transcript" in path or path.startswith(("/v1/live", "/v1/auth", "/v1/recordings")):
+-        if "/transcript" in path or path.startswith(
+-                ("/v1/live", "/v1/auth", "/v1/recordings", "/v1/device")):
 +        if request.url.path.startswith("/v1/"):  # evidence and names are never cached
              response.headers["Cache-Control"] = "no-store"
 +            response.headers["X-Content-Type-Options"] = "nosniff"
@@ -130,10 +691,10 @@ index fd31619..bc4dc08 100644
      async def upload(request: Request, officer: Officer = Depends(require_uploader)) -> Accepted:
          key = parse_key(request.headers.get("idempotency-key"))
 diff --git a/backend/vigilvoice/auth.py b/backend/vigilvoice/auth.py
-index f0b14f3..1e834ce 100644
+index 9e2e4e2..85d1019 100644
 --- a/backend/vigilvoice/auth.py
 +++ b/backend/vigilvoice/auth.py
-@@ -84,6 +84,10 @@ async def require_monitor(request: Request) -> Officer:
+@@ -88,6 +88,10 @@ async def require_monitor(request: Request) -> Officer:
      return await _officer(request, "Your role cannot monitor calls.")
  
  
@@ -144,7 +705,7 @@ index f0b14f3..1e834ce 100644
  async def require_supervisor(request: Request) -> Officer:
      return await _officer(request, "Only a supervisor can do this.", ("supervisor",))
  
-@@ -91,6 +95,7 @@ async def require_supervisor(request: Request) -> Officer:
+@@ -95,6 +99,7 @@ async def require_supervisor(request: Request) -> Officer:
  async def _officer(request: HTTPConnection, denied: str,
                     roles: tuple[str, ...] = PERMITTED) -> Officer:
      officer = await signed_in(request)

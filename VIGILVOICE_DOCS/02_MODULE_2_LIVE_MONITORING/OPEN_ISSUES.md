@@ -36,8 +36,8 @@ been repeated on your branch.
 - **Fix:** once any session has returned a line, treat this close as a normal drop and open a new session.
   A bad key is still refused at the first connection.
 - **Patch:** [5_quiet_session_close.patch](../../backend/proposals/integration/5_quiet_session_close.patch)
-  shows the fix and a test. It was written for the older file and **does not apply to your branch**; the
-  same change belongs in `_line()` and `_check()`.
+  has the fix and a test, made for your branch at `2ff507e`. The test fails without the fix and passes with it.
+- **Limit:** a session that closes this way before any line has ever come back is still taken for a refused key.
 
 ## 2. Live updates continue after sign-out
 
@@ -66,7 +66,7 @@ been repeated on your branch.
 - **Seen:** sound above about −50 dBFS, which is ordinary room noise, in the second before capture was
   confirmed. Transcription was off for the rest of the call.
 - **In the app:** the microphone stays off until the server confirms monitoring. Keep this in any case.
-- Our patch 3 is no longer needed.
+- Our earlier patch for this was removed.
 
 ## 5. Status requests fill the audit log
 
@@ -91,8 +91,11 @@ is a safe default, and the app warns about it. Please confirm that it is wanted 
 alerts (`0008`) must still change one line so that there is one chain; see CONTRIBUTING.md.
 
 A trial merge of all our work with your branch, in a separate copy, has conflicts in 11 files. Three are
-code: `api.py`, `auth.py` and `tests/conftest.py`. The rest are documents. The Module 02 files merge without
-a conflict. Our earlier merge patch was made for `feature/recorded-audio` and must be made again.
+code: `api.py`, `auth.py` and `tests/conftest.py`. The rest are documents. All are settled in
+[the proposal](../../backend/proposals/integration/README.md).
+
+**Your own development database needs one extra step.** If it ran `feature/live-audio`, it says `0011` but has
+no alert tables, and `alembic upgrade head` will not tell you. Use `adopt_alerts.py` from the proposal.
 
 ## 8. Device sign-in
 
