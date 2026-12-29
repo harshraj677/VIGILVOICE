@@ -22,6 +22,8 @@ class Settings(BaseSettings):
 
     # PROPOSED: a private local directory until the team chooses an audio store.
     audio_storage_path: Path = Path("var/audio")
+    # Encrypts new recordings. Make one with: python -m vigilvoice.recording_crypto new-key PATH
+    recording_key_file: str = ""  # empty: recordings are NOT encrypted by this service
     database_url: str = ""  # API, as vigilvoice_api
     worker_database_url: str = ""  # worker, as vigilvoice_worker
     migration_database_url: str = ""  # Alembic and setup, as the owner
@@ -115,6 +117,24 @@ class Settings(BaseSettings):
     session_hours: float = Field(default=12, gt=0, le=24)
     login_max_failures: int = Field(default=5, ge=1, le=20)  # then the account is locked
     login_lock_minutes: float = Field(default=15, gt=0)
+    # Failures from one network address, over all accounts, in the same number of minutes.
+    login_address_failures: int = Field(default=20, ge=1, le=1000)
+    trusted_proxies: str = ""  # addresses by comma, whose X-Real-IP is believed
+    # /docs, /redoc and /openapi.json. Refused in production; development sign-in has them on.
+    api_docs: bool = False
+    # The approved rule for classifying contacts as privileged. A monitored call in
+    # production is refused without it. See authorization.py.
+    contact_policy_ref: str = ""
+    # Retention (retention.py). No period is set: the law and the department decide them.
+    # Without a period nothing of that kind is ever due. Days.
+    retention_audio_days: int | None = Field(default=None, ge=1)
+    retention_transcript_days: int | None = Field(default=None, ge=1)
+    retention_finding_days: int | None = Field(default=None, ge=1)
+    retention_backup_days: int | None = Field(default=None, ge=1)
+    retention_policy_ref: str = ""  # the approval of those periods
+    retention_deletion_enabled: bool = False  # and an approved command: nothing runs by itself
+    retention_holds_path: str = ""  # call IDs that must be kept, one on each line
+    backup_path: Path = Path("var/backups")
     # Also accepts the x-dev-officer header, which trusts any staff number. NOT
     # authentication. Needs app_env=development and a request made on this machine.
     dev_auth: bool = False

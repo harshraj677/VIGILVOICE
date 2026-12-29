@@ -5,7 +5,8 @@
 | File | Changes | Who approves |
 |---|---|---|
 | `dashboard_access.py` | Migration `0012`, after `0014`: the audit log viewer and closing accounts. Until then, those two screens say what is missing | Shared backend |
-| `4_sign_out_ends_feed.patch` | Live updates end within 30 seconds after an officer's last session ends | Module 02 |
+| `monitoring_authority.py` | A migration, after `0012`. **It needs a new number before use: `0013` is now taken** by `0013_detection_details.py`. Adds a register of monitoring orders that can be revoked, and a database rule against monitoring a privileged contact. **Enter the orders before use:** with an empty register no call is monitored | Shared backend, Module 02 |
+| `4_sign_out_ends_feed.patch` | **Replaced by Module 08.** `live_ws.py` now ends the feed about 5 seconds after its own session ends, not only after the officer's last one. Do not apply both | |
 | `5_quiet_session_close.patch` | When Google closes a quiet session, only that session is replaced. Today transcription stops for **every** call for 10 minutes | Module 02 |
 
 Patch 5 helps only after some session has returned a line. Until then, a close with code 1008 is still taken for a
@@ -14,7 +15,7 @@ refused key.
 To try them, from the repository root:
 
 ```sh
-git apply backend/proposals/4_sign_out_ends_feed.patch backend/proposals/5_quiet_session_close.patch
+git apply backend/proposals/5_quiet_session_close.patch
 cp backend/proposals/dashboard_access.py backend/migrations/versions/0012_dashboard_access.py
 ```
 

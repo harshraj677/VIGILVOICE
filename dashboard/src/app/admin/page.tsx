@@ -6,7 +6,7 @@ import { ServiceHealth } from "@/components/health";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { alerts, dashboard } from "@/lib/api/endpoints";
+import { alerts, auth, dashboard } from "@/lib/api/endpoints";
 import type { Account } from "@/lib/api/types";
 import { plural, when, words } from "@/lib/format";
 import { reviews } from "@/lib/rules";
@@ -18,6 +18,8 @@ export default function Administration() {
   const { state } = useSession();
   const dev = state.phase === "signed_in" && state.mode === "development";
   const admin = me.role === "admin";
+  const session = useLoad("session", () => auth.me());
+  const ends = session.data?.expiresAt;
   return (
     <>
       <title>Administration · VIGILVOICE</title>
@@ -30,7 +32,7 @@ export default function Administration() {
         {!admin && <Reviewers />}
         <div className="grid items-start gap-4 lg:grid-cols-2">
           <Panel title="Your sign-in">
-            <Facts items={[["Staff number", me.staffNo], ["Name", me.name ?? "Not known"], ["Role", me.role ? words(me.role) : "Not known"], ["Prison", me.prisonId ?? "Not known"], ["Method", dev ? "Development, no password" : "Password"]]} />
+            <Facts items={[["Staff number", me.staffNo], ["Name", me.name ?? "Not known"], ["Role", me.role ? words(me.role) : "Not known"], ["Prison", me.prisonId ?? "Not known"], ["Method", dev ? "Development, no password" : "Password"], ["Sign-in ends", ends ? `${when(ends)}, or earlier if the screen is not used` : dev ? "It does not end by itself" : "Not known"]]} />
             {dev && <p className="mt-4 text-sm text-muted-foreground">Development sign-in trusts the staff number. It is for this computer and test data only.</p>}
           </Panel>
           {reviews(me.role) && <MissingAlerts />}
@@ -79,6 +81,7 @@ function People() {
 }
 
 const yes = (v: unknown) => (v === null || v === undefined ? "Not part of this version" : v === true ? "On" : v === false ? "Off" : String(v));
+const STATE = { on: ["On", "text-good"], off: ["Off", "text-high"], warning: ["Check", "text-high"], unknown: ["Not known", "text-muted-foreground"] } as const;
 function Settings() {
   const got = useLoad("settings", (signal) => dashboard.settings(signal));
   const s = got.data?.settings;
@@ -88,6 +91,10 @@ function Settings() {
         {got.error ? <ErrorNote error={got.error} retry={got.reload} /> : !s ? <Loading rows={3} /> : <Facts items={[["Environment", words(String(s.environment))], ["Password sign-in", yes(s.passwordSignIn)], ["Development sign-in", yes(s.developmentSignIn)], ["Signed out when idle for", s.sessionIdleMinutes === null ? "Not part of this version" : `${s.sessionIdleMinutes} min`],
           ["Transcription of recordings", yes(s.recordedTranscription)], ["Recording speech model", String(s.recordedModel ?? "Not known")], ["Live transcription", yes(s.liveTranscription)], ["Live speech model", String(s.liveModel)], ["AI detection", yes(s.detection)], ["Detection model", String(s.detectionModel)], ["Fallback AI provider", s.fallbackProvider ? words(String(s.fallbackProvider).toLowerCase()) : "None"], ["Largest upload", `${s.maxUploadMb} MB`], ["Longest call", `${s.maxCallMinutes} min`]]} />}
       </Panel>
+      {got.data?.security && <Panel title="Security controls" note="What this service can see of itself. It is not a security approval." flush>
+        <Table><TableHeader><TableRow><TableHead className="pl-4">Control</TableHead><TableHead>State</TableHead><TableHead className="pr-4">What it means</TableHead></TableRow></TableHeader>
+          <TableBody>{got.data.security.map((c) => <TableRow key={c.name}><TableCell className="pl-4 align-top font-medium whitespace-normal">{c.name}</TableCell><TableCell className={`align-top ${STATE[c.state][1]}`}>{STATE[c.state][0]}</TableCell><TableCell className="pr-4 whitespace-normal text-muted-foreground">{c.detail}</TableCell></TableRow>)}</TableBody></Table>
+      </Panel>}
       <Panel title="Monitoring authorities in use" note="The order or approval number given for each call. It cannot be changed here." flush>
         {got.error ? <div className="p-4"><ErrorNote error={got.error} retry={got.reload} /></div> : !got.data ? <Loading rows={3} /> : got.data.authorities.length ? (
           <Table><TableHeader><TableRow><TableHead className="pl-4">Reference</TableHead><TableHead className="text-right">Calls</TableHead><TableHead className="pr-4">Latest call</TableHead></TableRow></TableHeader>

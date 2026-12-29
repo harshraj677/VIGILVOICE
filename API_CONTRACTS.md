@@ -78,18 +78,20 @@ Officer sign-in exists since migration 0009 (gap G7, partly closed):
 |---|---|---|
 | `POST /v1/auth/login` | JSON `{ staffNo, password }` | `200 { officer: { id, staffNo, name, role, prisonId }, expiresAt, idleMinutes }` and an `HttpOnly; SameSite=Strict` cookie `vv_session` (`Secure` unless `APP_ENV=development`). The token is never in the body. Every failure is the same `401` |
 | `POST /v1/auth/logout` | | `204`. The session ends for good |
-| `GET /v1/auth/me` | | `{ id, staffNo, name, role, prisonId }`, for any active role |
+| `GET /v1/auth/me` | | `{ id, staffNo, name, role, prisonId, expiresAt, idleMinutes }`, for any active role. The last two are null for development sign-in |
 
 - A session ends after `SESSION_IDLE_MINUTES` (15) without a request, after
   `SESSION_HOURS` (12) in all, at sign-out, when the officer is made inactive, or when
   a new password is set. Only the SHA-256 of the token is stored.
 - After `LOGIN_MAX_FAILURES` (5) wrong passwords the account is locked for
   `LOGIN_LOCK_MINUTES` (15). Every sign-in, failure, lock and sign-out is audited.
+- After `LOGIN_ADDRESS_FAILURES` (20) failures from one network address in the same time, every
+  sign-in from it gets `429 too_many_attempts`.
 - A request that changes something and carries the cookie must come from this
   service's own origin or `DASHBOARD_ORIGIN`, or it gets `403`.
 - Passwords are set only by an operator: `python -m vigilvoice.officers set-password
   STAFF_NO` (scrypt, 12 characters or more). The API cannot set or change one.
-- **Not done:** a second factor (TOTP), limits by network address, officer
+- **Not done:** a second factor (TOTP), officer
   management screens, and device sign-in for the mobile app.
 - Without a session every request gets `401 "Sign in again"`.
 - **Development stand-in.** With `APP_ENV=development` and `DEV_AUTH=true`, a request
@@ -105,8 +107,9 @@ Officer sign-in exists since migration 0009 (gap G7, partly closed):
 
 ## 2. REST endpoints (implemented)
 
-Base URL in development: `http://127.0.0.1:8000`. FastAPI also serves
-`/openapi.json`.
+Base URL in development: `http://127.0.0.1:8000`. With development
+sign-in or `API_DOCS=true`, FastAPI also serves `/openapi.json`, `/docs` and `/redoc`. In production they do
+not exist. A request over 64 KB, except an upload, gets `413`.
 
 ### Module 1: recorded audio
 
@@ -116,7 +119,7 @@ Base URL in development: `http://127.0.0.1:8000`. FastAPI also serves
 | `GET /v1/recordings/{callId}/transcript/status` | | `{ callId, callStatus, currentVersion, failureReason, waitingReason, transcription: { status, version, errorCode, waitingToRetry } \| null }`. `failureReason`: a short code once the call failed. `waitingReason`: why no worker will take a waiting upload now (`transcription_off`, `ffmpeg_missing`, `service_refused`, `worker_not_running`), or `null` |
 | `GET /v1/recordings/{callId}/transcript` | | `{ callId, transcriptId, version, status, machineTranscript, provider, modelName, detectedLanguages, durationMs, segmentCount, gaps, text, completedAt }` |
 | `GET /v1/recordings/{callId}/transcript/segments?limit=&cursor=&fromMs=&toMs=&version=` | Send `cursor` or `version`, not both | `{ transcriptId, version, segments: [{ id, index, startMs, endMs, speaker, channel, language, text, words }], … }` with a cursor for the next page |
-| `GET /v1/recordings/{callId}/audio` | Optional `Range: bytes=…` | The original as uploaded, or the recording of an ended live call (stereo WAV, inmate left): `200`, or `206` for a range. `Accept-Ranges: bytes`, `Repr-Digest: sha-256=:…:` (the stored hash of the whole file), `Cache-Control: no-store`. Each request is audited before any byte is sent. `404 no_audio` or `audio_missing` |
+| `GET /v1/recordings/{callId}/audio` | Optional `Range: bytes=…` | The original as uploaded, or the recording of an ended live call (stereo WAV, inmate left): `200`, or `206` for a range. `Accept-Ranges: bytes`, `Repr-Digest: sha-256=:…:` (the stored hash of the whole file), `Cache-Control: no-store`. Each request is audited before any byte is sent. `404 no_audio` or `audio_missing`, `409 audio_damaged`, or `503 audio_locked` (encrypted, and the key is not here) |
 | `GET /v1/recordings/{callId}/integrity` | | Hashes the stored file again: `{ callId, intact, problem: null \| "changed" \| "missing", storedSha256, computedSha256, checkedAt }`. Audited |
 | `POST /v1/recordings/{callId}/reprocess` | | **Supervisors only.** `202 { callId, status: "queued" }`. Only for an upload whose transcription failed (`failureReason` `transcription_failed` or `queue_unavailable`). `409 not_failed`, `not_upload`, or `cannot_retry` (an unreadable or damaged file: upload it again). The worker makes the next transcript version; earlier versions are kept |
 
@@ -129,7 +132,7 @@ converted, and wait as `queued`.
 
 | Method and path | Request | Response |
 |---|---|---|
-| `POST /v1/live-sessions` | `{ inmateId, contactId, authorityRef }` | `201` session summary (below). Refusals: `unknown_inmate` 404, `not_a_contact` 422, `contact_not_verified` 422, `no_authority` 422, `no_worker` 503, `storage_full` 503, `already_in_call` 409 |
+| `POST /v1/live-sessions` | `{ inmateId, contactId, authorityRef }` | `201` session summary (below). Refusals: `unknown_inmate` 404, `not_a_contact` 422, `contact_not_verified` 422, `no_authority` 422, `no_worker` 503, `storage_full` 503, `already_in_call` 409, `no_contact_policy` 503 (production without an approved rule), and `authority_unknown`, `authority_expired` or `authority_revoked` 422 (only with the proposed migration `0013`). The answer also has `classification`: `ordinary`, `privileged`, `classification_missing` or `classification_conflict`. Anything but `ordinary` is a private call |
 | `GET /v1/live-sessions?limit=&cursor=` | | `{ sessions: [summary], nextCursor }` |
 | `GET /v1/live-sessions/{callId}` | | Summary plus `recorded` (then `/v1/recordings/{callId}/audio` plays it), `participants: [{ side, connected, joins }]`, `tracks: [{ side, startedMs, endedMs, audioMs, invalidFrames }]` |
 | `POST /v1/live-sessions/{callId}/tokens` | `{ role: "inmate" \| "outside" \| "listener" }` | `{ token, url, room, identity, expiresInSeconds }`. The officer hands a party's token to that person, normally as the link `/call#<token>`. 2 minutes, one call, one side |
@@ -409,6 +412,8 @@ WS /v1/live/events?after=<eventId>
 3. A browser's `Origin` must be this service's own or equal `DASHBOARD_ORIGIN` (set it
    also when a proxy ends TLS). Refusals close with `1008`.
    After `WS_MAX_MINUTES` the server closes with `4001`: get a new ticket.
+4. The feed belongs to the session whose cookie came with it. About 5 seconds after that session ends,
+   for any reason, the server closes with `1008`.
 
 Every stored event has `type`, `eventId` and `at`, plus the fields below. All but
 incident events have `callId`.

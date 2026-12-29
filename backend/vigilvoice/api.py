@@ -33,13 +33,14 @@ from .live import ApiLive
 from .live_api import general as live_general_router
 from .live_api import router as live_router
 from .live_watch import run as watch_live_calls
+from .limits import Failures
 from .live_ws import router as live_ws_router
 from .livekit_service import LiveKitRooms, Rooms, check_origin, check_url
 from .queue import JobQueue, make_queue
 from .read_api import router as transcript_router
 from .recording_api import router as recording_router
 from .records import ApiCalls
-from .storage import LocalAudioStore
+from .storage import audio_store
 from .upload import UploadService, parse_key
 
 log = logging.getLogger(__name__)
@@ -91,8 +92,12 @@ def create_app(settings: Settings | None = None, queue: JobQueue | None = None,
     cfg = settings or Settings()
     if cfg.dev_auth and cfg.app_env != "development":
         raise RuntimeError("DEV_AUTH is allowed only with APP_ENV=development.")
+    docs = cfg.dev_auth or cfg.api_docs
+    if docs and cfg.app_env != "development":
+        raise RuntimeError("API_DOCS is allowed only with APP_ENV=development.")
     check_url(cfg)
     check_origin(cfg)
+    store = audio_store(cfg)  # no start with a key file that cannot be used
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -104,8 +109,7 @@ def create_app(settings: Settings | None = None, queue: JobQueue | None = None,
             raise
         app.state.sessions = make_sessions(engine)
         app.state.uploads = UploadService(
-            LocalAudioStore(cfg.audio_storage_path, cfg.disk_warn_percent, cfg.disk_stop_percent),
-            ApiCalls(app.state.sessions),
+            store, ApiCalls(app.state.sessions),
             queue or make_queue(cfg.redis_url, cfg.state_path), cfg.max_upload_bytes)
         app.state.rooms = rooms or LiveKitRooms(cfg)
         app.state.hashing = asyncio.Semaphore(2)  # integrity checks at one time
@@ -116,9 +120,13 @@ def create_app(settings: Settings | None = None, queue: JobQueue | None = None,
         await app.state.rooms.close()
         await engine.dispose()
 
-    app = FastAPI(title="VIGILVOICE", docs_url="/docs" if cfg.dev_auth else None,
-                  redoc_url=None, lifespan=lifespan)
+    # The list of routes is for developers. Hiding it protects nothing by itself: every
+    # route checks the officer.
+    app = FastAPI(title="VIGILVOICE", docs_url="/docs" if docs else None,
+                  redoc_url="/redoc" if docs else None,
+                  openapi_url="/openapi.json" if docs else None, lifespan=lifespan)
     app.state.settings = cfg
+    app.state.sign_ins = Failures(cfg.login_address_failures, cfg.login_lock_minutes * 60)
     app.add_middleware(BodyLimit, path="/v1/recordings", max_bytes=cfg.max_upload_bytes)
     # One origin, and no cookies across origins: a dashboard that signs in is served
     # from this origin, or through a development proxy that forwards /v1 here.

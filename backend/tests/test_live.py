@@ -136,8 +136,9 @@ def person(db: Database, prison: str = "prison-a", privileged: bool = False,
     query(db.owner, "INSERT INTO inmates(id,prison_id,prisoner_no,name) VALUES (:i,:p,:n,'Test')",
           i=inmate, p=prison, n=inmate[:8])
     query(db.owner, "INSERT INTO approved_contacts(id,inmate_id,phone_e164,relation,privileged,"
-          "verified_at) VALUES (:c,:i,'+910000000000','test',:priv,"
-          "CASE WHEN :v THEN now() END)", c=contact, i=inmate, priv=privileged, v=verified)
+          "verified_at) VALUES (:c,:i,:n,'test',:priv,"
+          "CASE WHEN :v THEN now() END)", c=contact, i=inmate, priv=privileged, v=verified,
+          n=f"+91{uuid4().int % 10**10:010}")  # a shared number counts as conflicting data
     return {"inmateId": inmate, "contactId": contact, "authorityRef": "ORDER-1"}
 
 

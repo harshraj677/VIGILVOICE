@@ -27,17 +27,16 @@ from .livekit_service import (AGENT, SIDES, LiveKitRooms, Rooms, check_url, conf
                               room_token)
 from .models import LiveSession
 from .providers import make_live, model_of, usable
-from .storage import LocalAudioStore
+from .recording_crypto import Damaged, KeyProblem
+from .storage import audio_store as audio_store
 
 log = logging.getLogger("vigilvoice.live_worker")
+PACKETS_EVERY_S = 0.5
+PACKETS_LATE_S = 2.0  # a silent microphone still sends a packet every 0.4 s
 LEASE_S = 20
 TICK_S = 1.0
 ROOM_GRACE = timedelta(seconds=15)
 STORE_TRIES = 10  # a tick apart; then the call is closed without its recording
-
-
-def audio_store(cfg: Settings) -> LocalAudioStore:
-    return LocalAudioStore(cfg.audio_storage_path, cfg.disk_warn_percent, cfg.disk_stop_percent)
 
 
 class DatabaseSink:
@@ -67,6 +66,13 @@ class DatabaseSink:
         await self.repo.health(self.call_id, worst)
 
 
+async def packets(track: rtc.Track) -> int:
+    for entry in await track.get_stats():
+        if entry.WhichOneof("stats") == "inbound_rtp":
+            return int(entry.inbound_rtp.received.packets_received)
+    return -1
+
+
 class Ingest:
     """The server-side participant in one room. It listens and never publishes."""
 
@@ -88,6 +94,7 @@ class Ingest:
         self.joined = False
         self._heard: dict[str, float] = {}  # side -> when audio last arrived
         self._present: dict[str, float] = {}  # side -> since when
+        self._arrived: dict[str, float] = {}  # side -> when a packet last arrived
 
     @property
     def recording_failed(self) -> bool:
@@ -112,6 +119,29 @@ class Ingest:
                  if p.kind == rtc.TrackKind.KIND_AUDIO]
         return bool(audio) and all(p.muted for p in audio)
 
+    async def _count(self, track: rtc.Track, side: str) -> None:
+        """Note when packets arrive. An app that crashed sends none, but its stream goes on
+        with silence that LiveKit makes up, and LiveKit reports it gone only after 20 s."""
+        last = -1
+        while True:
+            try:
+                now = await packets(track)
+            except Exception:  # not known counts as nothing arrived
+                now = last
+            if now > last or self._muted(side):  # muted sends nothing, and is still there
+                last, self._arrived[side] = now, monotonic()
+            await asyncio.sleep(PACKETS_EVERY_S)
+
+    def _alone(self, side: str) -> bool:
+        """The other party has been gone for longer than a short dropout, or never came. What
+        this one says then is not part of a call. It is not kept and not analysed: the
+        transcript shows a gap. A party who is muted, or has no microphone, is still there."""
+        other = next(s for s in SIDES if s != side)
+        arrived = self._arrived.get(other)
+        if arrived is None:
+            return other not in self.room.remote_participants
+        return monotonic() - arrived > self.cfg.audio_warn_s
+
     def _ended(self, task: "asyncio.Task[None]") -> None:
         """A task that broke ends this join, so the supervisor starts a new one."""
         error = None if task.cancelled() else task.exception()
@@ -128,16 +158,23 @@ class Ingest:
         stream = rtc.AudioStream(track, sample_rate=RATE, num_channels=1, frame_size_ms=100)
         row = await self.repo.track_started(self.call_id, side, sid, max(self.elapsed_ms(), 0))
         received, invalid = 0, pipeline.invalid_frames
+        self._arrived[side] = monotonic()
+        counting = asyncio.create_task(self._count(track, side))
         try:
             async for event in stream:
                 data = bytes(event.frame.data)
                 received += len(data) // 32
-                if not self._muted(side):  # silence from a muted microphone is not audio
-                    self._heard[side] = monotonic()
+                at = monotonic()
+                # Silence from a muted microphone, or made up for a lost one, is not audio.
+                if not self._muted(side) and at - self._arrived[side] < PACKETS_LATE_S:
+                    self._heard[side] = at
+                if self._alone(side):
+                    continue
                 start_ms = pipeline.push(data, self.elapsed_ms())
                 if start_ms is not None:
                     self.recorder.write(side, start_ms, data)
         finally:
+            counting.cancel()
             await stream.aclose()
             await self.repo.track_ended(row, max(self.elapsed_ms(), 0), received,
                                         pipeline.invalid_frames - invalid)
@@ -261,7 +298,7 @@ class Supervisor:
         tries = self._store_tries.get(call_id, 0) + 1
         try:
             recording = await asyncio.to_thread(complete, self.store, call_id)
-        except OSError as e:
+        except (OSError, Damaged, KeyProblem) as e:
             log.error("call %s: the recording could not be completed (%s)", call_id,
                       type(e).__name__)
             if tries < STORE_TRIES:

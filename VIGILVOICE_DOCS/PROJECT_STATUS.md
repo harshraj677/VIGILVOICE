@@ -54,7 +54,7 @@ Stages are defined in [Development roadmap](10_TEAM_PROJECT_MANAGEMENT/DEVELOPME
 | 5 | Live calls | Backend built and tested with real speech-to-text. Browser page and recording built. No spoken notice or phone line. T4 to T6 not run |
 | 6 | Dashboard | Built and tested, 29 December. The audit viewer needs migration `0012`: see [the final report](05_MODULE_5_OFFICER_DASHBOARD/MODULE_05_FINAL_REPORT.md) |
 | 7 | App | Calling app and officer app built in `mobile/`, tested in a browser. Not run on Android, and the backend has no device sign-in: see [the Module 07 report](07_MOBILE_APPLICATION/MODULE_07_FINAL_REPORT.md) |
-| 8 | Security and privacy | Prepared, not started: see [the baseline](08_SECURITY_PRIVACY/SECURITY_BASELINE.md) and [the tasks](08_SECURITY_PRIVACY/DEVELOPMENT_TASKS.md). Module 08, not a stage of the roadmap |
+| 8 | Security and privacy | Built and tested in a local worktree, not merged. Not complete: approvals, device sign-in, a server and Android tests are missing. See [the final report](08_SECURITY_PRIVACY/MODULE_08_FINAL_REPORT.md). Module 08, not a stage of the roadmap |
 
 ## Backend milestone: database (29 December 2026)
 
