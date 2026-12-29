@@ -11,5 +11,6 @@ The web application officers use. Judges will score this part, so it comes befor
 | [Incident review screen](INCIDENT_UI.md) | Reviewing an alert, and the audio player |
 | [Reports and analytics](REPORTING_ANALYTICS.md) | Totals, reports and accuracy |
 | [Dashboard tasks](DEVELOPMENT_TASKS.md) | What to build |
+| [Module 05 final report](MODULE_05_FINAL_REPORT.md) | What works, what was tested and what is blocked |
 
 **Build stages:** screens arrive with their modules in stages 2, 4 and 5. Stage 6 completes the rest. **Done when:** T9 passes with data.

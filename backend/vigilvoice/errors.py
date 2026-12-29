@@ -6,6 +6,8 @@ class ApiError(Exception):
         self.extra = extra
 
 
+UNAVAILABLE = "The service is unavailable. Try again."
+FAILED = "Something went wrong. Try again."
 NOT_AUDIO = "This file is not a WAV, MP3, M4A or OGG recording."
 TOO_LARGE = "This file is over 500 MB. Split it and upload the parts."
 NO_KEY = "Send an Idempotency-Key header holding a UUID."

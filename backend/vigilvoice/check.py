@@ -1,0 +1,133 @@
+"""Is this machine ready? Changes nothing and never prints a setting's value.
+
+    python -m vigilvoice.check
+
+Errors stop a process from starting; notes say what will be switched off.
+"""
+
+import argparse
+import asyncio
+import re
+import shutil
+from collections import Counter
+from pathlib import Path
+
+from sqlalchemy import text
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
+
+from .config import Settings
+from .db import API_ROLE, WORKER_ROLE, make_engine
+from .livekit_service import check_origin, check_url, configured
+
+VERSIONS = Path(__file__).parent.parent / "migrations" / "versions"
+EXAMPLE = "CHANGE_ME"
+
+
+def _database(name: str, url: str, role: str | None) -> list[str]:
+    if not url:
+        return [f"{name} is not set. See backend/.env.example."]
+    try:
+        parts = make_url(url)
+    except ArgumentError:
+        return [f"{name} is not a database address. See backend/.env.example."]
+    if parts.drivername != "postgresql+asyncpg":
+        return [f"{name} must start with postgresql+asyncpg://."]
+    if parts.password == EXAMPLE:
+        return [f"{name} still has the example password."]
+    if role and parts.username != role:
+        return [f"{name} must use the database user {role}."]
+    return []
+
+
+def api_problems(cfg: Settings) -> list[str]:
+    found = _database("DATABASE_URL", cfg.database_url, API_ROLE)
+    if cfg.dev_auth and cfg.app_env != "development":
+        found.append("DEV_AUTH is allowed only with APP_ENV=development.")
+    for rule in (check_url, check_origin):
+        try:
+            rule(cfg)
+        except RuntimeError as e:
+            found.append(str(e))
+    return found
+
+
+def worker_problems(cfg: Settings) -> list[str]:
+    return _database("WORKER_DATABASE_URL", cfg.worker_database_url, WORKER_ROLE)
+
+
+def notes(cfg: Settings) -> list[str]:
+    found = []
+    key = cfg.gemini_api_key.get_secret_value()
+    if not configured(cfg):
+        found.append("LiveKit is not set up: no live calls.")
+    if not cfg.dashboard_origin:
+        found.append("DASHBOARD_ORIGIN is empty: no browser can use live updates.")
+    for name, on in (("GEMINI_LIVE_ENABLED", cfg.gemini_live_enabled),
+                     ("DETECTION_ENABLED", cfg.detection_enabled),
+                     ("GEMINI_FILE_ENABLED", getattr(cfg, "gemini_file_enabled", None))):
+        if on and not key:
+            found.append(f"{name} is on but GEMINI_API_KEY is empty.")
+        elif on is False:
+            found.append(f"{name} is off.")
+    if shutil.which(cfg.ffmpeg_path) is None:
+        found.append("ffmpeg was not found: recordings cannot be converted.")
+    if cfg.dev_auth:
+        found.append("DEV_AUTH is on. It is not authentication: synthetic data only.")
+    return found
+
+
+def newest(folder: Path = VERSIONS) -> tuple[str | None, list[str]]:
+    """The last migration in the folder, and what is wrong with the order."""
+    ids: list[str] = []
+    after: list[str] = []
+    for path in sorted(folder.glob("*.py")):
+        source = path.read_text("utf-8")
+        for name, into in (("revision", ids), ("down_revision", after)):
+            if match := re.search(rf'^{name} = "([^"]+)"', source, re.M):
+                into.append(match[1])
+    problems = [f"{n} migrations are numbered {i}. Give each its own number."
+                for i, n in Counter(ids).items() if n > 1]
+    ends = sorted(set(ids) - set(after))
+    if len(ends) != 1:
+        problems.append(f"The migrations end in {len(ends)} places. They must form one line.")
+    return (ends[0] if len(ends) == 1 else None), problems
+
+
+async def database_problems(cfg: Settings) -> list[str]:
+    """Reads the version as the owner. Applies nothing."""
+    if wrong := _database("MIGRATION_DATABASE_URL", cfg.migration_database_url, None):
+        return wrong
+    head, problems = newest()
+    engine = make_engine(cfg.migration_database_url)
+    try:
+        async with asyncio.timeout(10), engine.connect() as c:
+            has = await c.scalar(text("SELECT to_regclass('public.alembic_version')"))
+            now = await c.scalar(text("SELECT version_num FROM alembic_version")) if has else None
+    except Exception as e:  # the type only: the message may hold the address
+        return [*problems, f"The database does not answer ({type(e).__name__}). "
+                           "Is Docker running?"]
+    finally:
+        await engine.dispose()
+    if head and now != head:
+        problems.append(f"The database is at migration {now or 'none'}, the code needs {head}. "
+                        "Back it up, then run: python -m alembic upgrade head")
+    return problems
+
+
+def main() -> None:
+    argparse.ArgumentParser(prog="python -m vigilvoice.check",
+                            description=__doc__).parse_args()
+    cfg = Settings()
+    problems = [*api_problems(cfg), *worker_problems(cfg), *asyncio.run(database_problems(cfg))]
+    for line in problems:
+        print(f"ERROR  {line}")
+    for line in notes(cfg):
+        print(f"note   {line}")
+    if problems:
+        raise SystemExit(1)
+    print("Ready.")
+
+
+if __name__ == "__main__":
+    main()

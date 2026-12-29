@@ -1,0 +1,76 @@
+--- a/backend/vigilvoice/live_ws.py
++++ b/backend/vigilvoice/live_ws.py
+@@ -15,6 +15,7 @@
+ import time
+ from datetime import datetime, timedelta
+ from typing import Any
++from uuid import UUID
+ 
+ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+ from sqlalchemy import delete, func, select
+@@ -24,7 +25,8 @@
+ from .db import Sessions, transaction
+ from .live import OPEN
+ from .live_api import ticket_hash
+-from .models import LiveEvent, LivePartial, LiveSession, TranscriptSegment, WsTicket
++from .models import (LiveEvent, LivePartial, LiveSession, OfficerSession, TranscriptSegment,
++                     WsTicket)
+ from .models import Officer as OfficerRow
+ 
+ log = logging.getLogger(__name__)
+@@ -115,6 +117,16 @@
+     return Officer(id=str(row.id), prison_id=row.prison_id, role=row.role) if row else None
+ 
+ 
++async def _signed_in(sessions: Sessions, officer: Officer, idle_minutes: float) -> bool:
++    """Whether the officer still has any session. A ticket does not say which one."""
++    now = func.clock_timestamp()
++    async with transaction(sessions) as s:
++        return await s.scalar(select(OfficerSession.officer_id).where(
++            OfficerSession.officer_id == UUID(officer.id), OfficerSession.ended_at.is_(None),
++            OfficerSession.expires_at > now, OfficerSession.last_seen_at
++            > now - timedelta(minutes=idle_minutes)).limit(1)) is not None
++
++
+ async def redeem(sessions: Sessions, ticket: str) -> Officer | None:
+     """Spend a ticket. None if it is unknown, used, expired or its officer may not."""
+     async with transaction(sessions) as s:
+@@ -175,7 +187,10 @@
+             # Still the same officer, role and prison, before anything more is sent.
+             clock = time.monotonic()
+             if clock - checked >= RECHECK_S:
+-                if await _officer(feed.sessions, OfficerRow.id == officer.id) != officer:
++                # Development sign-in has no session to look for.
++                if (await _officer(feed.sessions, OfficerRow.id == officer.id) != officer
++                        or not cfg.dev_auth and not await _signed_in(
++                            feed.sessions, officer, cfg.session_idle_minutes)):
+                     await socket.close(1008)
+                     return
+                 checked = clock
+--- a/backend/tests/test_auth.py
++++ b/backend/tests/test_auth.py
+@@ -13,6 +13,7 @@
+ from conftest import LOCAL, Database, query, send
+ from fastapi.testclient import TestClient
+ from sqlalchemy.exc import DBAPIError
++from starlette.websockets import WebSocketDisconnect
+ 
+ from vigilvoice.api import create_app
+ from vigilvoice.auth import COOKIE
+@@ -209,3 +210,16 @@
+     for weak in ("short", "aaaaaaaaaaaaaaaa", "x" * 300):
+         with pytest.raises(WeakPassword):
+             hash_password(weak)
++
++
++def test_signing_out_ends_the_live_feed(app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.setattr("vigilvoice.live_ws.RECHECK_S", 0.0)
++    login(app)
++    ticket = app.post("/v1/live/ws-tickets").json()["ticket"]
++    with app.websocket_connect("/v1/live/events") as socket:
++        socket.send_json({"type": "auth", "ticket": ticket})
++        assert socket.receive_json()["type"] == "hello"
++        assert app.post("/v1/auth/logout").status_code == 204
++        with pytest.raises(WebSocketDisconnect) as ended:
++            socket.receive_json()
++    assert ended.value.code == 1008

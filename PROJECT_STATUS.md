@@ -105,11 +105,11 @@ holds the audio.
 |---|---|
 | **One alert for each new finding**, in the transaction that stores it; a repeat never makes a second | A run with real Gemini findings: tests use the real worker with a fake model |
 | Lifecycle `open`, `acknowledged`, `under_review`, `escalated`, `resolved`, `dismissed`, enforced by the API and by a database trigger | Escalation by itself when nobody acknowledges in time (M4-05, G17) |
-| Assignment, notes, evidence that must be opened before deciding, full history | Playing the audio before closing: the alert does not require it yet |
+| Assignment, notes, evidence that must be opened before deciding, full history | Playing the audio before closing: there is no playback (M1-12) |
 | Incidents from one or more alerts: details, assignment, notes, status, history | Reopening an alert (G4) |
 | Eight alert and incident events on the existing WebSocket feed, by prison, without words or notes | A dashboard to show them (Module 5) |
 | Help-request endpoint, marked apart from AI findings | A calling app to press the button, and device sign-in (G7) |
-| Migration `0008`: row-level security by prison, column-level grants, nothing can be deleted by the app roles; refused access is audited (G12, Module 4 only) | A second factor and device sign-in (G7). **Not production security** |
+| Migration `0008`: row-level security by prison, column-level grants, nothing can be deleted by the app roles; refused access is audited (G12, Module 4 only) | Real officer sign-in (G7). **Not production security** |
 
 It follows the Module 4 brief, which differs from the specification in state names and in
 having incidents. The differences for the team to confirm are in
@@ -120,14 +120,16 @@ once an alert on the old one is closed; `live_events.call_id` may be null; and t
 takes the event lock before the audit lock when it starts a transcript, as the rest of the code does, to
 avoid a deadlock.
 
-## Module 05 and the calling app
+## Module 05, calling app
 
-Not started. Planned interfaces: [API_CONTRACTS.md](API_CONTRACTS.md#4-planned-contracts-not-built).
+The dashboard is in `dashboard/` and two apps are in `mobile/`, tested in a browser only. See the reports for
+[Module 05](VIGILVOICE_DOCS/05_MODULE_5_OFFICER_DASHBOARD/MODULE_05_FINAL_REPORT.md) and
+[Module 07](VIGILVOICE_DOCS/07_MOBILE_APPLICATION/MODULE_07_FINAL_REPORT.md).
 
 ## Test status
 
-**With Module 4 merged in, the results are in pull request 1.** The table below is for `main` before that,
-29 December 2026, on the original developer's laptop, run as three groups in parallel.
+**The merged code has its own results in its pull request.** The table below is for `main` before
+Modules 4 to 8, 29 December 2026, on the original developer's laptop, run as three groups in parallel.
 
 | Kind of test | Result |
 |---|---|

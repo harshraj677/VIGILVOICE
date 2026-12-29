@@ -44,6 +44,7 @@
 | [Live transcription](02_MODULE_2_LIVE_MONITORING/LIVE_TRANSCRIPTION.md) | Gemini live sessions and the `LiveLeg` class |
 | [Live monitoring events](02_MODULE_2_LIVE_MONITORING/WEBSOCKET_EVENTS.md) | Events this module sends |
 | [Live monitoring tasks](02_MODULE_2_LIVE_MONITORING/DEVELOPMENT_TASKS.md) | Task list |
+| [Open issues](02_MODULE_2_LIVE_MONITORING/OPEN_ISSUES.md) | Faults and device sign-in, for the backend owner |
 
 ## 03 AI detection
 
@@ -80,6 +81,7 @@
 | [Incident review screen](05_MODULE_5_OFFICER_DASHBOARD/INCIDENT_UI.md) | Alert review screen and audio player |
 | [Reports and analytics](05_MODULE_5_OFFICER_DASHBOARD/REPORTING_ANALYTICS.md) | Totals, reports and accuracy figures |
 | [Dashboard tasks](05_MODULE_5_OFFICER_DASHBOARD/DEVELOPMENT_TASKS.md) | Task list |
+| [Module 05 final report](05_MODULE_5_OFFICER_DASHBOARD/MODULE_05_FINAL_REPORT.md) | What works, what was tested and what is blocked |
 
 ## 06 Shared backend
 
@@ -89,6 +91,7 @@
 | [Database schema](06_SHARED_BACKEND/DATABASE_SCHEMA.md) | Full SQL schema |
 | [REST API contracts](06_SHARED_BACKEND/REST_API_CONTRACTS.md) | Every HTTP endpoint |
 | [WebSocket contracts](06_SHARED_BACKEND/WEBSOCKET_CONTRACTS.md) | Live event contract, server and client code |
+| [Module 06 final report](06_SHARED_BACKEND/MODULE_06_FINAL_REPORT.md) | What works, what was tested and which approvals are needed |
 | [Authentication](06_SHARED_BACKEND/AUTHENTICATION.md) | Officer and device sign-in |
 | [Error handling](06_SHARED_BACKEND/ERROR_HANDLING.md) | Status codes, retries, failure behaviour |
 
@@ -101,6 +104,8 @@
 | [Calling workflow](07_MOBILE_APPLICATION/CALLING_WORKFLOW.md) | A call from sign-in to end |
 | [LiveKit in the app](07_MOBILE_APPLICATION/LIVEKIT_INTEGRATION.md) | Joining the room from the app |
 | [Mobile app tasks](07_MOBILE_APPLICATION/DEVELOPMENT_TASKS.md) | Task list |
+| [Backend handoff](07_MOBILE_APPLICATION/BACKEND_HANDOFF.md) | The device API that the calling app needs |
+| [Module 07 final report](07_MOBILE_APPLICATION/MODULE_07_FINAL_REPORT.md) | What works, what was tested and what is missing |
 
 ## 08 Security and privacy
 
@@ -109,6 +114,8 @@
 | [Security](08_SECURITY_PRIVACY/SECURITY.md) | Technical controls |
 | [Data privacy](08_SECURITY_PRIVACY/DATA_PRIVACY.md) | Legal calls, retention, checks before live use |
 | [Access control](08_SECURITY_PRIVACY/ACCESS_CONTROL.md) | Who can do what |
+| [Security baseline](08_SECURITY_PRIVACY/SECURITY_BASELINE.md) | What is built, partial or missing, with evidence |
+| [Security and privacy tasks](08_SECURITY_PRIVACY/DEVELOPMENT_TASKS.md) | Task list, not started |
 
 ## 09 Testing and validation
 

@@ -2,7 +2,7 @@
 
 *As of 29 December 2026. Specification: Sections 1 and 13.*
 
-Parts of the backend for Modules 1, 2 and 3 are built. Modules 1 to 3 are on `main`; Module 4 joins them with this branch. Live calls can be made between two browsers. They are transcribed by Gemini, tested on 29 December with **synthetic** English, Hindi and Kannada speech. Module 3 analyses transcripts into findings for a person to review, tested with the real model on 25 invented conversations. Recordings are transcribed by Gemini as well. No dashboard or app work exists.
+Parts of the backend for Modules 1, 2 and 3 are built. All three are on `main`. Live calls can be made between two browsers. They are transcribed by Gemini, tested on 29 December with **synthetic** English, Hindi and Kannada speech. Module 3 analyses transcripts into findings for a person to review, tested with the real model on 25 invented conversations. Recordings are transcribed by Gemini as well. The dashboard is built ([report](05_MODULE_5_OFFICER_DASHBOARD/MODULE_05_FINAL_REPORT.md)). Two apps are built and were tested in a browser only ([report](07_MOBILE_APPLICATION/MODULE_07_FINAL_REPORT.md)).
 
 **The event runs on 29 and 30 December 2026, for 36 hours.**
 
@@ -52,7 +52,9 @@ Stages are defined in [Development roadmap](10_TEAM_PROJECT_MANAGEMENT/DEVELOPME
 | 3 | Detection | Backend built: jobs, findings, evidence, review, API. Tested with the real model on invented text. M3-10 to M3-13 (scripted calls with people) not done |
 | 4 | Alerts | Backend built and tested with a fake model, 29 December: see [the summary](../PROJECT_STATUS.md#module-04-alerts-and-incidents). No timed escalation, playback rule or reopening |
 | 5 | Live calls | Backend built and tested with real speech-to-text. Browser page and recording built. No spoken notice or phone line. T4 to T6 not run |
-| 6, 7 | Dashboard, app | Not started |
+| 6 | Dashboard | Built and tested, 29 December. The audit viewer needs migration `0012`: see [the final report](05_MODULE_5_OFFICER_DASHBOARD/MODULE_05_FINAL_REPORT.md) |
+| 7 | App | Calling app and officer app built in `mobile/`, tested in a browser. Not run on Android, and the backend has no device sign-in: see [the Module 07 report](07_MOBILE_APPLICATION/MODULE_07_FINAL_REPORT.md) |
+| 8 | Security and privacy | Prepared, not started: see [the baseline](08_SECURITY_PRIVACY/SECURITY_BASELINE.md) and [the tasks](08_SECURITY_PRIVACY/DEVELOPMENT_TASKS.md). Module 08, not a stage of the roadmap |
 
 ## Backend milestone: database (29 December 2026)
 

@@ -64,6 +64,9 @@ Every refusal is JSON:
 { "detail": "This finding has already been reviewed.", "code": "already_reviewed" }
 ```
 
+`GET /v1/ready` needs no sign-in: `200 { "ready": true }`, or `503`. A `422` for invalid
+fields holds a list of `{ type, loc, msg }` instead, without the values sent.
+
 `code` appears where a client may need to tell cases apart. Database or provider
 failures return `503` without saying what failed.
 
@@ -446,8 +449,9 @@ Also not built: blind samples and windows whose AI output was invalid (G9).
 
 ### Module 5: dashboard (displays)
 
-The dashboard reads the endpoints and events above. It does not exist yet. Planned
-endpoints in the specification and not built:
+The dashboard is built. Its own endpoints are under `/v1/dashboard`: see
+[its report](VIGILVOICE_DOCS/05_MODULE_5_OFFICER_DASHBOARD/MODULE_05_FINAL_REPORT.md#endpoints).
+These endpoints of the specification have other paths there, or are not built:
 `GET /v1/dashboard/summary`, `GET /v1/calls?status=live`,
 `GET /v1/search`, `GET /v1/reports`, `GET /v1/audit`, `/v1/admin/*`.
 

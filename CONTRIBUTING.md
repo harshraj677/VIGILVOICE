@@ -59,6 +59,7 @@ row-level security, the audit log, database migrations, and the severity rules.
   | `0009` | Officer sign-in | `main` |
   | `0010` | Module 1, reprocessing | `main` |
   | `0011` | Module 2, the recording of a live call | `main` |
+  | `0012` | Proposed, not approved: dashboard audit viewer and closing accounts | `backend/proposals/` |
 
 - **Claim the next number with the team before writing one**, by adding it here.
 - `0009` to `0011` reached `main` first, so Module 4 joined the chain: `0008_alerts.py` has

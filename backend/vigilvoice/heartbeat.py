@@ -1,0 +1,79 @@
+"""A sign of life from each worker, as a small file beside the job queue.
+
+`python -m vigilvoice.worker <kind>` writes it from the worker's own event loop, so a
+worker that hangs stops beating. The API reads it from the same STATE_PATH. On another
+machine there is no file, and the state of the worker is then unknown, never `running`.
+It holds times only.
+"""
+
+import asyncio
+import json
+import logging
+import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from .files import write_atomic
+
+log = logging.getLogger(__name__)
+KEEP = timedelta(days=1)  # files of workers that ended are removed after this
+
+
+@dataclass(frozen=True)
+class Beat:
+    at: datetime
+    stopped: bool  # it ended by itself; without this, an old `at` means it died or hangs
+
+    def alive(self, now: datetime, stale_s: float) -> bool:
+        return not self.stopped and now - self.at <= timedelta(seconds=stale_s)
+
+
+def _read(path: Path) -> Beat | None:
+    try:
+        data = json.loads(path.read_text("utf-8"))
+        at = datetime.fromisoformat(data["at"])
+        return Beat(at, data["stopped"] is True) if at.tzinfo else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def latest(state: Path, kind: str, stale_s: float = 10) -> Beat | None:
+    """The newest beat of any worker of this kind. One that is alive comes first."""
+    now = datetime.now(UTC)
+    beats = [b for p in (state / "workers").glob(f"{kind}-*.json") if (b := _read(p))]
+    return max(beats, key=lambda b: (b.alive(now, stale_s), b.at), default=None)
+
+
+@asynccontextmanager
+async def beating(state: Path, kind: str, every_s: float) -> AsyncIterator[None]:
+    folder = state / "workers"
+    path = folder / f"{kind}-{os.getpid()}.json"
+
+    def write(stopped: bool) -> None:
+        try:
+            write_atomic(path, json.dumps({"at": datetime.now(UTC).isoformat(),
+                                           "stopped": stopped}))
+        except OSError as e:  # never a reason to stop working
+            log.warning("could not write the heartbeat: %s", type(e).__name__)
+
+    async def repeat() -> None:
+        while True:
+            await asyncio.sleep(every_s)
+            write(False)
+
+    for old in folder.glob(f"{kind}-*.json"):
+        beat = _read(old)
+        if beat is None or datetime.now(UTC) - beat.at > KEEP:
+            old.unlink(missing_ok=True)
+    write(False)
+    task = asyncio.create_task(repeat())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+        write(True)

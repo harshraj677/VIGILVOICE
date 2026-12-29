@@ -99,6 +99,7 @@ async def require_supervisor(request: Request) -> Officer:
 async def _officer(request: HTTPConnection, denied: str,
                    roles: tuple[str, ...] = PERMITTED) -> Officer:
     officer = await signed_in(request)
+    request.state.officer = officer  # so that a refusal can be audited: see api.py
     if officer.role not in roles:
         raise ApiError(403, denied)
     return officer
