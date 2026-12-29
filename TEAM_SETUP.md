@@ -10,7 +10,7 @@ You need: **Git**, **Python 3.13**, **Docker Desktop** (running).
 ## 1. Clone the repository
 
 ```powershell
-git clone <repository URL> vigilvoice
+git clone https://github.com/harshraj677/VIGILVOICE.git vigilvoice
 cd vigilvoice
 ```
 

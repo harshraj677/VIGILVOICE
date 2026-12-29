@@ -88,7 +88,7 @@ instructions for team members, with notes for macOS and Linux, are in
 ### Backend setup
 
 ```powershell
-git clone <repository URL>
+git clone https://github.com/harshraj677/VIGILVOICE.git
 cd <repository folder>\backend
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -e ".[dev]"
