@@ -212,8 +212,7 @@ def free_ports(many: int, kinds: tuple[socket.SocketKind, ...]) -> int:
     raise RuntimeError("no free ports")
 
 
-@pytest.fixture(scope="module")
-def pbx(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Exchange]:
+def run_exchange(folder: Path, **more: str) -> Iterator[Exchange]:
     if not shutil.which("docker") or subprocess.run(
             ["docker", "image", "inspect", IMAGE], capture_output=True).returncode:
         pytest.skip(f"needs Docker with {IMAGE}: see deploy/asterisk/README.md")
@@ -221,12 +220,12 @@ def pbx(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Exchange]:
     rtp = free_ports(10, (socket.SOCK_DGRAM,))
     env = {**os.environ, "PBX_ADDRESS": HOST, "SIP_PORT": str(sip), "AMI_PORT": str(sip + 1),
            "RTP_START": str(rtp), "RTP_END": str(rtp + 9),
-           **{n: secrets.token_hex(12)
+           **more, **{n: secrets.token_hex(12)
               for n in ("SIP_PASSWORD_1001", "SIP_PASSWORD_1002", "AMI_PASSWORD")}}
     project = f"vigilvoice-pbx-test-{uuid4().hex[:8]}"
     compose = ["docker", "compose", "-p", project, "--env-file", os.devnull,
                "-f", str(PBX / "compose.yaml")]
-    printed = tmp_path_factory.mktemp("pbx") / "events.txt"
+    printed = folder / "events.txt"
     watcher = None
     try:
         # --build: the configuration is inside the image, so test the files as they are now.
@@ -244,6 +243,11 @@ def pbx(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Exchange]:
             watcher.kill()
             watcher.wait()
         subprocess.run([*compose, "down", "-v", "-t", "3"], env=env, capture_output=True)
+
+
+@pytest.fixture(scope="module")
+def pbx(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Exchange]:
+    yield from run_exchange(tmp_path_factory.mktemp("pbx"))
 
 
 def test_a_phone_signs_in_and_out(pbx: Exchange) -> None:

@@ -1,17 +1,19 @@
 # Test telephone exchange (Asterisk)
 
-Option 2, Phase 1. A small exchange on your own computer, so that an Android phone with a SIP app can
+Option 2, Phases 1 and 2. A small exchange on your own computer, so that an Android phone with a SIP app can
 make and receive **test calls**. Asterisk 22.9 (long-term support) runs in Docker, separate from
 `deploy/compose.yaml`.
 
-**It is not connected to VIGILVOICE yet.** Calls here are not recorded, transcribed, analysed or shown on
-the dashboard, and they do not pass the call gate. There is no trunk, so no outside number can be called.
+**Only `700` is connected to VIGILVOICE** ([below](#phones-in-a-vigilvoice-live-call-phase-2)). Calls to the
+other numbers are not recorded, transcribed, analysed or shown on the dashboard, and they do not pass the call
+gate. There is no trunk, so no outside number can be called.
 
 | Number | What it is |
 |---|---|
 | `1001` | The Android phone |
 | `1002` | A second phone or a SIP app on a computer |
 | `600` | Echo: you hear yourself. Enough to test with one phone |
+| `700` | Joins the VIGILVOICE live call that the bridge was started for: `1001` as the inmate, `1002` as the outside party |
 
 **Phase 1 status, 29 December 2026**
 
@@ -117,6 +119,53 @@ afterwards. It needs the image from step 1:
 .\.venv\Scripts\python -m pytest tests/test_sip_pbx.py
 ```
 
+## Phones in a VIGILVOICE live call (Phase 2)
+
+```text
+phone -- RTP --> Asterisk -- AudioSocket --> vigilvoice.sip_bridge -- LiveKit room --> live worker (unchanged)
+```
+
+A phone that dials `700` takes its side in one live call, as a browser does on the page `/call`. The call gate,
+the notice, the recording and the ending of a call are the ones that already exist
+([design and limits](../../backend/docs/LIVE_MONITORING.md#phones-on-the-test-exchange)).
+
+**Tested with software phones and synthetic tones** (`backend/tests/test_sip_bridge.py`). **Not tested yet with
+an Android phone or with speech.**
+
+You need the exchange from step 1 (run its last command again after updating), and the API and live worker
+running in development mode ([backend README](../../backend/README.md)). **If the worker has a transcription key,
+it sends the sound to that provider**, as in any monitored call: use acted speech only, or leave the key out.
+
+1. Start a call and note its ID, as in the backend README, but **without** the line that records the notices:
+
+   ```powershell
+   $h = @{ "x-dev-officer" = "TEST-001" }
+   $api = "http://127.0.0.1:8000/v1/live-sessions"
+   (Invoke-RestMethod "http://127.0.0.1:8000/v1/live/contacts" -Headers $h).contacts    # the two IDs
+   $body = @{ inmateId = "INMATE_ID"; contactId = "CONTACT_ID"; authorityRef = "TEST-ORDER-1" } | ConvertTo-Json
+   $id = (Invoke-RestMethod $api -Method Post -Headers $h -ContentType application/json -Body $body).sessionId
+   $id
+   ```
+
+2. In another window, from `backend/`, start the bridge for that call and leave it open:
+
+   ```powershell
+   .\.venv\Scripts\python -m vigilvoice.sip_bridge --officer TEST-001 --session SESSION_ID
+   ```
+
+3. Dial `700` on `1001` and on `1002`. The bridge prints `joined` with the call, the side and the SIP Call-ID.
+   With one phone, let the other side be a tone:
+   `python -m vigilvoice.dev_publish --officer TEST-001 --session SESSION_ID --side outside --seconds 60`.
+4. Tell both people that the call is recorded, then record that they were told. Until then they hear silence:
+
+   ```powershell
+   "inmate","outside" | ForEach-Object { Invoke-RestMethod "$api/$id/notice" -Method Post -Headers $h -ContentType application/json -Body (@{ side = $_ } | ConvertTo-Json) }
+   ```
+
+5. They now hear each other. `(Invoke-RestMethod "$api/$id" -Headers $h).monitoring` says `monitored`.
+6. End it: `Invoke-RestMethod "$api/$id/end" -Method Post -Headers $h`. Both phones are hung up. The recording:
+   `curl.exe -o call.wav "http://127.0.0.1:8000/v1/recordings/$id/audio" -H "x-dev-officer: TEST-001"`.
+
 ## If it does not work
 
 | Problem | Try |
@@ -126,6 +175,7 @@ afterwards. It needs the image from step 1:
 | `ChallengeResponseFailed` | Wrong password in the app |
 | `InvalidAccountID` | Wrong username in the app |
 | The call connects without sound | Allow the microphone, turn media encryption, STUN and ICE off, and check that G.711 (PCMU or PCMA) is on |
+| `700` hangs up at once | Is the bridge running, for a call that is still open? Its window says why. Is port 9092 free (`AUDIO_PORT`)? |
 | To see every SIP message | `docker exec vigilvoice-pbx-asterisk-1 asterisk -rx "pjsip set logger on"`, then `docker logs -f vigilvoice-pbx-asterisk-1` |
 
 ## Stop it

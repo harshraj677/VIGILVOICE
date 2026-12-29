@@ -14,6 +14,7 @@ For a 36-hour hackathon team. Getting set up: [TEAM_SETUP.md](TEAM_SETUP.md).
 | `feature/module-05-dashboard` | Module 5: officer dashboard (Next.js) |
 | `feature/mobile-app` | Calling app |
 | `feature/sip-pbx-setup` | Option 2, Phase 1: a test telephone exchange (`deploy/asterisk`) |
+| `feature/sip-live-audio` | Option 2, Phase 2: phones on that exchange in a live call (`sip_bridge.py`) |
 
 - Work on the branch for your module. For a larger task, branch from it
   (`feature/module-04-alerts-escalation`) and merge back.

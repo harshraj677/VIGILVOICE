@@ -129,8 +129,7 @@ The dashboard is in `dashboard/` and two apps are in `mobile/`, tested in a brow
 ## Option 2, Phase 1: test telephone exchange (SIP)
 
 Asterisk 22.9 in Docker, on the branch `feature/sip-pbx-setup`. For test calls on a private network only.
-It has no trunk and is not connected to LiveKit, the backend or the dashboard, so the phone line
-(M2-06) stays blocked. [Setup guide](deploy/asterisk/README.md).
+It has no trunk, so the phone line (M2-06) stays blocked. [Setup guide](deploy/asterisk/README.md).
 
 | Completed | Pending |
 |---|---|
@@ -138,6 +137,19 @@ It has no trunk and is not connected to LiveKit, the backend or the dashboard, s
 | Software SIP phones: calls with sound both ways, refused passwords and numbers (`tests/test_sip_pbx.py`) | Two people hearing each other in one call |
 | Registration and call events, read-only | |
 | **One Android phone, 29 Dec 2026**: registration, a call to `600`, a call from the exchange, echo heard ([results](deploy/asterisk/README.md)) | |
+
+## Option 2, Phase 2: phones in a live call
+
+On the branch `feature/sip-live-audio`. A phone that dials `700` joins a live call as one of its two sides,
+through `vigilvoice/sip_bridge.py`; the existing live worker captures it unchanged
+([design](backend/docs/LIVE_MONITORING.md#phones-on-the-test-exchange)).
+
+| Built and tested, with software SIP phones and synthetic tones | Remaining |
+|---|---|
+| Live sound both ways, each side on its own channel of the 16 kHz recording | An Android phone, two real devices, real speech |
+| Each stored track traced to its SIP Call-ID through the bridge's log | The SIP Call-ID in the database (needs an agreed migration) |
+| Lost sound shown as `unmonitored`, and recovery; hanging up, dialling again, and the officer ending the call | More than one call in one bridge; sign-in for extensions (G7) |
+| Nobody hears anybody until capture has started | A spoken notice (M2-05) |
 
 ## Test status
 

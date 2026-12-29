@@ -73,6 +73,7 @@ call is neither recorded nor transcribed.
 | The browser page | `vigilvoice/call_page.py`, `vigilvoice/web/` |
 | What a party's browser may ask for | `vigilvoice/device_api.py` |
 | Synthetic audio publisher | `vigilvoice/dev_publish.py` |
+| Phones on the test exchange | `vigilvoice/sip_bridge.py` |
 
 ### REST
 
@@ -305,11 +306,34 @@ written then:
 3. End the call on no answer, busy or hanging up.
 
 A [test exchange](../../deploy/asterisk/README.md) (Asterisk, in Docker) lets SIP phones on one private
-network call each other. It has no trunk and is not connected to LiveKit or the backend, so it
-does not change the table above.
+network join a live call: see [below](#phones-on-the-test-exchange). It has no trunk, so it reaches no
+ordinary phone and does not change the table above.
 
 Until then a second browser stands in for the phone, and the demo must say so. The phone
 network beyond a trunk is not encrypted by us.
+
+### Phones on the test exchange
+
+`vigilvoice/sip_bridge.py`, for development. A phone that dials `700` joins the call's room as
+`inmate` (extension `1001`) or `outside` (`1002`). The live worker, the database and the API are
+unchanged: to them it is a party like any other. How to run it:
+[deploy/asterisk](../../deploy/asterisk/README.md#phones-in-a-vigilvoice-live-call-phase-2).
+
+| Step | What happens |
+|---|---|
+| Sound in | Asterisk ends the phone's RTP (G.711) and sends 8 kHz, 16-bit, mono over TCP (AudioSocket) to the bridge on this computer, 20 ms at a time. LiveKit carries it, and the worker's own stream gives the pipeline 16 kHz in 100 ms frames |
+| Sound out | The other party's track goes back to the phone the same way |
+| Which call | For each phone Asterisk makes a one-time ID and announces it with the extension and the SIP Call-ID through its password-protected event account. The stream must carry that ID, or it is refused. The bridge logs the SIP Call-ID with the LiveKit track ID, which `live_tracks` stores |
+| Before capture | On a monitored call, silence both ways until the worker is in the room, so nobody talks unheard |
+| The phone sends nothing | Nothing is sent on, so the worker's rules apply: `unmonitored` after 3 seconds, `no_audio` ends the call after 15. **Putting a call on hold does this too** |
+| The phone hangs up | The party has left. Dialling `700` again within 20 seconds comes back to the same call; otherwise it ends (`party_left`) |
+| The call ends or fails | The room is gone, and Asterisk hangs up both phones |
+
+**Limits.** One bridge serves one live call, named when it is started. It uses the development
+sign-in (`DEV_AUTH`), so it does not work in production: an extension is not yet tied to a prisoner
+or a contact (G7). The SIP Call-ID is in the bridge's log only: keeping it in the database needs a
+migration that the team has to agree on. The notice is not spoken (M2-05); the officer records it.
+The way between the phone and Asterisk is not encrypted.
 
 ### Security review and limitations
 

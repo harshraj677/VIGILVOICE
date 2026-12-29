@@ -15,11 +15,15 @@ services:
       - /var/log/asterisk:uid=100,gid=101,mode=700
       - /var/spool/asterisk:uid=100,gid=101,mode=700
       - /tmp:uid=100,gid=101
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       PBX_ADDRESS: ${PBX_ADDRESS:-127.0.0.1}
       SIP_PORT: ${SIP_PORT:-5060}
       RTP_START: ${RTP_START:-10000}
       RTP_END: ${RTP_END:-10019}
+      # vigilvoice.sip_bridge, on this computer. Used by 700 only.
+      AUDIO_BRIDGE: host.docker.internal:${AUDIO_PORT:-9092}
       SIP_PASSWORD_1001: ${SIP_PASSWORD_1001:?set it in deploy/asterisk/.env}
       SIP_PASSWORD_1002: ${SIP_PASSWORD_1002:?set it in deploy/asterisk/.env}
       AMI_PASSWORD: ${AMI_PASSWORD:?set it in deploy/asterisk/.env}

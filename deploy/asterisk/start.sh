@@ -9,7 +9,7 @@ for name in SIP_PASSWORD_1001 SIP_PASSWORD_1002 AMI_PASSWORD; do
 done
 umask 077
 for file in /templates/*.conf; do
-  envsubst '$PBX_ADDRESS $SIP_PORT $RTP_START $RTP_END $SIP_PASSWORD_1001 $SIP_PASSWORD_1002 $AMI_PASSWORD' \
+  envsubst '$PBX_ADDRESS $SIP_PORT $RTP_START $RTP_END $AUDIO_BRIDGE $SIP_PASSWORD_1001 $SIP_PASSWORD_1002 $AMI_PASSWORD' \
     < "$file" > "/etc/asterisk/${file##*/}"
 done
 # Asterisk reports an error for each of these that is missing. Empty means its defaults.
