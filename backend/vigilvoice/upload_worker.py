@@ -23,8 +23,10 @@ from .processing import (AudioDecodeError, Part, ToolMissing, convert, cut, find
 from .queue import Job, JobQueue, make_queue
 from .records import WAITING, CallRecord, WorkerCalls
 from .storage import LocalAudioStore
+from .gemini_file import GeminiFileTranscriber, file_configured
 from .transcribe import (InvalidResponse, PendingTranscriber, RateLimited, RejectedAudio,
-                         ServiceUnavailable, Transcriber, TranscriberNotConfigured)
+                         ServiceUnavailable, Transcriber, TranscriberNotConfigured,
+                         TransientError)
 from .transcripts import OPEN, Limits, WorkerTranscripts
 from .upload import sniff
 
@@ -33,6 +35,7 @@ log = logging.getLogger("vigilvoice.upload_worker")
 # waiting: a retry time, another worker or the daily limit. Looked at again later.
 Outcome = Literal["done", "failed", "blocked", "waiting", "skipped"]
 POLL_S = 10
+TEMP_PREFIX = "vigilvoice-work-"  # worker copies; cleanup.py removes any left by a crash
 
 
 class StopPass(Exception):
@@ -105,6 +108,8 @@ class Worker:
             await failed("invalid_response", claim.previous_error != "invalid_response")
         except RejectedAudio:
             await failed("rejected_audio", False)
+        except TransientError:
+            await failed("transient", True)
         except TimeoutError:
             await failed("timeout", True)
         except Exception as e:  # the type only: a message may quote content
@@ -120,7 +125,7 @@ class Worker:
             if parts and not await self.transcripts.can_send(parts):
                 return "waiting"
             await self.calls.set_waiting(record.id, "transcribing")
-            with tempfile.TemporaryDirectory() as folder:  # copies are removed afterwards
+            with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as folder:  # copies are removed afterwards
                 wav, duration = await self._convert(record, folder)
                 if not parts:
                     parts = await self.transcripts.add_parts(
@@ -145,13 +150,14 @@ class Worker:
     async def _process(self, record: CallRecord) -> Outcome:
         if not self.transcriber.ready:  # still check the file, so a bad one is reported
             await self.calls.set_waiting(record.id, "transcribing")
-            with tempfile.TemporaryDirectory() as folder:
+            with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as folder:
                 await self._convert(record, folder)
             await self.calls.set_waiting(record.id, "queued")
             log.warning("call %s waits: transcription is not connected", record.id)
             return "blocked"
         run = await self.transcripts.open_or_latest(
-            record.id, record.prison_id, self.transcriber.provider, self.transcriber.model_name)
+            record.id, record.prison_id, self.transcriber.provider, self.transcriber.model_name,
+            record.reprocess_requested_at)
         if run.status not in OPEN:  # its attempts are spent, or its result is saved
             await self.transcripts.restore_call(run)
             return "skipped"
@@ -247,7 +253,8 @@ async def main(once: bool) -> int:
     await verify(engine)
     sessions = make_sessions(engine)
     worker = Worker(cfg, LocalAudioStore(cfg.audio_storage_path), WorkerCalls(sessions),
-                    make_queue(cfg.redis_url, cfg.state_path), PendingTranscriber(),
+                    make_queue(cfg.redis_url, cfg.state_path),
+                    GeminiFileTranscriber(cfg) if file_configured(cfg) else PendingTranscriber(),
                     WorkerTranscripts(sessions, limits(cfg)))
     if not cfg.redis_url:
         await worker.requeue_waiting()

@@ -18,6 +18,10 @@ All tests used synthetic speech and invented people. Nothing here shows complian
 > merge and migration order are prepared and tested, and dependency 5 has a tested fix. All of these
 > but the heartbeats wait for approval. See [the Module 06 report](../06_SHARED_BACKEND/MODULE_06_FINAL_REPORT.md).
 
+> **Later:** `main` is now merged into this branch, so password sign-in, transcription of recordings and playback work
+> here. Where this report says "blocked by recorded audio", that is solved. The audit log viewer and closing accounts
+> still wait for migration `0012`: see [the proposals](../../backend/proposals/README.md).
+
 ## State of each feature
 
 "This branch" is what runs from the repository today.
@@ -172,7 +176,7 @@ The dashboard also uses the existing routes for recordings, transcripts, live se
 
 1. Back up every development database.
 2. On a new local branch, merge `feature/recorded-audio` and order the migrations: `0008` alerts, `0009` sign-in, `0010` reprocessing, `0011` dashboard access.
-3. Upgrade existing databases as in [the proposal](../../backend/proposals/integration/README.md). One that ran only recorded audio needs an extra step.
+3. Upgrade existing databases as in [the proposal](../../backend/proposals/README.md). One that ran only recorded audio needs an extra step.
 4. Run all tests, then ask for review.
 
 The combined copy used this order on an empty database, and it worked. Step 3 has not been tried.

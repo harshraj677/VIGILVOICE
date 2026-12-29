@@ -3,8 +3,9 @@
     python -m vigilvoice.live_worker
 
 It joins a room only for a monitored call whose notice is recorded on both
-sides. A private call is never joined. No audio is written anywhere. If capture
-fails, the call is ended and the failure recorded; it is never resumed.
+sides. A private call is never joined. The two sides are recorded as they arrive
+(live_recording.py), whatever happens to the transcription. If capture or the
+recording fails, the call is ended and the failure recorded; it is never resumed.
 """
 
 import asyncio
@@ -23,14 +24,21 @@ from .gemini_live import GeminiLiveTranscriber, gemini_configured
 from .live import WorkerLive
 from .live_pipeline import (RATE, Health, LiveResult, LiveTranscriber, PendingLiveTranscriber,
                             SidePipeline)
-from .livekit_service import SIDES, LiveKitRooms, Rooms, check_url, configured, room_token
+from .live_recording import LiveRecorder, complete
+from .livekit_service import (AGENT, SIDES, LiveKitRooms, Rooms, check_url, configured,
+                              room_token)
 from .models import LiveSession
+from .storage import LocalAudioStore
 
 log = logging.getLogger("vigilvoice.live_worker")
-AGENT = "vigilvoice-ingest"
 LEASE_S = 20
 TICK_S = 1.0
 ROOM_GRACE = timedelta(seconds=15)
+STORE_TRIES = 10  # a tick apart; then the call is closed without its recording
+
+
+def audio_store(cfg: Settings) -> LocalAudioStore:
+    return LocalAudioStore(cfg.audio_storage_path, cfg.disk_warn_percent, cfg.disk_stop_percent)
 
 
 class DatabaseSink:
@@ -73,12 +81,17 @@ class Ingest:
             rate_limit_s=cfg.live_rate_limit_s, max_streams=cfg.live_max_streams)
             for side in SIDES}
         self.stop = asyncio.Event()
+        self.recorder = LiveRecorder(audio_store(cfg), live.call_id)
         self.room = rtc.Room()
         self._tracks: dict[str, asyncio.Task[None]] = {}
         self.failed: str | None = None
         self.joined = False
         self._heard: dict[str, float] = {}  # side -> when audio last arrived
         self._present: dict[str, float] = {}  # side -> since when
+
+    @property
+    def recording_failed(self) -> bool:
+        return self.recorder.failed
 
     def silent(self, present: set[str]) -> dict[str, float]:
         """Seconds without audio, for each party now in the room."""
@@ -121,7 +134,9 @@ class Ingest:
                 received += len(data) // 32
                 if not self._muted(side):  # silence from a muted microphone is not audio
                     self._heard[side] = monotonic()
-                pipeline.push(data, self.elapsed_ms())
+                start_ms = pipeline.push(data, self.elapsed_ms())
+                if start_ms is not None:
+                    self.recorder.write(side, start_ms, data)
         finally:
             await stream.aclose()
             await self.repo.track_ended(row, max(self.elapsed_ms(), 0), received,
@@ -164,15 +179,23 @@ class Ingest:
 
     async def run(self) -> None:
         """Until told to stop, or the room is lost after LiveKit's own retries."""
+        await self.recorder.open()  # nothing is heard that cannot be kept
         self._wire()
-        pipelines = [asyncio.create_task(p.run()) for p in self.pipelines.values()]
-        for task in pipelines:
-            task.add_done_callback(self._ended)
+        recording = asyncio.create_task(self.recorder.run())
+        recording.add_done_callback(self._ended)
+        pipelines: list[asyncio.Task[None]] = []
         try:
             token = room_token(self.cfg, str(self.call_id), AGENT, publish=False)
             await asyncio.wait_for(self.room.connect(
                 self.cfg.livekit_url, token, rtc.RoomOptions(auto_subscribe=False)), 15)
+            # The database lets no audio out to a provider until capture is confirmed, and
+            # a refusal lasts for the call. So confirm it first; what arrives meanwhile waits.
+            await self.repo.capture_state(self.call_id, [])
             self.joined = True
+            for pipeline in self.pipelines.values():
+                task = asyncio.create_task(pipeline.run())
+                task.add_done_callback(self._ended)
+                pipelines.append(task)
             for participant in self.room.remote_participants.values():
                 for publication in participant.track_publications.values():
                     if participant.identity in SIDES \
@@ -183,6 +206,8 @@ class Ingest:
             for task in self._tracks.values():
                 self._close(task)
             await asyncio.gather(*self._tracks.values(), return_exceptions=True)
+            self.recorder.stop.set()
+            await asyncio.gather(recording, return_exceptions=True)
             for pipeline in self.pipelines.values():
                 pipeline.finish()
             try:
@@ -206,6 +231,9 @@ class Supervisor:
         self.owner = f"live-{uuid4().hex[:12]}"
         self.make = ingest or (lambda live: Ingest(cfg, repo, live, transcriber))
         self.running: dict[UUID, tuple[Any, asyncio.Task[None]]] = {}
+        self.store = audio_store(cfg)
+        self._store_tries: dict[UUID, int] = {}
+        self._cut_short: set[UUID] = set()  # calls whose recording stopped early
 
     async def beat(self) -> None:
         live = [c for c, (_, task) in self.running.items() if not task.done()]
@@ -223,7 +251,30 @@ class Supervisor:
             await task  # flushes what was received
         except Exception as e:  # the failure is recorded by the caller
             log.warning("call %s: audio ingestion ended with %s", call_id, type(e).__name__)
+        if ingest.recording_failed:
+            self._cut_short.add(call_id)
         await self.repo.release(call_id, self.owner)
+
+    async def _close(self, call_id: UUID) -> None:
+        """Store the recording, then close the record. After a crash the file is still
+        there, so whichever worker closes the call completes it."""
+        tries = self._store_tries.get(call_id, 0) + 1
+        try:
+            recording = await asyncio.to_thread(complete, self.store, call_id)
+        except OSError as e:
+            log.error("call %s: the recording could not be completed (%s)", call_id,
+                      type(e).__name__)
+            if tries < STORE_TRIES:
+                self._store_tries[call_id] = tries
+                raise  # the next tick tries again: another program may have it open
+            await self.repo.error(call_id, "recording_not_stored")  # the file stays
+            recording = None
+        if recording:
+            await self.repo.store_recording(call_id, recording.key, recording.sha256,
+                                            recording.duration_ms, call_id in self._cut_short)
+        await self.repo.finish(call_id)
+        self._store_tries.pop(call_id, None)
+        self._cut_short.discard(call_id)
 
     async def _fail(self, call_id: UUID, code: str) -> None:
         """Record, then close the room, then keep what was received. Safe to repeat."""
@@ -231,7 +282,7 @@ class Supervisor:
             log.error("call %s: capture failed (%s); ending the call", call_id, code)
         await self.rooms.delete(str(call_id))
         await self._stop_ingest(call_id)
-        await self.repo.finish(call_id)
+        await self._close(call_id)
 
     async def _one(self, live: LiveSession, monitored: bool) -> None:
         call_id, room = live.call_id, str(live.call_id)
@@ -241,7 +292,7 @@ class Supervisor:
                     and live.lease_until > datetime.now(UTC):
                 return  # another worker is still flushing
             await self.rooms.delete(room)
-            await self.repo.finish(call_id)
+            await self._close(call_id)
             return
         if call_id in self.doomed:
             await self._fail(call_id, self.doomed.pop(call_id))
@@ -258,7 +309,11 @@ class Supervisor:
                 await self.repo.begin_end(call_id, "room_closed")
                 await self._stop_ingest(call_id)
             return
-        await self.repo.presence(call_id, present)
+        if await self.repo.presence(call_id, present) > self.cfg.party_left_s:
+            # Hung up, or did not come back: nobody is left to talk to.
+            await self.rooms.delete(room)
+            await self.repo.begin_end(call_id, "party_left")
+            return
         if not monitored:
             return
 
@@ -278,7 +333,8 @@ class Supervisor:
 
         ingest, task = entry
         if task.done():
-            await self._fail(call_id, "capture_lost" if ingest.joined else "capture_start_failed")
+            await self._fail(call_id, "recording_failed" if ingest.recording_failed else
+                             "capture_lost" if ingest.joined else "capture_start_failed")
         elif not ingest.joined:
             if monotonic() - self._started[call_id] > self.cfg.capture_start_s:
                 await self._fail(call_id, "capture_start_failed")

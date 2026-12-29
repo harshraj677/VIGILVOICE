@@ -9,7 +9,7 @@ tested. The module is **not fully complete**. Password sign-in, recorded transcr
 audit log viewer and closing accounts need the team to approve one merge and one migration order.
 
 That merge is prepared, and it passes its tests in an isolated copy, called the **merged copy**
-below. The [proposal](../../backend/proposals/integration/README.md) rebuilds it with one command.
+below. The [proposal](../../backend/proposals/README.md) rebuilds it with one command.
 
 Tests used synthetic speech and invented people. They say nothing about accuracy on real calls,
 compliance or readiness for production.
@@ -37,9 +37,10 @@ compliance or readiness for production.
 > without the Module 02 fixes. The merged copy results and browser flows in section 10 are from before
 > that change.
 
-> **Later still:** recorded and live audio are now on `main`. The order is now `0007`, `0009`, `0010`, `0011`, `0008`, and the
-> dashboard's migration is `0012`; read `0011` below as `0012`. Patch 3 and the adoption step are no longer needed.
-> The [proposal](../../backend/proposals/integration/README.md) is current; where this report differs, the proposal is right.
+> **Later still:** `main`, with password sign-in, recorded audio and live audio, is merged into this branch. The order is
+> `0007`, `0009`, `0010`, `0011`, `0008`, and the dashboard's migration is `0012`; read `0011` below as `0012`. Patch 3 and the
+> merge proposal are no longer needed. The rest of this report describes the branch before that; what still needs
+> approval is in [the proposals](../../backend/proposals/README.md).
 
 ### Audit of each part, on this branch
 
@@ -75,7 +76,7 @@ was added.
 ## 4. Files
 
 **Created:** `backend/vigilvoice/` `heartbeat.py`, `worker.py`, `check.py`, `dev.py`;
-`backend/tests/test_shared.py`; `backend/proposals/integration/`; this report; and
+`backend/tests/test_shared.py`; `backend/proposals/`; this report; and
 [the app handoff](../07_MOBILE_APPLICATION/BACKEND_HANDOFF.md).
 
 **Changed:** `api.py`, `auth.py`, `db.py`, `errors.py`, `serve.py`, all shared backend; and
@@ -98,7 +99,7 @@ is new.
 
 Every path gave the same tables, constraints, policies and grants, and kept every row and the audit
 chain. Details are in the
-[proposal](../../backend/proposals/integration/README.md).
+[proposal](../../backend/proposals/README.md).
 
 ## 7. Sign-in and roles
 

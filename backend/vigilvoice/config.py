@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     capture_start_s: float = Field(default=15, gt=0)  # from the notice to audio being received
     audio_warn_s: float = Field(default=3, gt=0)  # a party without audio: unmonitored
     audio_timeout_s: float = Field(default=15, gt=0)  # then the call is ended
+    party_left_s: float = Field(default=20, gt=0)  # to come back; then the call is ended
     ws_ticket_s: float = Field(default=30, gt=0, le=60)
     ws_max_minutes: float = Field(default=15, gt=0, le=60)  # then sign in again
     # Live speech-to-text. Off unless both are set. A free-tier key lets Google use
@@ -77,11 +78,22 @@ class Settings(BaseSettings):
     detection_daily_requests: int = Field(default=500, ge=0)  # all prisons, 24 hours
     ffmpeg_path: str = "ffmpeg"
     ffmpeg_timeout_s: float = 1800.0
-    # PROPOSED (gap G24). Confirm the model limit with a real file.
-    split_seconds: float = 14 * 60
+    # Recorded files: gemini-transcribe-1, off unless set and GEMINI_API_KEY is given.
+    gemini_file_enabled: bool = False
+    gemini_file_model: str = "gemini-transcribe-1"  # stable; called for real 29 Dec 2026
+    file_language_codes: str = ""  # BCP-47 hints, by comma. Empty: automatic
+    # Longest part, overlap included. 4-minute parts worked on 29 Dec 2026; 5.5, 7 and
+    # 14 minutes were refused (503) every time. See vigilvoice/gemini_file.py (G24).
+    split_seconds: float = Field(default=235, gt=20)
     overlap_seconds: float = 5.0
     app_env: Literal["development", "production"] = "production"
-    # Stand-in until sign-in exists. Not authentication. Needs app_env=development.
+    # Officer sign-in (POST /v1/auth/login). PROPOSED values; no second factor yet.
+    session_idle_minutes: float = Field(default=15, gt=0, le=120)
+    session_hours: float = Field(default=12, gt=0, le=24)
+    login_max_failures: int = Field(default=5, ge=1, le=20)  # then the account is locked
+    login_lock_minutes: float = Field(default=15, gt=0)
+    # Also accepts the x-dev-officer header, which trusts any staff number. NOT
+    # authentication. Needs app_env=development and a request made on this machine.
     dev_auth: bool = False
     # Outside the database. Put it where the database administrator cannot write.
     audit_checkpoint_path: Path = Path("var/audit-checkpoints.jsonl")

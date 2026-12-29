@@ -105,6 +105,7 @@ class Call(Base):
     status: Mapped[str]
     failure_reason: Mapped[str | None]  # a short code, never content
     failed_at: Mapped[datetime | None]
+    reprocess_requested_at: Mapped[datetime | None]  # by a supervisor (migration 0010)
     upload_key: Mapped[uuid.UUID | None]  # the client's Idempotency-Key
     request_hash: Mapped[str | None]
 
@@ -333,6 +334,40 @@ class WsTicket(Base):
     token_hash: Mapped[str] = mapped_column(primary_key=True)
     officer_id: Mapped[uuid.UUID]
     expires_at: Mapped[datetime]
+
+
+class OfficerCredential(Base):
+    """A password hash. Set only by an operator; the API may change the lockout."""
+
+    __tablename__ = "officer_credentials"
+    __table_args__ = (
+        ForeignKeyConstraint(["officer_id"], ["officers.id"],
+                             name="officer_credentials_officer_fkey", ondelete="CASCADE"),
+        CheckConstraint("password_hash LIKE 'scrypt$%'", name="hash"),
+        CheckConstraint("failed_attempts >= 0", name="attempts"))
+    officer_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    password_hash: Mapped[str]
+    failed_attempts: Mapped[int] = mapped_column(server_default=text("0"))
+    locked_until: Mapped[datetime | None]
+    changed_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class OfficerSession(Base):
+    """A signed-in browser. Only the SHA-256 of its token is kept."""
+
+    __tablename__ = "officer_sessions"
+    __table_args__ = (
+        ForeignKeyConstraint(["officer_id"], ["officers.id"],
+                             name="officer_sessions_officer_fkey", ondelete="CASCADE"),
+        CheckConstraint("expires_at > created_at", name="expiry"),
+        CheckConstraint("token_hash ~ '^[0-9a-f]{64}$'", name="hash"),
+        Index("officer_sessions_officer_id_idx", "officer_id"))
+    token_hash: Mapped[str] = mapped_column(primary_key=True)
+    officer_id: Mapped[uuid.UUID]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    last_seen_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    expires_at: Mapped[datetime]
+    ended_at: Mapped[datetime | None]
 
 
 class TranscriptionStream(Base):

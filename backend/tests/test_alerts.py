@@ -417,7 +417,7 @@ def test_production_has_no_sign_in_yet(cfg: Settings, db: Database) -> None:
     production = cfg.model_copy(update={"dev_auth": False, "app_env": "production"})
     with TestClient(create_app(production), base_url="http://127.0.0.1",
                     client=("127.0.0.1", 5000)) as c:
-        assert get(c).status_code == 503
+        assert get(c).status_code == 401
 
 
 def test_input_is_checked(client: TestClient, alert: str) -> None:

@@ -38,7 +38,7 @@ be missed, while most calls are ordinary family conversations.
 
 | Component | Purpose | State |
 |---|---|---|
-| Calling app | Prisoner calls an approved contact from a department-owned fixed device | Not built |
+| Calling app | Prisoner calls an approved contact from a department-owned fixed device | Not built. A browser page stands in for it |
 | Backend | Python FastAPI API, workers, PostgreSQL, LiveKit, Gemini | **Partly built** (this repository) |
 | Officer dashboard | Next.js screens for live calls, transcripts, alerts and reports | Not built |
 
@@ -46,11 +46,11 @@ be missed, while most calls are ordinary family conversations.
 
 | Module | Scope | State |
 |---|---|---|
-| 1. Recorded audio analysis | Upload, checks, conversion, transcript storage and reading | Partly built. **Recordings are not yet sent to Gemini**; no search or playback |
-| 2. Live monitoring and transcription | LiveKit calls, each side captured separately, Gemini live transcription, events | Backend partly built and tested with synthetic speech. **Not complete** |
+| 1. Recorded audio analysis | Upload, checks, conversion, transcript storage and reading | Built and tested with synthetic audio: Gemini transcription, playback, reprocessing. **Not complete**: no search or encryption |
+| 2. Live monitoring and transcription | LiveKit calls, each side captured separately, Gemini live transcription, events | Calls between two browsers, live transcript and two-channel recording, tested with synthetic speech. **Not complete**: no phone line, no spoken notice |
 | 3. AI threat detection | Analysis of transcripts into evidence-backed findings for review | Backend built and tested on invented text. Not real-world accuracy |
 | 4. Alerts and incidents | Alert queue, assignment, review, escalation, incidents | Backend built and tested with a fake model. No timed escalation; no real sign-in |
-| 5. Officer dashboard | Screens, reports, analytics | Not started |
+| 5. Officer dashboard | Screens, reports, analytics | Built in `dashboard/` and tested with synthetic data. The audit viewer needs a proposed migration |
 
 Details: [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
@@ -89,7 +89,7 @@ instructions for team members, with notes for macOS and Linux, are in
 
 ```powershell
 git clone https://github.com/harshraj677/VIGILVOICE.git
-cd <repository folder>\backend
+cd VIGILVOICE\backend
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -e ".[dev]"
 ```
@@ -112,7 +112,7 @@ Copy-Item ..\deploy\.env.example ..\deploy\.env  # Docker settings
 ```powershell
 docker compose -f ..\deploy\compose.yaml up -d --wait   # vigilvoice-pg on 127.0.0.1:5433, vigilvoice-livekit on 7880-7882
 .\.venv\Scripts\python -m vigilvoice.setup_db           # creates the two app roles
-.\.venv\Scripts\python -m alembic upgrade head          # migrations 0001 to 0008
+.\.venv\Scripts\python -m alembic upgrade head          # all migrations
 .\.venv\Scripts\python -m vigilvoice.setup_db --dev-officer TEST-001 --prison prison-a
 ```
 
@@ -127,6 +127,7 @@ runs.
 
 ```text
 GEMINI_API_KEY=<your own key from Google AI Studio>
+GEMINI_FILE_ENABLED=true     # recorded files
 GEMINI_LIVE_ENABLED=true     # live transcription
 DETECTION_ENABLED=true       # threat detection worker
 ```
@@ -143,7 +144,9 @@ $env:APP_ENV = "development"; $env:DEV_AUTH = "true"
 .\.venv\Scripts\python -m vigilvoice.detection_worker    # third terminal, for detection
 ```
 
-Requests send `x-dev-officer: TEST-001`. Worked examples for uploads, live calls and
+For a live call, open `http://127.0.0.1:8000/call` (needs a password:
+`python -m vigilvoice.officers set-password TEST-001`). Scripts may send
+`x-dev-officer: TEST-001` in development. Worked examples for uploads, live calls and
 detections: [backend/README.md](backend/README.md).
 
 ## Running tests
@@ -155,11 +158,10 @@ cd backend
 $env:VIGILVOICE_REAL_GEMINI = "1"; .\.venv\Scripts\python -m pytest tests\test_gemini_real.py tests\test_detection_real.py -s   # real Google calls, uses quota
 ```
 
-**Latest full run** (29 December 2026, from the last checkpoint; not re-run for this
-publication): **366 passed, 3 failed, 11 skipped**; `mypy --strict` clean on 59 files.
-The 11 skipped are the real-Google tests, which run only when asked for. The 3 failures
-are timing-sensitive tests that fail intermittently; see
-[PROJECT_STATUS.md](PROJECT_STATUS.md#known-test-failures).
+**Latest full run** (29 December 2026, on `main`): **476 passed, 1 failed, 17 skipped**;
+`mypy` clean on 80 files. The failed test passed 6 of 6 times when run alone, and one other test
+is intermittent. The 17 skipped are the real-Google tests, which run only when asked for.
+Details: [PROJECT_STATUS.md](PROJECT_STATUS.md#test-status).
 
 ## Team development
 

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VIGILVOICE call</title>
+<link rel="stylesheet" href="/call/call.css">
+<script src="/call/livekit-client.umd.js" defer></script>
+<script src="/call/call.js" defer></script>
+</head>
+<body>
+<main>
+<h1>VIGILVOICE</h1>
+<p class="prototype">Prototype. Acted or synthetic conversations only.</p>
+<p id="message" role="alert" hidden></p>
+
+<!-- The officer -->
+
+<form id="sign-in" hidden>
+  <h2>Officer sign-in</h2>
+  <label>Staff number <input name="staffNo" autocomplete="username" required maxlength="64"></label>
+  <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+  <button>Sign in</button>
+</form>
+
+<form id="choose" hidden>
+  <h2>Start a call</h2>
+  <label>Who is calling whom <select name="contact" required></select></label>
+  <label id="authority">Authority for monitoring
+    <input name="authorityRef" maxlength="200" placeholder="Order number"></label>
+  <p id="choose-private" hidden>This is a private call with a lawyer. It is not recorded or monitored.</p>
+  <button>Start the call</button>
+  <button type="button" class="quiet" data-do="sign-out">Sign out</button>
+</form>
+
+<section id="desk" hidden>
+  <h2>Call</h2>
+  <p id="desk-who"></p>
+  <p>Give each person their own link, on their own device. A link works for 2 minutes.
+    Whoever has it can join as that person, so send it only to them.</p>
+  <table>
+    <tr><th scope="row">Inmate</th><td id="inmate-state">Not joined</td>
+      <td><button type="button" data-link="inmate">Copy link</button>
+        <button type="button" class="quiet" data-open="inmate">Open here (test)</button></td></tr>
+    <tr><th scope="row">Outside party</th><td id="outside-state">Not joined</td>
+      <td><button type="button" data-link="outside">Copy link</button>
+        <button type="button" class="quiet" data-open="outside">Open here (test)</button></td></tr>
+  </table>
+  <p>Monitoring: <strong id="monitoring">Waiting for both people</strong></p>
+  <p id="desk-end" hidden></p>
+  <button type="button" class="end" data-do="end">End the call</button>
+  <button type="button" data-do="again" hidden>Start another call</button>
+  <button type="button" class="quiet" data-do="sign-out">Sign out</button>
+  <div id="captions" hidden>
+    <h3>Machine transcript</h3>
+    <p class="small">It may be wrong, and it proves nothing by itself. Only lines since this
+      page was opened are shown.</p>
+    <ol id="lines"></ol>
+    <p class="partial" id="inmate-partial"></p>
+    <p class="partial" id="outside-partial"></p>
+  </div>
+</section>
+
+<!-- The inmate or the outside party. SAMPLE WORDING: the department must approve it,
+     and native speakers must review the Hindi and the Kannada. -->
+
+<section id="notice" hidden>
+  <h2 id="notice-title"></h2>
+  <div data-notice="monitored" hidden>
+    <p lang="en"><strong>This call will be recorded.</strong> A computer will check what is said.
+      Prison officers may listen. The other person is shown this message too. To speak
+      privately with your lawyer, do not join. Tell the officer.</p>
+    <p lang="hi"><strong>यह कॉल रिकॉर्ड की जाएगी।</strong> कंप्यूटर बातचीत की जाँच करेगा। जेल अधिकारी
+      इसे सुन सकते हैं। दूसरे व्यक्ति को भी यही सूचना दिखाई जाती है। अपने वकील से निजी बात करनी हो
+      तो कॉल में शामिल न हों। अधिकारी को बताएँ।</p>
+    <p lang="kn"><strong>ಈ ಕರೆಯನ್ನು ರೆಕಾರ್ಡ್ ಮಾಡಲಾಗುತ್ತದೆ.</strong> ಕಂಪ್ಯೂಟರ್ ಮಾತುಕತೆಯನ್ನು ಪರಿಶೀಲಿಸುತ್ತದೆ.
+      ಕಾರಾಗೃಹದ ಅಧಿಕಾರಿಗಳು ಕೇಳಬಹುದು. ಇನ್ನೊಬ್ಬರಿಗೂ ಇದೇ ಸೂಚನೆಯನ್ನು ತೋರಿಸಲಾಗುತ್ತದೆ. ನಿಮ್ಮ ವಕೀಲರೊಂದಿಗೆ
+      ಖಾಸಗಿಯಾಗಿ ಮಾತನಾಡಬೇಕಿದ್ದರೆ ಕರೆಗೆ ಸೇರಬೇಡಿ. ಅಧಿಕಾರಿಗೆ ತಿಳಿಸಿ.</p>
+  </div>
+  <div data-notice="private" hidden>
+    <p lang="en"><strong>This is a private call with a lawyer.</strong> VIGILVOICE does not record
+      it, and no officer can listen to it through VIGILVOICE.</p>
+    <p lang="hi"><strong>यह वकील के साथ निजी कॉल है।</strong> VIGILVOICE इसे रिकॉर्ड नहीं करता, और कोई
+      अधिकारी VIGILVOICE से इसे सुन नहीं सकता।</p>
+    <p lang="kn"><strong>ಇದು ವಕೀಲರೊಂದಿಗಿನ ಖಾಸಗಿ ಕರೆ.</strong> VIGILVOICE ಇದನ್ನು ರೆಕಾರ್ಡ್ ಮಾಡುವುದಿಲ್ಲ, ಮತ್ತು
+      ಯಾವ ಅಧಿಕಾರಿಯೂ VIGILVOICE ಮೂಲಕ ಇದನ್ನು ಕೇಳಲಾಗುವುದಿಲ್ಲ.</p>
+  </div>
+  <button type="button" data-do="join">I understand. Join the call<br>
+    <span lang="hi">मैं समझ गया/गई। कॉल में शामिल हों</span><br>
+    <span lang="kn">ನನಗೆ ಅರ್ಥವಾಗಿದೆ. ಕರೆಗೆ ಸೇರಿ</span></button>
+  <button type="button" class="quiet" data-do="refuse">I do not want to join</button>
+</section>
+
+<section id="call" hidden>
+  <h2 id="call-label"></h2>
+  <p id="call-state" role="status"></p>
+  <p>Time <strong id="talked">0:00</strong> &middot; time left <span id="left"></span></p>
+  <button type="button" class="end" data-do="leave">End call<br>
+    <span lang="hi">कॉल समाप्त करें</span><br><span lang="kn">ಕರೆ ಮುಗಿಸಿ</span></button>
+</section>
+</main>
+</body>
+</html>

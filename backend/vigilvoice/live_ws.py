@@ -20,7 +20,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from sqlalchemy import delete, func, select
 
 from . import audit
-from .auth import Officer, is_local
+from .auth import Officer, is_local, known_origin
 from .db import Sessions, transaction
 from .live import OPEN
 from .live_api import ticket_hash
@@ -148,8 +148,7 @@ async def _sign_in(socket: WebSocket) -> Officer | None:
 @router.websocket("/v1/live/events")
 async def events(socket: WebSocket, after: int | None = None) -> None:
     cfg = socket.app.state.settings
-    origin = socket.headers.get("origin")
-    if origin is not None and origin != cfg.dashboard_origin:  # browsers always send it
+    if not known_origin(socket):
         await socket.close(1008)
         return
     if cfg.dev_auth and not is_local(socket):  # development sign-in stays on this machine

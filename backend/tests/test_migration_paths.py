@@ -1,5 +1,5 @@
-"""PROPOSED. For the merged code, as backend/tests/test_migration_paths.py: every database
-that exists today reaches the same schema, and no row changes on the way."""
+"""Every database that exists today reaches the same schema, and no row changes on the
+way."""
 
 import asyncio
 import re

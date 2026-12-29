@@ -35,7 +35,7 @@ been repeated on your branch.
   (`transcription_unavailable`).
 - **Fix:** once any session has returned a line, treat this close as a normal drop and open a new session.
   A bad key is still refused at the first connection.
-- **Patch:** [5_quiet_session_close.patch](../../backend/proposals/integration/5_quiet_session_close.patch)
+- **Patch:** [5_quiet_session_close.patch](../../backend/proposals/5_quiet_session_close.patch)
   has the fix and a test, made for your branch at `2ff507e`. The test fails without the fix and passes with it.
 - **Limit:** a session that closes this way before any line has ever come back is still taken for a refused key.
 
@@ -47,7 +47,7 @@ been repeated on your branch.
 - **Shown on your branch:** the test in patch 4, run without the fix, fails: the connection stays open.
 - **Note:** `SECURITY_REVIEW.md` on your branch says that the feed closes within 30 seconds for a signed-out
   officer. That is true only for an account that was switched off.
-- **Patch:** [4_sign_out_ends_feed.patch](../../backend/proposals/integration/4_sign_out_ends_feed.patch)
+- **Patch:** [4_sign_out_ends_feed.patch](../../backend/proposals/4_sign_out_ends_feed.patch)
   applies cleanly to your branch.
 
 ## 3. The call stays open after a crash (fixed on your branch)
@@ -82,8 +82,7 @@ is a safe default, and the app warns about it. Please confirm that it is wanted 
 ## 7. Migration order (settled by CONTRIBUTING.md on `main`)
 
 `0009` to `0011` are on `main`, so Module 04's `0008` follows `0011`: one line in our file, none in yours. The dashboard
-proposal is `0012`. A trial merge with `main` at `7ba230d` has 11 conflicts, three of them in code (`api.py`, `auth.py` and
-`tests/conftest.py`). All are settled in [the proposal](../../backend/proposals/integration/README.md).
+proposal is `0012`. `main` at `7ba230d` is merged into Modules 04 to 08.
 
 ## 8. Device sign-in
 

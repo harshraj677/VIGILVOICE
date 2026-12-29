@@ -97,7 +97,7 @@ first two below are already fixed on `feature/live-audio` (`2ff507e`), which is 
 | Finding | Effect | In the app | Proposed fix |
 |---|---|---|---|
 | **After the app crashes, the server keeps the call open** while the other person stays | The other person is still recorded, and the prisoner cannot call again. Seen for 45 seconds, until the test stopped it | Cannot be solved in the app. The stand-in ends the old call at the next sign-in | End a call when one side has been gone for 30 seconds |
-| Any sound in the second before capture is confirmed stops transcription for the call. An ordinary room is loud enough | Seen in the first full test | **Avoided**: the microphone stays off until the server confirms | Patch 3 in [the proposal](../../backend/proposals/integration/README.md) |
+| Any sound in the second before capture is confirmed stops transcription for the call. An ordinary room is loud enough | Seen in the first full test | **Avoided**: the microphone stays off until the server confirms | Patch 3 in [the proposal](../../backend/proposals/README.md) |
 | A quiet call can stop transcription for every call for 10 minutes | Known from Module 06 | Cannot be solved in the app | Patch 5, same place |
 
 ## 8. Security

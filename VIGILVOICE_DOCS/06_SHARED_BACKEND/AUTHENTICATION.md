@@ -2,7 +2,7 @@
 
 *Specification: Sections 4, 8 and 10.*
 
-> **State, 29 December.** Officer sign-in is built on `feature/recorded-audio`, with scrypt instead of Argon2id and without a one-time code. This branch has development sign-in only. See [the Module 06 report](MODULE_06_FINAL_REPORT.md#7-sign-in-and-roles).
+> **State, 29 December.** Officer sign-in is built, with scrypt instead of Argon2id and without a one-time code. See [the Module 06 report](MODULE_06_FINAL_REPORT.md#7-sign-in-and-roles).
 
 ## Officers
 

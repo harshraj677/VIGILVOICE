@@ -40,6 +40,7 @@ class CallRecord(BaseModel):
     status: Status = "queued"
     failure_reason: str | None = None
     failed_at: datetime | None = None
+    reprocess_requested_at: datetime | None = None
     upload_key: UUID | None = None
     request_hash: str | None = None
 
