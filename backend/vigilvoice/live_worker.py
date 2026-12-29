@@ -357,7 +357,8 @@ class Supervisor:
         entry = self.running.get(call_id)
         if entry is None:
             if live.capture_started_at is None:
-                if live.status == "ready" and await self.repo.claim(call_id, self.owner, LEASE_S):
+                full = 0 < self.cfg.live_max_calls <= len(self.running)
+                if live.status == "ready" and not full and await self.repo.claim(call_id, self.owner, LEASE_S):
                     [fresh] = [s for s, _ in await self.repo.open_sessions()
                                if s.call_id == call_id]
                     ingest = self.make(fresh)

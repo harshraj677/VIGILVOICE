@@ -51,6 +51,9 @@ class Settings(BaseSettings):
     worker_heartbeat_s: float = Field(default=2, gt=0)
     worker_stale_s: float = Field(default=10, gt=0)  # then its calls are ended
     watchdog_s: float = Field(default=2, gt=0)
+    # Calls one live worker captures at a time; 0: no limit. With 1 and a worker for each call,
+    # a worker that dies ends one call. A call that no worker has room for ends by itself.
+    live_max_calls: int = Field(default=0, ge=0, le=100)
     capture_start_s: float = Field(default=15, gt=0)  # from the notice to audio being received
     audio_warn_s: float = Field(default=3, gt=0)  # a party without audio: unmonitored
     audio_timeout_s: float = Field(default=15, gt=0)  # then the call is ended
@@ -92,6 +95,7 @@ class Settings(BaseSettings):
     # Stable, checked 29 Dec 2026, and the one tried for real. gemini-3.8-flash allows
     # 20 requests a day on the free tier and timed out when tried: see THREAT_DETECTION.md.
     detection_model: str = "gemini-3.5-flash-lite"
+    code_words_file: str = ""  # JSON, {"words": "what they mean here"}: hints for the model
     detection_timeout_s: float = Field(default=60, gt=0, le=600)
     detection_window_lines: int = Field(default=40, ge=5, le=200)  # live: the latest lines
     detection_full_lines: int = Field(default=1500, ge=50, le=5000)  # whole call: per request

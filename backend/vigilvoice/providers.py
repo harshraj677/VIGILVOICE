@@ -21,6 +21,7 @@ from .live_pipeline import (AudioChunk, LiveResult, LiveStream, LiveTranscriber,
                             PendingLiveTranscriber, RateLimited, TranscriptionStopped)
 from .sarvam import SarvamClassifier, SarvamFileTranscriber, has_key
 from .sarvam_live import SarvamLiveTranscriber, live_configured
+from .threat_cues import use_code_words
 from .transcribe import PendingTranscriber, Transcriber
 
 log = logging.getLogger(__name__)
@@ -75,6 +76,7 @@ def detector_identity(cfg: Settings) -> tuple[str, str, str]:
 
 
 def make_classifiers(cfg: Settings) -> list[Classifier]:
+    use_code_words(cfg.code_words_file)
     return [SarvamClassifier(cfg) if n == "SARVAM" else GeminiClassifier(cfg)
             for n in usable(cfg, "detection")]
 

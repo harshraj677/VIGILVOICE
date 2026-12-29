@@ -163,7 +163,9 @@ For a live call, open `http://127.0.0.1:8000/call` (needs a password:
 detections: [backend/README.md](backend/README.md).
 
 **Phones (SIP):** two software phones with synthetic voices, through Asterisk and LiveKit to the live worker, on this
-computer only: [start-up](deploy/asterisk/README.md#start-it-all-without-a-phone). Real phones are only partly tested
+computer only: [start-up](deploy/asterisk/README.md#start-it-all-without-a-phone). Two calls at once with
+transcription and alerts: [set-up](deploy/asterisk/README.md#two-calls-at-once-with-transcription-and-detection). That was
+tested with local stand-ins for Google and Sarvam, not with the real services. Real phones are only partly tested
 ([status](PROJECT_STATUS.md#option-2-phase-2-phones-in-a-live-call)).
 
 ## Running tests

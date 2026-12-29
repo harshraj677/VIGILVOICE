@@ -148,7 +148,7 @@ through `vigilvoice/sip_bridge.py`; the existing live worker captures it unchang
 |---|---|
 | Live sound both ways, each side on its own channel of the 16 kHz recording | Sound from an Android phone, and its capture by the live worker; two real devices; real speech |
 | Each stored track traced to its SIP Call-ID through the bridge's log | The SIP Call-ID in the database (needs an agreed migration) |
-| Lost sound shown as `unmonitored`, and recovery; hanging up, dialling again, and the officer ending the call | More than one call in one bridge (each bridge serves one call); sign-in for extensions (G7) |
+| Lost sound shown as `unmonitored`, and recovery; hanging up, dialling again, and the officer ending the call | Sign-in for extensions (G7) |
 | Nobody hears anybody until capture has started | A spoken notice (M2-05) |
 
 **One Android phone, 30 Dec 2026:** joined through `700` as the inmate, and the tester heard a synthetic tone from
@@ -167,6 +167,39 @@ worker that dies. The 15 tests of the bridge and the exchange passed, and so did
 
 **Pending:** the sound of an Android phone's microphone, two real phones, and any human voice. Transcription and
 detection were off in these tests.
+
+## Option 2, Phase 3: AI and several calls at once
+
+On the branch `feature/sip-ai-multi-call`, which joins the SIP work with the Sarvam and threat-cue work of
+`feature/live-audio`. The transcription, detection and alerts are the existing ones, unchanged except where noted
+([how to run it](deploy/asterisk/README.md#two-calls-at-once-with-transcription-and-detection)).
+
+| Part | State |
+|---|---|
+| Two real SIP calls at once through Asterisk, 4 phones | Works. New: extensions `1003` and `1004`, and a bridge that serves each inmate's own open call (`--line`) |
+| Transcript lines and events of each call, by side | Works, with Gemini's adapter and with Sarvam's |
+| A provider that drops its sessions, or whose balance is spent | Reconnects, or turns to the other provider (`AI_FALLBACK_PROVIDER`). Nothing was lost or repeated in the test |
+| Alerts with severity, the words and their context, for the right call | Works. The same finding again does not raise a second alert |
+| Code words | New: a prison's own list (`CODE_WORDS_FILE`), sent to the model as hints. The prison has to supply it |
+| A worker that dies ends only its own call | New: `LIVE_MAX_CALLS=1` and one worker for each call |
+| Decisions | Every alert waits for an officer. Nothing acts on a finding |
+
+**Real and fake in these tests (30 Dec 2026).** Real: Asterisk, the bridge, LiveKit, the workers with both provider
+adapters, PostgreSQL and the API. Synthetic: the phones, which sent tones. **Fake: Google and Sarvam**, replaced by local
+servers that answer by pitch. So the tests show that sound, lines and alerts stay in the right call. **They do not
+show how well the AI hears or judges on a telephone line: no real provider was asked, as no key is set in the test
+environment.** Earlier results with the real providers, without SIP, are in
+[AI_PROVIDERS.md](backend/docs/AI_PROVIDERS.md) and [THREAT_DETECTION.md](backend/docs/THREAT_DETECTION.md).
+
+| Tests run once for this phase | Result |
+|---|---|
+| SIP with AI (`test_sip_ai.py`, new), bridge, exchange | 17 passed |
+| Existing tests of the AI, alerts and live calls | 348 passed. One first failed because LiveKit was configured in the shell of the run; it passed without that |
+| `mypy` on the backend | 2 errors, both in `test_m08_crash.py` on Windows, from before this phase |
+
+**Still open:** real Gemini or Sarvam on SIP sound; human voices; Android and real phones; more than two calls at once.
+One bridge carries all lines, so if it dies, all its calls end. The SIP Call-ID is in the bridge's log, not in the
+database.
 
 ## Test status
 

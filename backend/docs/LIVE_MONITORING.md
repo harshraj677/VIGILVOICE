@@ -329,7 +329,11 @@ unchanged: to them it is a party like any other. How to run it:
 | The phone hangs up | The party has left. Dialling `700` again within 20 seconds comes back to the same call; otherwise it ends (`party_left`) |
 | The call ends or fails | The room is gone, and Asterisk hangs up both phones |
 
-**Limits.** One bridge serves one live call, named when it is started. It uses the development
+**Limits.** With `--session` a bridge serves one live call. With `--line 1001=INMATE` a pair of
+phones belongs to an inmate, and a phone that dials joins the one call that inmate has open; two pairs
+can hold two calls. If the bridge dies, all its calls end. A live worker takes every call unless
+`LIVE_MAX_CALLS` limits it: with 1 and a worker for each call, a worker that dies ends one call, and a call
+that no worker has room for ends as `capture_not_started`. The bridge uses the development
 sign-in (`DEV_AUTH`), so it does not work in production: an extension is not yet tied to a prisoner
 or a contact (G7). The SIP Call-ID is in the bridge's log only: keeping it in the database needs a
 migration that the team has to agree on. The notice is not spoken (M2-05); the officer records it.

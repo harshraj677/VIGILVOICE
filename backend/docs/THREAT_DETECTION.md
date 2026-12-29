@@ -77,6 +77,11 @@ grows by adding phrases (`*` stands for any ending). It does three things:
    same side within 60 seconds, asks a person to look: `threat`, `medium`, certainty `low`,
    `foundBy: rules`. Not if lines close by speak of a film, the kitchen, a court exhibit and so on.
 
+**Code words.** `CODE_WORDS_FILE` names a JSON file with words that mean something else in this prison, such as
+`{"blue soap": "a mobile phone"}`. `*` at the end of a word means any ending. Each one found is sent to the model as a
+hint with its meaning. A code word alone never makes a finding, and none are supplied: staff who know them must write
+the list. The effect on a real model has not been measured. A file that cannot be read stops the worker from starting.
+
 **The Kannada and Roman phrases were not reviewed by a native speaker.**
 
 ## When a call is analysed

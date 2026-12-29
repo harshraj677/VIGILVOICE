@@ -26,6 +26,8 @@ services:
       AUDIO_BRIDGE: host.docker.internal:${AUDIO_PORT:-9092}
       SIP_PASSWORD_1001: ${SIP_PASSWORD_1001:?set it in deploy/asterisk/.env}
       SIP_PASSWORD_1002: ${SIP_PASSWORD_1002:?set it in deploy/asterisk/.env}
+      SIP_PASSWORD_1003: ${SIP_PASSWORD_1003:-}  # optional: a second pair, for a second call
+      SIP_PASSWORD_1004: ${SIP_PASSWORD_1004:-}
       AMI_PASSWORD: ${AMI_PASSWORD:?set it in deploy/asterisk/.env}
     ports:
       - "${PBX_ADDRESS:-127.0.0.1}:${SIP_PORT:-5060}:5060/udp"

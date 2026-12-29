@@ -185,7 +185,8 @@ class Window:
     complete: bool = True  # False: the call is still going or the transcript is partial
 
     def payload(self) -> str:
-        hints = [{"id": f"s{x.segment_id}", "kind": c.kind, "words": c.quote}
+        hints = [{"id": f"s{x.segment_id}", "kind": c.kind, "words": c.quote,
+                  **({"meaning": c.meaning} if c.meaning else {})}
                  for x in self.lines for c in cues(x.text) if c.kind in HINTS]
         return json.dumps({
             "lines": [{"id": f"s{x.segment_id}", "side": x.channel, "lang": x.lang,

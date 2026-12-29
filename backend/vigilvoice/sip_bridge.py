@@ -1,9 +1,12 @@
-"""Carry phones on the test exchange (deploy/asterisk) into one live call. Development only.
+"""Carry phones on the test exchange (deploy/asterisk) into live calls. Development only.
 
     python -m vigilvoice.sip_bridge --officer TEST-001 --session <id>
+    python -m vigilvoice.sip_bridge --officer TEST-001 --line 1001=<inmate> --line 1003=<inmate>
 
-A phone that dials 700 joins the call's LiveKit room as `inmate` (extension 1001) or
-`outside` (1002), as the browser page does. From there the live worker captures it like any
+A phone that dials 700 joins its call's LiveKit room as `inmate` (extension 1001 or 1003) or
+`outside` (1002 or 1004), as the browser page does. With --session, 1001 and 1002 are in that one
+call. With --line, a pair of phones belongs to an inmate, and dialling joins the one call that
+inmate has open at that moment, so the calls of different pairs begin and end on their own. From there the live worker captures it like any
 other party: nothing here records, transcribes or decides anything.
 
 Asterisk ends the phone's RTP and sends its sound here over TCP (AudioSocket: 8 kHz, 16-bit,
@@ -30,7 +33,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from .dev_publish import fetch_token
 
 log = logging.getLogger("vigilvoice.sip_bridge")
-SIDES = {"1001": "inmate", "1002": "outside"}  # by the extension that signed in
+# By the extension that signed in. A pair is one line, named after its inmate's extension.
+SIDES = {"1001": "inmate", "1002": "outside", "1003": "inmate", "1004": "outside"}
+LINES = {"1001": "1001", "1002": "1001", "1003": "1003", "1004": "1003"}
 RATE = 8_000  # of a telephone line
 FRAME_MS = 20
 FRAME = RATE * FRAME_MS // 1000 * 2  # bytes
@@ -142,7 +147,7 @@ class Bridge:
             side = SIDES.get(stream.extension)
             if side is None:
                 raise ValueError(f"extension {stream.extension} has no side in a call")
-            await self._carry(reader, writer, stream, side, await self.place(side))
+            await self._carry(reader, writer, stream, side, await self.place(stream.extension))
         except Exception as e:  # one phone's trouble must not reach the others
             log.warning("a phone was not connected: %s %s", type(e).__name__, e)
         finally:
@@ -259,20 +264,55 @@ def ask_for_place(api: str, officer: str, session: str, side: str) -> Place:
         return Place(got["url"], got["token"], json.load(response)["recorder"])
 
 
+def open_call(api: str, officer: str, inmate: str) -> str:
+    """The call this inmate has open. The database allows one at a time, so a phone cannot
+    end up in the call of somebody else, or in one that is over."""
+    request = urllib.request.Request(f"{api}/v1/live-sessions?limit=200",
+                                     headers={"x-dev-officer": officer})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        found = [s for s in json.load(response)["sessions"]
+                 if s["inmateId"] == inmate and s["status"] not in ("ending", "ended")]
+    if len(found) != 1:
+        raise ValueError("this line's inmate has no open call")
+    return str(found[0]["sessionId"])
+
+
+def line(value: str) -> tuple[str, str]:
+    first, _, inmate = value.partition("=")
+    if first not in LINES.values():
+        raise argparse.ArgumentTypeError(f"use {' or '.join(sorted(set(LINES.values())))}")
+    return first, str(UUID(inmate))
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     parser = argparse.ArgumentParser(prog="python -m vigilvoice.sip_bridge")
     parser.add_argument("--api", default="http://127.0.0.1:8000")
     parser.add_argument("--officer", required=True)
-    parser.add_argument("--session", required=True, type=UUID)
+    which = parser.add_mutually_exclusive_group(required=True)
+    which.add_argument("--session", type=UUID, help="one call, for 1001 and 1002")
+    which.add_argument("--line", type=line, action="append", metavar="EXTENSION=INMATE_ID",
+                       help="a pair of phones, by its first extension, and its inmate")
     args = parser.parse_args()
+    lines = dict(args.line or [])
+    if len(set(lines.values())) < len(args.line or []):
+        raise SystemExit("Each line needs its own extension and its own inmate.")
     exchange = Exchange()
     if not exchange.ami_password.get_secret_value():
         raise SystemExit("AMI_PASSWORD is not set in deploy/asterisk/.env")
 
-    async def place(side: str) -> Place:
-        return await asyncio.to_thread(ask_for_place, args.api, args.officer,
-                                       str(args.session), side)
+    def find(extension: str) -> Place:
+        first = LINES[extension]
+        if args.session and first == "1001":
+            session = str(args.session)
+        elif first in lines:
+            session = open_call(args.api, args.officer, lines[first])
+        else:
+            raise ValueError(f"no call is set for extension {extension}")
+        return ask_for_place(args.api, args.officer, session, SIDES[extension])
+
+    async def place(extension: str) -> Place:
+        return await asyncio.to_thread(find, extension)
 
     asyncio.run(Bridge(exchange, place).run())
 

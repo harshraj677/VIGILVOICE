@@ -246,6 +246,41 @@ it sends the sound to that provider**, as in any monitored call: use acted speec
 6. End it: `Invoke-RestMethod "$api/$id/end" -Method Post -Headers $h`. Both phones are hung up. The recording:
    `curl.exe -o call.wav "http://127.0.0.1:8000/v1/recordings/$id/audio" -H "x-dev-officer: TEST-001"`.
 
+### Two calls at once, with transcription and detection
+
+`1003` (inmate) and `1004` (outside) are a second pair of phones. Set `SIP_PASSWORD_1003` and `SIP_PASSWORD_1004` in
+`deploy/asterisk/.env`, and run the last command of step 1 again.
+
+**With a key, the workers send the sound to Google or Sarvam. Use synthetic or acted speech only.**
+
+1. In `backend/.env`, choose the provider ([all settings](../../backend/docs/AI_PROVIDERS.md)). For Gemini:
+
+   ```text
+   GEMINI_API_KEY=<your key>
+   GEMINI_LIVE_ENABLED=true
+   DETECTION_ENABLED=true
+   LIVE_MAX_CALLS=1                      # with a worker for each call, one that dies ends one call
+   CODE_WORDS_FILE=var/code-words.json   # optional: {"blue soap": "a mobile phone"}
+   ```
+
+2. From `backend/`, each in its own window:
+
+   ```powershell
+   .\.venv\Scripts\python -m vigilvoice.serve
+   .\.venv\Scripts\python -m vigilvoice.worker live         # once for each call
+   .\.venv\Scripts\python -m vigilvoice.worker live
+   .\.venv\Scripts\python -m vigilvoice.worker detection
+   .\.venv\Scripts\python -m vigilvoice.sip_bridge --officer TEST-001 --line 1001=INMATE_A --line 1003=INMATE_B
+   ```
+
+3. Start a call for each inmate, on the dashboard or as above, and dial `700` on all four phones. Each phone joins
+   the call that its line's inmate has open, and is hung up if there is none. The bridge stays on for later calls.
+4. Record the notices of each call. Sound flows up to 3 seconds after a call is shown as monitored; until then neither
+   the other phone nor the recording gets it. Lines and alerts then appear on each call's page.
+
+To check all of this with software phones and without a key, against local stand-ins for Google and Sarvam:
+`.\.venv\Scripts\python -m pytest tests\test_sip_ai.py`.
+
 ## If it does not work
 
 | Problem | Try |

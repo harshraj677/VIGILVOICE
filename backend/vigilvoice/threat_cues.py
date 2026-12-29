@@ -8,7 +8,10 @@ The patterns are data, in threat_cues.json. They do two things and no more:
   uses it to keep the weapon in a finding, and to ask a person to look when the model
   found nothing.
 
-A weapon alone, or a harsh word alone, does nothing. Meaning is the model's work.
+A prison can add its own code words (CODE_WORDS_FILE). They are sent as hints too, with what
+they mean there, as an innocent phrase tells the model nothing by itself.
+
+A weapon alone, a harsh word alone or a code word alone does nothing. Meaning is the model's work.
 """
 from __future__ import annotations
 
@@ -20,7 +23,7 @@ from functools import cache
 from pathlib import Path
 
 SOURCE = Path(__file__).with_name("threat_cues.json")
-HINTS = ("weapon", "harm", "intimidation")
+HINTS = ("weapon", "harm", "intimidation", "code_word")
 APART = 6  # words between a weapon and bringing or using it
 NASAL = str.maketrans("", "", "\u0901\u0902\u093c")  # candrabindu, anusvara, nukta
 SHORT = str.maketrans({"ऊ": "उ", "ू": "ु", "ई": "इ", "ी": "ि",
@@ -58,6 +61,7 @@ class Cue:
     quote: str  # the words as they stand in the line
     first: int  # word numbers, both included
     last: int
+    meaning: str = ""  # of a code word
 
 
 @dataclass(frozen=True)
@@ -71,6 +75,28 @@ class Armed:
 Pattern = tuple[tuple[str, bool], ...]  # folded words, and whether any ending is allowed
 
 
+CODE_WORDS: dict[Pattern, str] = {}  # set once, when a detection worker starts
+
+
+def pattern_of(phrase: str) -> Pattern:
+    return tuple((fold(norm(w.rstrip("*"))), w.endswith("*")) for w in phrase.split())
+
+
+def use_code_words(file: str) -> None:
+    """Read the prison's own list. Without a file there are none; a bad file is an error, as
+    a list that is silently not used would be worse."""
+    CODE_WORDS.clear()
+    if not file:
+        return
+    data = json.loads(Path(file).read_text("utf-8-sig"))
+    if not isinstance(data, dict) or not all(
+            isinstance(m, str) and m.strip() and len(m) <= 200 and pattern_of(p)
+            and all(word for word, _ in pattern_of(p)) for p, m in data.items()):
+        raise ValueError('CODE_WORDS_FILE must hold {"words": "what they mean"}, with a meaning '
+                         "of up to 200 characters for each")
+    CODE_WORDS.update((pattern_of(p), m.strip()) for p, m in data.items())
+
+
 @cache
 def patterns() -> dict[str, tuple[Pattern, ...]]:
     data = json.loads(SOURCE.read_text("utf-8"))
@@ -78,8 +104,7 @@ def patterns() -> dict[str, tuple[Pattern, ...]]:
     for kind, languages in data.items():
         if kind == "about":
             continue
-        phrases = {tuple((fold(norm(w.rstrip("*"))), w.endswith("*")) for w in phrase.split())
-                   for listed in languages.values() for phrase in listed}
+        phrases = {pattern_of(phrase) for listed in languages.values() for phrase in listed}
         found[kind] = tuple(sorted(phrases, key=lambda p: (-len(p), p)))
     return found
 
@@ -102,7 +127,8 @@ def cues(text: str) -> list[Cue]:
     """Every cue in a line, the longest at each place, in order."""
     words = words_of(text)
     found = []
-    for kind, listed in patterns().items():
+    own = tuple(sorted(CODE_WORDS, key=lambda p: (-len(p), p)))
+    for kind, listed in [*patterns().items(), ("code_word", own)]:
         at = 0
         while at < len(words):
             for pattern in listed:
@@ -111,7 +137,8 @@ def cues(text: str) -> list[Cue]:
                         w.startswith(p) if any_ending else w == p
                         for (w, _, _), (p, any_ending) in zip(here, pattern)):
                     found.append(Cue(kind, text[here[0][1]:here[-1][2]], at,
-                                     at + len(pattern) - 1))
+                                     at + len(pattern) - 1,
+                                     CODE_WORDS[pattern] if kind == "code_word" else ""))
                     at += len(pattern) - 1
                     break
             at += 1

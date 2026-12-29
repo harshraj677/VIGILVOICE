@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from itertools import product
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -14,7 +15,7 @@ import pytest
 from vigilvoice.config import Settings
 from vigilvoice.detection import (NO_ALTERNATIVE, SEVERITIES, Checked, Gap, GeminiClassifier,
                                   Line, Reply, Window, check, own_script, severity, strength)
-from vigilvoice.threat_cues import armed, cues, patterns, scripts
+from vigilvoice.threat_cues import armed, cues, patterns, scripts, use_code_words
 
 HINDI = ("ठीक है, ठीक है आज रात आराम से सो ले तू कल तुझे मिलके दिखाऊंगा मैं कौन हूं? तुझे तब पता "
          "चलेगा कि मैं क्या हूं? देसी कट्टा लेके आऊंगा फिर बात करेंगे.")
@@ -203,6 +204,26 @@ def test_hints_are_sent_as_data_and_only_when_there_are_any() -> None:
     assert "weapon" in {h["kind"] for h in sent["hints"]}
     assert all(h["words"] in HINDI and h["id"] == "s1" for h in sent["hints"])
     assert "hints" not in json.loads(window("How is mother?").payload())
+
+
+def test_a_prison_s_own_code_words_are_hints_with_their_meaning(tmp_path: Path) -> None:
+    line = "The blue soap comes on Friday."
+    listed = tmp_path / "words.json"
+    listed.write_text(json.dumps({"blue soap": "a mobile phone"}), "utf-8")
+    try:
+        use_code_words(str(listed))
+        assert json.loads(window(line).payload())["hints"] == [
+            {"id": "s1", "kind": "code_word", "words": "blue soap", "meaning": "a mobile phone"}]
+        assert armed(line) is None
+        # Alone it makes no finding: the model, and then a person, decide what it means.
+        assert not check(window(line), Reply('{"findings": []}')).findings
+        for wrong in ('["blue soap"]', '{"blue soap": ""}', '{"!": "x"}'):
+            listed.write_text(wrong, "utf-8")
+            with pytest.raises(ValueError):
+                use_code_words(str(listed))
+    finally:
+        use_code_words("")
+    assert "hints" not in json.loads(window(line).payload())
 
 
 def test_the_schema_asks_for_every_field_and_uses_no_limits_google_refuses() -> None:

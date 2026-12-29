@@ -44,6 +44,9 @@ class FakeRealtime:
         self.pings = 0
         self.url = ""
 
+    def words(self, hz: int) -> tuple[str, str]:
+        return f"tone {hz}", "en-IN"
+
     async def handle(self, ws: ServerConnection) -> None:
         assert ws.request
         self.queries.append(parse_qs(urlsplit(ws.request.path).query))
@@ -64,10 +67,11 @@ class FakeRealtime:
         async def answer() -> None:
             nonlocal index, sound
             start, end = sound[0], sound[-1] + 100
-            samples = struct.unpack(f"<{PIECE}h", self.pieces[number][start // 100][:PIECE * 2])
+            middle = self.pieces[number][sound[len(sound) // 2] // 100]
+            samples = struct.unpack(f"<{PIECE}h", middle[:PIECE * 2])
             crossings = sum((a < 0) != (b < 0) for a, b in zip(samples, samples[1:]))
             text, language = (self.says.pop(0) if self.says
-                              else (f"tone {round(crossings * 5 / 10) * 10}", "en-IN"))
+                              else self.words(round(crossings * 5 / 10) * 10))
             if self.mode != "deaf":
                 await ws.send(json.dumps({"event": "vad.speech_end", "utterance_idx": index}))
                 if self.mode == "garbage":

@@ -136,7 +136,7 @@ class Service:
     api: httpx.Client
     env: dict[str, str]
     folder: Path
-    worker: subprocess.Popen[bytes]
+    workers: list[subprocess.Popen[bytes]]  # the live worker first
     printed: Path = field(init=False)
     bridging: subprocess.Popen[bytes] = field(init=False)
 
@@ -166,13 +166,15 @@ class Service:
         return tuple(both[0::2]), tuple(both[1::2])
 
     @contextmanager
-    def bridge(self, sid: str) -> Iterator[None]:
-        """The command itself, for this call."""
-        self.printed = self.folder / f"bridge-{sid}.txt"
+    def bridge(self, sid: str = "", lines: dict[str, str] | None = None) -> Iterator[None]:
+        """The command itself, for one call, or for lines: extension and inmate."""
+        what = ["--session", sid] if sid else [
+            x for line in (lines or {}).items() for x in ("--line", "=".join(line))]
+        self.printed = self.folder / f"bridge-{sid or 'lines'}.txt"
         with self.printed.open("w") as out:
             process = self.bridging = subprocess.Popen(
                 [sys.executable, "-m", "vigilvoice.sip_bridge", "--officer", DEV["x-dev-officer"],
-                 "--session", sid, "--api", str(self.api.base_url).rstrip("/")],
+                 *what, "--api", str(self.api.base_url).rstrip("/")],
                 cwd=ROOT, env=self.env, stdout=out, stderr=subprocess.STDOUT)
         try:
             until(15, lambda: "connected to the exchange" in self.log(), "no bridge")
@@ -184,9 +186,14 @@ class Service:
 
 @pytest.fixture
 def service(real: Settings, db: Database, tmp_path: Path) -> Iterator[Service]:  # noqa: F811
+    yield from run_service(real, db, tmp_path, [["-m", "vigilvoice.worker", "live"]])
+
+
+def run_service(real: Settings, db: Database, tmp_path: Path, workers: list[list[str]],
+                pbx_env: dict[str, str] | None = None, **more: str) -> Iterator[Service]:
     audio = free_ports(2, (socket.SOCK_STREAM,))
     port = audio + 1
-    for pbx in run_exchange(tmp_path, AUDIO_PORT=str(audio)):
+    for pbx in run_exchange(tmp_path, AUDIO_PORT=str(audio), **(pbx_env or {})):
         env = {**pbx.env, "DATABASE_URL": db.api, "WORKER_DATABASE_URL": db.worker,
                "APP_ENV": "development", "DEV_AUTH": "true", "GEMINI_API_KEY": "",
                "GEMINI_LIVE_ENABLED": "false", "LIVEKIT_URL": real.livekit_url,
@@ -194,12 +201,12 @@ def service(real: Settings, db: Database, tmp_path: Path) -> Iterator[Service]: 
                "LIVEKIT_API_SECRET": real.livekit_api_secret.get_secret_value(),
                "DISK_STOP_PERCENT": "101", "PARTY_LEFT_S": "6",
                "AUDIO_STORAGE_PATH": str(tmp_path / "audio"),
-               "STATE_PATH": str(tmp_path / "state"), "PYTHONUNBUFFERED": "1"}
+               "STATE_PATH": str(tmp_path / "state"), "PYTHONUNBUFFERED": "1", **more}
         with (tmp_path / "service.txt").open("w") as out:
-            processes = [subprocess.Popen([sys.executable, "-m", *command], cwd=ROOT, env=env,
+            processes = [subprocess.Popen([sys.executable, *command], cwd=ROOT, env=env,
                                           stdout=out, stderr=subprocess.STDOUT)
-                         for command in (("vigilvoice.serve", "--port", str(port)),
-                                         ("vigilvoice.worker", "live"))]
+                         for command in (["-m", "vigilvoice.serve", "--port", str(port)],
+                                         *workers)]
         try:
             with httpx.Client(base_url=f"http://{HOST}:{port}", headers=DEV, timeout=10) as api:
                 def alive() -> bool:
@@ -209,7 +216,7 @@ def service(real: Settings, db: Database, tmp_path: Path) -> Iterator[Service]: 
                         return False
 
                 until(30, alive, "the service did not start")
-                yield Service(pbx, db, api, env, tmp_path, processes[1])
+                yield Service(pbx, db, api, env, tmp_path, processes[1:])
         finally:
             for process in processes:
                 process.terminate()
@@ -347,7 +354,7 @@ def test_two_calls_stay_apart_and_failures_end_a_call(service: Service, tmp_path
     sid = service.session()
     with service.bridge(sid):
         both = phones(sid)
-        service.worker.kill()
+        service.workers[0].kill()
         assert all(phone.was_hung_up(40) for phone in both)
         assert service.status(sid)["failure"] == "worker_lost"
         assert service.status(sid)["monitoring"] == "failed"
