@@ -28,7 +28,7 @@ from sqlalchemy import Text, cast, func, select, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import HTTPConnection
 
-from . import audit, auth
+from . import audit, auth, authorization, posture
 from .auth import Officer
 from .db import transaction
 from .errors import ApiError
@@ -649,6 +649,8 @@ async def settings(request: Request,
         orders = await many(s, """SELECT authority_ref AS reference, count(*) AS calls,
             min(started_at) AS first, max(started_at) AS last FROM calls
             WHERE authority_ref IS NOT NULL GROUP BY 1 ORDER BY 4 DESC LIMIT 100""")
+        register = await authorization.has_register(s)
+        reader = bool(await s.scalar(text(CAN_AUDIT)))
         await audit.append(s, officer.id, "settings_open", f"prison:{officer.prison_id}")
     return {
         "settings": {
@@ -660,6 +662,8 @@ async def settings(request: Request,
             "maxUploadMb": cfg.max_upload_bytes // (1024 * 1024),
             "maxCallMinutes": cfg.live_max_minutes,
             "sessionIdleMinutes": getattr(cfg, "session_idle_minutes", None)},
+        "security": [c.model_dump() for c in posture.controls(
+            cfg, request.app.state.uploads.store.ring is not None, register, reader)],
         "authorities": [{"reference": o["reference"], "calls": o["calls"],
                          "firstUsed": iso(o["first"]), "lastUsed": iso(o["last"])}
                         for o in orders]}

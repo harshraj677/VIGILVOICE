@@ -171,7 +171,7 @@ def cfg_live(real: Settings, db: Database) -> Settings:
     if not installed():
         pytest.skip("no Chrome or Edge is installed")
     give_passwords(db)
-    cfg = real.model_copy(update={"app_env": "production", "dev_auth": False, "party_left_s": 3})
+    cfg = real.model_copy(update={"app_env": "production", "contact_policy_ref": "TEST-POLICY", "dev_auth": False, "party_left_s": 3})
     primed(cfg)
     return cfg
 

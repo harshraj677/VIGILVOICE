@@ -25,6 +25,17 @@ Checked against two versions:
 Issues 3 and 4 were confirmed fixed by your tests and by reading the code. The Module 07 crash test has not
 been repeated on your branch.
 
+## Update from Module 08 (local worktree, not merged)
+
+- **Issue 2** is fixed there: the feed ends about 5 seconds after its session. It replaces patch 4.
+- **Issue 3 was not fully fixed.** With a killed app and a real LiveKit, the call stayed open for **43 seconds**,
+  and the other person was recorded all that time. LiveKit notices a dead app only after about 21 seconds, and
+  until then it hands the worker silence that it makes up itself. The worker took that for sound, so
+  `AUDIO_WARN_S` and `AUDIO_TIMEOUT_S` never applied. Module 08 counts the packets that really arrive. Now the
+  call ends after about 18 seconds, and what the other person says is kept for only the first 3 of them. The
+  transcript then shows a gap. **Please review `live_worker.py`.**
+- A muted party is still taken to be present. If a muted app crashes, the old times apply.
+
 ## 1. A quiet session stops transcription for every call
 
 - **Where:** `gemini_live.py`, `classify()` and `raise_for()`.

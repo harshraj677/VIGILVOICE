@@ -89,6 +89,13 @@ class UploadService:
                      confirm_separate: bool) -> CallRecord:
         authority = check_declarations(authority_ref, not_legal_call)
         started_at = parse_recorded_at(recorded_at, datetime.now(UTC))
+        try:
+            problem = await self.calls.authority_problem(officer.prison_id, authority)
+        except Exception:
+            log.exception("the authority could not be checked")
+            raise ApiError(503, SAVE_FAILED) from None
+        if problem:
+            raise ApiError(422, "This authority does not permit monitoring now.", code=problem)
         head = file.read(16)
         file.seek(0)
         if sniff(head) is None:

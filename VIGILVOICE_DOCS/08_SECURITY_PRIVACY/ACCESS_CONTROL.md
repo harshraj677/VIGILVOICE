@@ -2,6 +2,9 @@
 
 *Specification: Section 10.*
 
+*Tested for every route and every role with real sign-in: `backend/tests/test_m08_access.py`. A new route fails that
+test until somebody writes down who may use it.*
+
 | Action | Monitor | Supervisor | Auditor | Admin |
 |---|---|---|---|---|
 | Listen to calls in own prison | Yes | Yes | No | No |
@@ -22,7 +25,7 @@ An administrator could still create a monitor account for themselves. **Proposed
 - Another prison's record returns 404, exactly like one that does not exist, and the attempt is logged.
 - The last administrator cannot be removed.
 - Nobody can approve their own proposal.
-- Disabling an account takes effect at once, because the session check requires an active officer.
+- Disabling an account takes effect at the next request, because the session check requires an active officer. An open live feed ends within about 5 seconds.
 
 ## Screens by role
 

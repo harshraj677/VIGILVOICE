@@ -22,6 +22,9 @@ PLACES = [Path(root) / where
           for root in (os.environ.get("PROGRAMFILES", ""), os.environ.get("PROGRAMFILES(X86)", ""))
           if root for where in ("Google/Chrome/Application/chrome.exe",
                                 "Microsoft/Edge/Application/msedge.exe")]
+PLACES += [Path("/Applications") / where for where in (  # macOS
+    "Google Chrome.app/Contents/MacOS/Google Chrome",
+    "Microsoft Edge.app/Contents/MacOS/Microsoft Edge")]
 
 
 def installed() -> list[str]:
@@ -120,6 +123,8 @@ class Browser:
              f"--user-data-dir={self.profile}", "--no-first-run", "--no-default-browser-check",
              "--disable-extensions", "--disable-sync", "--disable-background-networking",
              "--disable-component-update", "--disable-default-apps", "--mute-audio",
+             # On macOS that sandbox keeps Chrome from reading the microphone's WAV file.
+             "--disable-features=AudioServiceSandbox",
              "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
              f"--use-file-for-fake-audio-capture={self.microphone}", "about:blank"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -3,8 +3,9 @@
 Keys are built from the call ID only, never from the uploaded file name.
 Originals are written once, hashed while being written and then made read-only.
 
-PENDING: encryption at rest with one key per recording (M1-02). Files are
-stored unencrypted, so do not put real recordings here.
+With RECORDING_KEY_FILE set, new files are encrypted with one key each (recording_crypto.py).
+Without it, and for files stored before it was set, they are not: do not put real recordings
+here. A SHA-256 is always that of the recording itself, encrypted or not.
 """
 
 import asyncio
@@ -13,18 +14,38 @@ import logging
 import os
 import shutil
 import stat
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
 from uuid import UUID, uuid4
 
+from .config import Settings
 from .errors import TOO_LARGE, ApiError
+from .recording_crypto import Damaged, KeyProblem, KeyRing, Opened, Sealer, is_sealed
 
 log = logging.getLogger(__name__)
 CHUNK = 1024 * 1024
 
 
+class Plain:
+    """A recording that is stored as it is. Read like Opened."""
+
+    def __init__(self, file: BinaryIO) -> None:
+        self._file, self.size = file, os.fstat(file.fileno()).st_size
+
+    def read(self, start: int = 0, end: int | None = None) -> Iterator[bytes]:
+        left = (self.size if end is None else min(end, self.size)) - start
+        self._file.seek(start)
+        while left > 0 and (chunk := self._file.read(min(CHUNK, left))):
+            left -= len(chunk)
+            yield chunk
+
+
 class LocalAudioStore:
-    def __init__(self, root: Path, warn_percent: float = 80, stop_percent: float = 95) -> None:
+    def __init__(self, root: Path, warn_percent: float = 80, stop_percent: float = 95,
+                 ring: KeyRing | None = None) -> None:
+        self.ring = ring
         self.root = Path(os.path.abspath(root))
         self.warn_percent = warn_percent
         self.stop_percent = stop_percent
@@ -59,42 +80,93 @@ class LocalAudioStore:
         self.check_space()
         if final.exists():
             raise FileExistsError(key)
+
+        def pieces() -> Iterator[bytes]:
+            size = 0
+            while chunk := source.read(CHUNK):
+                size += len(chunk)
+                if size > max_bytes:
+                    raise ApiError(413, TOO_LARGE)
+                yield chunk
+
+        return key, self.put(key, pieces())
+
+    def put(self, key: str, pieces: Iterator[bytes]) -> str:
+        """Write the whole file or nothing, encrypted if there is a key. Returns the SHA-256
+        of what was given. Takes the place of a file that is there: callers check first."""
+        final = self.path(key)
         temp = final.with_name(f".{uuid4().hex}.part")
-        digest, size = hashlib.sha256(), 0
+        digest = hashlib.sha256()
         try:
             fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "wb") as out:
-                while chunk := source.read(CHUNK):
-                    size += len(chunk)
-                    if size > max_bytes:
-                        raise ApiError(413, TOO_LARGE)
+                sealer = Sealer(out, key, self.ring) if self.ring else None
+                for chunk in pieces:
                     digest.update(chunk)
-                    out.write(chunk)
+                    (sealer or out).write(chunk)
+                if sealer:
+                    sealer.finish()
                 out.flush()
                 os.fsync(out.fileno())
+            if final.exists():  # Windows cannot replace a read-only file
+                os.chmod(final, stat.S_IRUSR | stat.S_IWUSR)
             os.replace(temp, final)
         finally:
             temp.unlink(missing_ok=True)
         os.chmod(final, stat.S_IRUSR)
-        return key, digest.hexdigest()
+        return digest.hexdigest()
+
+    @contextmanager
+    def open(self, key: str) -> Iterator[Plain | Opened]:
+        """The recording as it was given to us. Raises KeyProblem or Damaged."""
+        path = self.path(key)
+        with path.open("rb") as f:
+            if not is_sealed(path):
+                yield Plain(f)
+            elif self.ring is None:
+                raise KeyProblem("This recording is encrypted and RECORDING_KEY_FILE is not set.")
+            else:
+                yield Opened(f, key, self.ring)
+
+    def readable(self, key: str, folder: Path) -> Path:
+        """A path that another program can read. An encrypted recording is opened into
+        `folder`, which the caller removes. A plain one is not copied."""
+        path = self.path(key)
+        if not is_sealed(path):
+            return path
+        copy = folder / "original"
+        fd = os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as out, self.open(key) as recording:
+            for chunk in recording.read():
+                out.write(chunk)
+        return copy
 
     async def save_original(self, call_id: UUID, source: BinaryIO, max_bytes: int) -> tuple[str, str]:
         """Return (key, sha256). Runs in a thread so requests are not blocked."""
         return await asyncio.to_thread(self._write, call_id, source, max_bytes)
 
     def sha256(self, key: str) -> str:
-        with self.path(key).open("rb") as f:
-            return hashlib.file_digest(f, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        with self.open(key) as recording:
+            for chunk in recording.read():
+                digest.update(chunk)
+        return digest.hexdigest()
 
     def intact(self, key: str, sha256: str) -> bool:
+        """A missing key is an error, not damage: the recording must not be replaced."""
         try:
             return self.sha256(key) == sha256
-        except FileNotFoundError:
+        except (FileNotFoundError, Damaged):
             return False
 
     def replace(self, new_key: str, key: str) -> None:
         """Put a checked copy in place of a damaged or missing original."""
         source, target = self.path(new_key), self.path(key)
+        if is_sealed(source):  # it is tied to its name, so it is written again
+            with self.open(new_key) as recording:
+                self.put(key, recording.read())
+            self.delete(new_key)
+            return
         if target.exists():  # Windows cannot replace a read-only file
             os.chmod(target, stat.S_IRUSR | stat.S_IWUSR)
         os.chmod(source, stat.S_IRUSR | stat.S_IWUSR)
@@ -107,3 +179,11 @@ class LocalAudioStore:
         if path.exists():
             os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
             path.unlink()
+
+
+def audio_store(cfg: Settings) -> LocalAudioStore:
+    """The store these settings describe. A key file that cannot be used stops the start:
+    recordings must not be stored unencrypted because of a mistake."""
+    ring = KeyRing.load(Path(cfg.recording_key_file)) if cfg.recording_key_file else None
+    return LocalAudioStore(cfg.audio_storage_path, cfg.disk_warn_percent, cfg.disk_stop_percent,
+                           ring)

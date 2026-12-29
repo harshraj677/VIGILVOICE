@@ -5,7 +5,7 @@
 > **This page is the specification's planned contract.** What is actually built,
 > and how it differs, is in [API_CONTRACTS.md](../../API_CONTRACTS.md).
 
-FastAPI publishes the contract at `/openapi.json`. Turn off the public `/docs` page in production.
+FastAPI publishes the contract at `/openapi.json`, in development only. In production it, `/docs` and `/redoc` do not exist.
 
 ## Officer API
 

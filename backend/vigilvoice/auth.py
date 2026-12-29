@@ -12,7 +12,8 @@ service's own origin or DASHBOARD_ORIGIN, which stops other sites from using it.
 DEV_AUTH (development only, on this machine only) also accepts an x-dev-officer
 header holding any staff number. That trusts the caller and is NOT authentication.
 
-Not done: a second factor (TOTP), and limits by address as well as by account.
+Failures are limited by account and by network address (limits.py).
+Not done: a second factor (TOTP).
 """
 
 import hashlib

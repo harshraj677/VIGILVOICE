@@ -116,7 +116,7 @@ function Call({ id }: { id: string }) {
         {act.error && <ErrorNote error={act.error} />}
         <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
           <div className="min-w-0 space-y-4 xl:order-1">
-            {!s.monitored ? <Unavailable title="Private call">There is no transcript, no audio and no listening for a call with a privileged contact.</Unavailable> : <Captions id={id} session={s} />}
+            {!s.monitored ? <Unavailable title="Private call">There is no transcript, no audio and no listening. The contact is privileged, or their entry on record leaves it unclear.</Unavailable> : <Captions id={id} session={s} />}
           </div>
           <div className="space-y-4 xl:order-2">
             {s.monitored && !over(s) && (
