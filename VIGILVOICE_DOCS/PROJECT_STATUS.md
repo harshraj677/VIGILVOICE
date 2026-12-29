@@ -2,7 +2,7 @@
 
 *As of 29 December 2026. Specification: Sections 1 and 13.*
 
-Parts of the backend for Modules 1, 2 and 3 are built, on the branch `feature/recorded-audio`. Nothing is committed yet. Live calls are transcribed by Gemini, tested on 29 December with **synthetic** English, Hindi and Kannada speech. Module 3 analyses transcripts into findings for a person to review, tested with the real model on 25 invented conversations. No dashboard or app work exists, and recordings are not sent to Gemini.
+Parts of the backend for Modules 1, 2 and 3 are built, on the branch `feature/recorded-audio`. Nothing is committed yet. Live calls are transcribed by Gemini, tested on 29 December with **synthetic** English, Hindi and Kannada speech. Module 3 analyses transcripts into findings for a person to review, tested with the real model on 25 invented conversations. The dashboard is built ([report](05_MODULE_5_OFFICER_DASHBOARD/MODULE_05_FINAL_REPORT.md)), no app work exists here, and recordings are not sent to Gemini.
 
 **The event runs on 29 and 30 December 2026, for 36 hours.**
 
@@ -45,12 +45,14 @@ Stages are defined in [Development roadmap](10_TEAM_PROJECT_MANAGEMENT/DEVELOPME
 | Stage | Work | Status |
 |---|---|---|
 | 0 | Foundation documents | Written |
-| 1 | FastAPI, database, login, roles, audit log | Partly built. See below. No login |
+| 1 | FastAPI, database, login, roles, audit log | Built, except login, which is on `feature/recorded-audio` and blocked by the migration order: see [the Module 06 report](06_SHARED_BACKEND/MODULE_06_FINAL_REPORT.md) |
 | 2 | Upload, transcription, transcript viewer, player | Upload, preparation, transcript storage and reading built. No Gemini, search, playback or screens |
 | 3 | Detection | Backend built: jobs, findings, evidence, review, API. Tested with the real model on invented text. M3-10 to M3-13 (scripted calls with people) not done |
 | 4 | Alerts | Backend built and tested with a fake model, 29 December: see [the summary](../PROJECT_STATUS.md#module-04-alerts-and-incidents). No timed escalation, playback rule or reopening |
 | 5 | Live calls | Backend built and tested with real speech-to-text. No recording, notice audio, phone line, browser client or call page. T4 to T6 not run |
-| 6, 7 | Dashboard, app | Not started |
+| 6 | Dashboard | Built and tested, 29 December, but blocked by integration: see [the final report](05_MODULE_5_OFFICER_DASHBOARD/MODULE_05_FINAL_REPORT.md) |
+| 7 | App | Calling app and officer app built in `mobile/`, tested in a browser. Not run on Android, and the backend has no device sign-in: see [the Module 07 report](07_MOBILE_APPLICATION/MODULE_07_FINAL_REPORT.md) |
+| 8 | Security and privacy | Prepared, not started: see [the baseline](08_SECURITY_PRIVACY/SECURITY_BASELINE.md) and [the tasks](08_SECURITY_PRIVACY/DEVELOPMENT_TASKS.md). Module 08, not a stage of the roadmap |
 
 ## Backend milestone: database (29 December 2026)
 
