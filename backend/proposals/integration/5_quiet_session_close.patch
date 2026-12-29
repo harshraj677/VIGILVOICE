@@ -1,0 +1,68 @@
+--- a/backend/vigilvoice/gemini_live.py
++++ b/backend/vigilvoice/gemini_live.py
+@@ -103,6 +103,7 @@
+         # Shared by every call this worker carries, so one fault is not paid for per call.
+         self.blocked_until = 0.0
+         self.blocked_kind = ""
++        self.proven = False  # a line has come back: the key, model and settings are right
+         self.connects = 0
+         # Until a session has worked, sessions open one at a time, so that a bad key
+         # or a limit costs one request and not one for every side of every call.
+@@ -252,6 +253,7 @@
+             timing = "estimated"
+         self._utterance, self._sound_pending = None, None
+         self._ended.set()
++        self.owner.proven = True
+         line = LiveResult(final.text or "", True, start, end, final.language_code,
+                           timing, self.stream_id, self.finals)
+         self.finals += 1
+@@ -274,7 +276,10 @@
+     def _check(self) -> None:
+         if self._error is not None:
+             error = self._error
+-            if isinstance(error, Exception):
++            # Google also closes a session that has been quiet for long with 1008. That says
++            # nothing about the key, so it must not stop the other calls: open another.
++            ended = self.owner.proven and classify(error)[0] == "refused"
++            if isinstance(error, Exception) and not ended:
+                 self.owner.raise_for(error)
+             raise error
+         if self._sound_pending is not None \
+--- a/backend/tests/test_gemini_live.py
++++ b/backend/tests/test_gemini_live.py
+@@ -66,6 +66,7 @@
+         self.mode = "ok"
+         self.offsets = False
+         self.drop_after: int | None = None  # pieces, in the first session only
++        self.drop_code = 1011
+         self.setups: list[dict[str, Any]] = []
+         self.pieces: list[list[bytes]] = []  # audio received, by session
+         self.connections = 0
+@@ -118,7 +119,7 @@
+             self.pieces[number].append(pcm)
+             if number == 0 and self.drop_after is not None \
+                     and len(self.pieces[0]) >= self.drop_after:
+-                await ws.close(1011, "Internal error encountered.")
++                await ws.close(self.drop_code, "Internal error encountered.")
+                 return
+             if self.mode == "silent" or (self.mode == "silent_first" and number == 0):
+                 position += len(pcm) // 32
+@@ -283,6 +284,18 @@
+     assert lines(db) == [("inmate", 700, 1600, "tone 440", "provider")]
+ 
+ 
++def test_a_policy_close_after_good_lines_stops_nothing(
++        api: TestClient, db: Database, rooms: FakeRooms,  # noqa: F811
++        live_cfg: Settings, worker: Worker, google: FakeGoogle) -> None:  # noqa: F811
++    sid = capturing(api, db, rooms, worker)
++    google.drop_after, google.drop_code = 22, 1008  # after the first answer
++    sink, transcriber = call_through_google(worker, google, gemini_cfg(live_cfg), sid,
++                                            {"inmate": TALK["inmate"]})
++    assert [text for _, _, _, text, _ in lines(db)] == ["tone 440", "tone 440"]
++    assert transcriber.blocked_until == 0 and transcriber.connects == 2
++    assert not [g for g in sink.gaps if g[3] == "transcription_unavailable"]
++
++
+ @pytest.mark.parametrize("mode", ["bad_key", "http403"])
+ def test_an_invalid_key_stops_without_hammering(api: TestClient, db: Database,  # noqa: F811
+                                                 rooms: FakeRooms,  # noqa: F811
