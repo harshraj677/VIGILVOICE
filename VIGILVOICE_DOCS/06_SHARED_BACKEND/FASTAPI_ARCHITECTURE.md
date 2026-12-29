@@ -2,6 +2,8 @@
 
 *Specification: Sections 3 and 12.*
 
+> **What is built, 29 December.** Start each worker with `python -m vigilvoice.worker live`, `detection` or `upload`, or everything with `python -m vigilvoice.dev`. The job queue is a folder until Redis is used. See [the Module 06 report](MODULE_06_FINAL_REPORT.md).
+
 The backend is one Python package, started as four kinds of process. They share models and settings, and scale separately.
 
 ```sh

@@ -8,9 +8,9 @@ specification's full design is in
 
 | Component | Purpose | State |
 |---|---|---|
-| **Calling app** | A prisoner calls an approved contact from a fixed device owned by the department | Not built. A browser page (`/call`) stands in for it, with a link the officer hands out |
-| **Backend** | FastAPI API, background workers, PostgreSQL, LiveKit, Gemini | Partly built: Modules 1 to 4 |
-| **Officer dashboard** | Next.js screens for live calls, transcripts, alerts and reports | Not built |
+| **Calling app** | A prisoner calls an approved contact from a fixed device owned by the department | Built in `mobile/`, tested in a browser only; the backend has no device sign-in. A browser page (`/call`) also connects two sides, with a link the officer hands out |
+| **Backend** | FastAPI API, background workers, PostgreSQL, LiveKit, Gemini | Partly built: Modules 1 to 6 |
+| **Officer dashboard** | Next.js screens for live calls, transcripts, alerts and reports | Built in `dashboard/` |
 
 ## Built today
 
@@ -48,9 +48,9 @@ specification's full design is in
 | Process | Command (from `backend/`) | Does |
 |---|---|---|
 | API | `python -m vigilvoice.serve` | REST, WebSocket and the call page `/call` on `127.0.0.1:8000` |
-| Upload worker | `python -m vigilvoice.upload_worker` | Checks, converts and transcribes uploaded recordings |
-| Live worker | `python -m vigilvoice.live_worker` | Joins live rooms, captures and records each side, transcribes with Gemini, records gaps, sends heartbeats |
-| Detection worker | `python -m vigilvoice.detection_worker` | Analyses transcripts of monitored calls into findings for review, and raises an alert for each |
+| Upload worker | `python -m vigilvoice.worker upload` | Checks, converts and transcribes uploaded recordings |
+| Live worker | `python -m vigilvoice.worker live` | Joins live rooms, captures and records each side, transcribes with Gemini, records gaps, sends heartbeats |
+| Detection worker | `python -m vigilvoice.worker detection` | Analyses transcripts of monitored calls into findings for review, and raises an alert for each |
 
 The live and detection workers coordinate through PostgreSQL: leases on job rows,
 `FOR UPDATE SKIP LOCKED`, and heartbeats in `live_workers`. Upload jobs use a file

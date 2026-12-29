@@ -6,11 +6,15 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from starlette.datastructures import UploadFile
 from starlette.middleware.base import RequestResponseEndpoint
 
+from . import audit
 from .alert_api import help_router
 from .alert_api import router as alert_router
 from .auth import Officer, require_uploader
@@ -18,8 +22,9 @@ from .auth_api import router as auth_router
 from .body_limit import BodyLimit
 from .call_page import router as call_page_router
 from .config import Settings
-from .db import API_ROLE, make_app_engine, make_sessions, verify
-from .errors import ApiError
+from .dashboard_api import router as dashboard_router
+from .db import API_ROLE, make_app_engine, make_sessions, transaction, verify
+from .errors import FAILED, UNAVAILABLE, ApiError
 from .detection_api import calls_router as detection_calls_router
 from .detection_api import router as detection_router
 from .device_api import router as device_router
@@ -38,6 +43,27 @@ from .storage import LocalAudioStore
 from .upload import UploadService, parse_key
 
 log = logging.getLogger(__name__)
+
+
+# These routers audit their own refusals. Every other one is covered by audit_refusal.
+SELF_AUDITED = ("/v1/alerts", "/v1/incidents", "/v1/dashboard")
+
+
+async def audit_refusal(request: Request, error: ApiError) -> None:
+    """Record that an officer was refused by role, or asked for something that is not in
+    their prison. Never changes the answer."""
+    officer: Officer | None = getattr(request.state, "officer", None)
+    path = request.url.path
+    refused = error.status == 403 or error.status == 404 and error.detail == "Not found"
+    if (officer is None or not refused or path.startswith(SELF_AUDITED) or path.endswith("/help")
+            or error.extra.get("code") == "unknown_inmate"):
+        return
+    try:
+        async with transaction(request.app.state.sessions) as s:
+            await audit.append(s, officer.id, "access_refused", f"path:{path[:120]}",
+                               {"method": request.method, "status": error.status})
+    except Exception:
+        log.exception("a refusal could not be audited")
 
 
 class Accepted(BaseModel):
@@ -117,21 +143,47 @@ def create_app(settings: Settings | None = None, queue: JobQueue | None = None,
     app.include_router(alert_router)
     app.include_router(help_router)
     app.include_router(incident_router)
+    app.include_router(dashboard_router)
 
     @app.middleware("http")
     async def no_store(request: Request, call_next: RequestResponseEndpoint) -> Response:
         response = await call_next(request)
-        path = request.url.path  # evidence and sign-in answers are never cached
-        if "/transcript" in path or path.startswith(
-                ("/v1/live", "/v1/auth", "/v1/recordings", "/v1/device", "/v1/alerts",
-                 "/v1/incidents")):
+        if request.url.path.startswith("/v1/"):  # evidence and names are never cached
             response.headers["Cache-Control"] = "no-store"
+            response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
     @app.exception_handler(ApiError)
-    async def api_error(_: Request, error: ApiError) -> JSONResponse:
+    async def api_error(request: Request, error: ApiError) -> JSONResponse:
+        await audit_refusal(request, error)
         return JSONResponse({"detail": error.detail, **error.extra},
                             status_code=error.status)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(_: Request, error: RequestValidationError) -> JSONResponse:
+        """FastAPI's own list, without what was sent: that may be a remark or a name."""
+        return JSONResponse({"detail": [{k: e[k] for k in ("type", "loc", "msg")}
+                                        for e in error.errors()]}, status_code=422)
+
+    async def broken(request: Request, error: Exception) -> JSONResponse:
+        """What no route expected. The log has the details, the answer has none. SQL
+        errors are logged by type only, because their text can hold the values."""
+        if isinstance(error, (DBAPIError, PoolTimeout, OSError)):
+            log.error("%s: %s", request.url.path, type(error).__name__)
+            return JSONResponse({"detail": UNAVAILABLE}, status_code=503)
+        return JSONResponse({"detail": FAILED}, status_code=500)
+
+    for kind in (DBAPIError, PoolTimeout, OSError, Exception):
+        app.add_exception_handler(kind, broken)
+
+    @app.get("/v1/ready")
+    async def ready(request: Request) -> dict[str, bool]:
+        """For a start-up script or a proxy: the API answers and reaches its database."""
+        try:
+            await verify(request.app.state.sessions.kw["bind"])
+        except Exception:
+            raise ApiError(503, UNAVAILABLE) from None
+        return {"ready": True}
 
     @app.post("/v1/recordings", status_code=202, openapi_extra=UPLOAD_BODY)
     async def upload(request: Request, officer: Officer = Depends(require_uploader)) -> Accepted:

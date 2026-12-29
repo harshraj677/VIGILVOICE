@@ -24,6 +24,8 @@ The home screen also shows flags by category, the share of reviewed flags that w
 
 Every export writes an audit entry. In CSV files, put a quote mark before any remark that starts with `=`, `+`, `-` or `@`, or a spreadsheet may run it as a formula.
 
+**Built, 29 December:** date range, counts by day, week or month, CSV, and print or PDF through the browser. Every export and print is audited. **Not built:** the category filter and exports prepared by a worker.
+
 ## Showing accuracy honestly
 
 - **False alarm rate:** false alarms divided by all reviewed alerts, by category and week. Decide whether "unclear" counts as reviewed, and say so on the screen.

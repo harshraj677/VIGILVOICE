@@ -29,6 +29,10 @@ Supervisors can also do everything a monitor can.
 | `GET /v1/audit` | Audit log | Auditor |
 | `/v1/admin/users`, `/v1/admin/categories` | Users, roles, detection categories | Admin |
 
+### Built for the dashboard
+
+These routes exist, all under `/v1/dashboard`: `/me`, `/summary`, `/health`, `/calls`, `/calls/:id`, `/search`, `/people`, `/reports`, `/reports/export`, `/activity`, `/settings`, `/officers`, `/officers/:id/active` and `/audit`. They stand in for the search, reports, audit and user routes above. The last two need a database change that is not approved yet. Roles and details: [Module 05 final report](../05_MODULE_5_OFFICER_DASHBOARD/MODULE_05_FINAL_REPORT.md).
+
 ## Device API
 
 ```text

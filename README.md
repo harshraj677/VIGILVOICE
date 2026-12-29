@@ -49,8 +49,8 @@ be missed, while most calls are ordinary family conversations.
 | 1. Recorded audio analysis | Upload, checks, conversion, transcript storage and reading | Built and tested with synthetic audio: Gemini transcription, playback, reprocessing. **Not complete**: no search or encryption |
 | 2. Live monitoring and transcription | LiveKit calls, each side captured separately, Gemini live transcription, events | Calls between two browsers, live transcript and two-channel recording, tested with synthetic speech. **Not complete**: no phone line, no spoken notice |
 | 3. AI threat detection | Analysis of transcripts into evidence-backed findings for review | Backend built and tested on invented text. Not real-world accuracy |
-| 4. Alerts and incidents | Alert queue, assignment, review, escalation, incidents | Backend built and tested with a fake model. No timed escalation |
-| 5. Officer dashboard | Screens, reports, analytics | Not started |
+| 4. Alerts and incidents | Alert queue, assignment, review, escalation, incidents | Backend built and tested with a fake model. No timed escalation; no real sign-in |
+| 5. Officer dashboard | Screens, reports, analytics | Built in `dashboard/` and tested with synthetic data. The audit viewer needs a proposed migration |
 
 Details: [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
