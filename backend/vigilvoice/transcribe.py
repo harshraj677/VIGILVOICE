@@ -1,7 +1,6 @@
 """Speech to text for recorded files: the interface the worker uses.
 
-PENDING (M1-07, M1-18, gaps G22 and G24): the Gemini client. Nothing here calls
-any outside service.
+The providers are in gemini_file.py and sarvam.py. Nothing here calls any outside service.
 """
 
 from pathlib import Path
@@ -63,4 +62,4 @@ class PendingTranscriber:
     ready = False
 
     async def transcribe(self, wav: Path) -> Transcription:
-        raise TranscriberNotConfigured("Gemini transcription is not connected yet")
+        raise TranscriberNotConfigured("transcription is not connected")

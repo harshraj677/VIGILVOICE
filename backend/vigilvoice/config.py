@@ -1,10 +1,18 @@
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import Field, SecretStr
+from pydantic import BeforeValidator, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 MB = 1024 * 1024
+
+
+def _upper(value: Any) -> Any:
+    return value.strip().upper() if isinstance(value, str) else value
+
+
+Provider = Annotated[Literal["GEMINI", "SARVAM"], BeforeValidator(_upper)]
+ProviderOrNone = Annotated[Literal["GEMINI", "SARVAM", ""], BeforeValidator(_upper)]
 
 
 class Settings(BaseSettings):
@@ -49,6 +57,21 @@ class Settings(BaseSettings):
     party_left_s: float = Field(default=20, gt=0)  # to come back; then the call is ended
     ws_ticket_s: float = Field(default=30, gt=0, le=60)
     ws_max_minutes: float = Field(default=15, gt=0, le=60)  # then sign in again
+    # Who transcribes and who analyses (providers.py, docs/AI_PROVIDERS.md). Empty: AI_PROVIDER.
+    ai_provider: Provider = "GEMINI"
+    transcription_provider: ProviderOrNone = ""
+    detection_provider: ProviderOrNone = ""
+    # Asked when the first one fails. Empty: nobody. Calls may then go to both companies.
+    ai_fallback_provider: ProviderOrNone = ""
+    # Sarvam AI. Used only where it is chosen above. Synthetic or acted audio only.
+    sarvam_api_key: SecretStr = SecretStr("")
+    sarvam_stt_model: str = "saaras:v4"  # live and recorded; tried 29 Dec 2026
+    sarvam_llm_model: str = "sarvam-105b"  # tried 29 Dec 2026
+    sarvam_live_enabled: bool = True
+    sarvam_file_enabled: bool = True
+    # verbatim: words as spoken, for evidence. codemix writes English words in Latin letters.
+    sarvam_stt_mode: Literal["verbatim", "transcribe", "codemix"] = "verbatim"
+    sarvam_llm_max_tokens: int = Field(default=12_000, ge=1000, le=64_000)
     # Live speech-to-text. Off unless both are set. A free-tier key lets Google use
     # the audio to improve its products: synthetic or acted audio only.
     gemini_api_key: SecretStr = SecretStr("")
@@ -65,7 +88,7 @@ class Settings(BaseSettings):
     live_auth_block_s: float = Field(default=600, gt=0)
     live_max_streams: int = Field(default=50, ge=1, le=200)  # sessions per side per call
     # Module 3, threat detection (docs/THREAT_DETECTION.md). PROPOSED values.
-    detection_enabled: bool = False  # and GEMINI_API_KEY
+    detection_enabled: bool = False  # and the key of the provider chosen
     # Stable, checked 29 Dec 2026, and the one tried for real. gemini-3.8-flash allows
     # 20 requests a day on the free tier and timed out when tried: see THREAT_DETECTION.md.
     detection_model: str = "gemini-3.5-flash-lite"

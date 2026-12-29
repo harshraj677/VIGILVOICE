@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { toError, withQuery } from "@/lib/api/client";
 import type { Alert, LiveEvent, Line, Monitoring } from "@/lib/api/types";
-import { istDay, monitoringView, position } from "@/lib/format";
+import { failureText, indicatorLabel, innocentView, istDay, monitoringView, position, waitingText } from "@/lib/format";
 import { EventGate, addLine, noticesAfter, retryDelay, sounds, type Notice } from "@/lib/live-core";
 import { alertRules, incidentRules, mayOpen } from "@/lib/rules";
 import { rowsOf } from "@/lib/stats";
@@ -109,6 +109,20 @@ describe("pages by role", () => {
   });
 });
 
+describe("recordings that wait or failed", () => {
+  it("says what a queued recording waits for", () => {
+    expect(waitingText("ffmpeg_missing")).toMatch(/ffmpeg.*Tell an administrator/);
+    expect(waitingText("something_new")).toMatch(/^Something new\./);
+    expect(waitingText(null)).toMatch(/Waiting for its turn/);
+  });
+  it("prefers the reason that says more", () => {
+    expect(failureText("unreadable_audio", null)).toMatch(/could not be read/);
+    expect(failureText("transcription_failed", "rejected_audio")).toMatch(/refused this audio/);
+    expect(failureText("transcription_failed", "all_parts_failed")).toBe("all parts failed");
+    expect(failureText(null, null)).toBe("no reason was recorded");
+  });
+});
+
 describe("answers from the backend", () => {
   it("reads both kinds of error", () => {
     expect(toError(409, { detail: "Taken", code: "alert_closed" })).toMatchObject({ status: 409, message: "Taken", code: "alert_closed" });
@@ -121,4 +135,17 @@ describe("answers from the backend", () => {
     expect(withQuery("/x", { status: ["a", "b"], cursor: null, q: "", n: 0 })).toBe("/x?status=a&status=b&n=0");
   });
   it("formats positions", () => { expect([0, 61_000, 3_723_000, null].map(position)).toEqual(["0:00", "1:01", "1:02:03", "–:––"]); });
+});
+
+describe("the harmless reading of a finding", () => {
+  it("is shown as supported only when the call was quoted for it", () => {
+    expect(innocentView({ innocentReading: "A play.", innocentReadingSupported: true, foundBy: "model" })).toBe("A play.");
+    expect(innocentView({ innocentReading: "Angry exaggeration." })).toContain("quoted nothing"); // before prompt v2
+    expect(innocentView({ innocentReading: null, foundBy: "model" })).toContain("no words in the transcript");
+    expect(innocentView({ innocentReading: null, foundBy: "rules" })).toContain("Not assessed");
+  });
+  it("names every indicator, and new ones too", () => {
+    expect(indicatorLabel("weapon")).toBe("Weapon");
+    expect(indicatorLabel("some_new_kind")).toBe("Some new kind");
+  });
 });

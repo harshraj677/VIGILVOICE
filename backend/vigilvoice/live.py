@@ -624,6 +624,9 @@ class WorkerLive:
                 await lock(s, 5, live.prison_id)  # events before the audit log, as everywhere
                 await audit.append(s, SYSTEM, "transcription_started", f"call:{call_id}",
                                    {"transcriptId": str(run.id), "model": model})
+            elif provider not in run.provider.split("+"):  # another one took over: name both
+                run.provider = f"{run.provider}+{provider}"
+                run.model_name = f"{run.model_name}+{model}"
             count = await s.scalar(select(func.count()).select_from(TranscriptSegment).where(
                 TranscriptSegment.transcript_id == run.id)) or 0
             row = TranscriptSegment(

@@ -14,6 +14,9 @@
 - [x] M3-08 Retry invalid output twice, then queue it for a person (`needs_review`)
 - [ ] M3-09 Count rejected quotes: **done**, per job. Warning when the count rises: not done
 
+- [x] Sarvam 105B as a second classifier behind the same checks, with fallback (`vigilvoice/sarvam.py`)
+- [ ] Reduce its missed findings: a mixed Hindi and Kannada weapon threat came back empty in 2 of 10 repeats
+
 ## Test set
 
 - [ ] M3-10 25 written as text: 15 concerning, 9 harmless, 1 with missing words (`backend/tests/data/detection_cases.json`). Not yet as calls to record

@@ -116,15 +116,16 @@ not exist. A request over 64 KB, except an upload, gets `413`.
 | Method and path | Request | Response |
 |---|---|---|
 | `POST /v1/recordings` | `multipart/form-data`: `file`, `authorityRef`, `notLegalCall=true`, optional `recordedAt`, `confirmSeparate=true`. Header `Idempotency-Key: <uuid>` | `202 { "callId", "status" }`. `409` for a repeated key with different content, or for audio this prison already holds |
-| `GET /v1/recordings/{callId}/transcript/status` | | `{ callId, callStatus, currentVersion, transcription: { status, version, errorCode, waitingToRetry } \| null }` |
+| `GET /v1/recordings/{callId}/transcript/status` | | `{ callId, callStatus, currentVersion, failureReason, waitingReason, transcription: { status, version, errorCode, waitingToRetry } \| null }`. `failureReason`: a short code once the call failed. `waitingReason`: why no worker will take a waiting upload now (`transcription_off`, `ffmpeg_missing`, `service_refused`, `worker_not_running`), or `null` |
 | `GET /v1/recordings/{callId}/transcript` | | `{ callId, transcriptId, version, status, machineTranscript, provider, modelName, detectedLanguages, durationMs, segmentCount, gaps, text, completedAt }` |
 | `GET /v1/recordings/{callId}/transcript/segments?limit=&cursor=&fromMs=&toMs=&version=` | Send `cursor` or `version`, not both | `{ transcriptId, version, segments: [{ id, index, startMs, endMs, speaker, channel, language, text, words }], … }` with a cursor for the next page |
 | `GET /v1/recordings/{callId}/audio` | Optional `Range: bytes=…` | The original as uploaded, or the recording of an ended live call (stereo WAV, inmate left): `200`, or `206` for a range. `Accept-Ranges: bytes`, `Repr-Digest: sha-256=:…:` (the stored hash of the whole file), `Cache-Control: no-store`. Each request is audited before any byte is sent. `404 no_audio` or `audio_missing`, `409 audio_damaged`, or `503 audio_locked` (encrypted, and the key is not here) |
 | `GET /v1/recordings/{callId}/integrity` | | Hashes the stored file again: `{ callId, intact, problem: null \| "changed" \| "missing", storedSha256, computedSha256, checkedAt }`. Audited |
 | `POST /v1/recordings/{callId}/reprocess` | | **Supervisors only.** `202 { callId, status: "queued" }`. Only for an upload whose transcription failed (`failureReason` `transcription_failed` or `queue_unavailable`). `409 not_failed`, `not_upload`, or `cannot_retry` (an unreadable or damaged file: upload it again). The worker makes the next transcript version; earlier versions are kept |
 
-With `GEMINI_FILE_ENABLED=true` and `GEMINI_API_KEY`, the worker sends recordings to
-`gemini-transcribe-1` in parts of at most 235 s. Otherwise they are checked and
+With a provider set up (Gemini `gemini-transcribe-1`, or Sarvam `saaras:v4`; see
+[AI providers](backend/docs/AI_PROVIDERS.md)), the worker sends recordings to it in parts of at
+most 235 s. Otherwise they are checked and
 converted, and wait as `queued`.
 
 ### Module 2: live calls
@@ -178,8 +179,8 @@ listener token, no notice, no transcript and no analysis.
 | Method and path | Request | Response |
 |---|---|---|
 | `GET /v1/detections?category=&severity=&status=&callId=&limit=&cursor=` | | `{ notice, detections: [detection], nextCursor }`, newest first |
-| `GET /v1/detections/{detectionId}` | | `{ notice, …detection, evidence: [evidence] }` |
-| `GET /v1/detections/{detectionId}/evidence?context=0..10` | | `{ notice, detectionId, callId, evidence: [evidence], context: [{ segmentId, index, channel, startMs, endMs, text, language, timing, quoted }] }` |
+| `GET /v1/detections/{detectionId}` | | `{ notice, …detection, evidence: [evidence], indicatorEvidence }` |
+| `GET /v1/detections/{detectionId}/evidence?context=0..10` | | `{ notice, detectionId, callId, evidence: [evidence], indicatorEvidence, context: [{ segmentId, index, channel, startMs, endMs, text, language, timing, quoted }] }` |
 | `POST /v1/detections/{detectionId}/review` | `{ outcome: "concern" \| "no_concern", note: "3 to 2000 characters" }` | `{ notice, …detection }`. `409 already_reviewed` if done before. **Starts nothing** |
 | `GET /v1/calls/{callId}/analysis` | | `{ callId, monitored, callStatus, analysis, jobs: [job], jobCounts, detections: { pendingReview, reviewed } }` |
 
@@ -197,7 +198,13 @@ listener token, no notice, no transcript and no analysis.
   "category": "coercion",
   "severity": "medium",
   "explanation": "What was said and why it may matter",
-  "innocentReading": "The most likely harmless meaning",
+  "innocentReading": null,
+  "innocentReadingSupported": false,
+  "interpretation": "What the words mean, in plain English",
+  "indicators": ["targeted_person", "weapon"],
+  "spokenLanguage": "hindi", "scripts": ["Devanagari"],
+  "foundBy": "model|rules",
+  "reviewPriority": "immediate|high|standard|routine",
   "startMs": 4000, "endMs": 7500,
   "channels": ["inmate"], "languages": ["kn"],
   "certainty": "low|medium|high",
@@ -205,7 +212,7 @@ listener token, no notice, no transcript and no analysis.
   "immediacy": "none|days|now",
   "transcriptIncomplete": false,
   "timesSeen": 1,
-  "model": { "provider": "google", "name": "gemini-3.5-flash-lite", "promptVersion": "v1" },
+  "model": { "provider": "google", "name": "gemini-3.5-flash-lite", "promptVersion": "v2" },
   "status": "pending_review",
   "requiresHumanReview": true,
   "review": null,
@@ -215,7 +222,25 @@ listener token, no notice, no transcript and no analysis.
 
 After a review, `status` is `reviewed` and `review` is
 `{ outcome, reviewedBy, reviewedAt, note }`. The worker may raise `severity` and
-`timesSeen` while a detection is `pending_review` (merging overlapping live windows).
+`timesSeen` while a detection is `pending_review` (merging overlapping live windows). When
+it raises `severity`, it replaces the explanation too, so that the reason fits.
+
+`model.provider` is `google` or `sarvam`: whichever did the work, also after a fallback.
+
+**Added with prompt v2 (migration `0013`); nothing was removed.**
+
+- `innocentReading` was already nullable. It is now `null` unless words in the transcript
+  support a harmless reading; then `innocentReadingSupported` is `true`. A finding made
+  before v2 may hold a reading with nothing quoted for it (`false`).
+- `indicators`: `targeted_person`, `intent_to_harm`, `weapon`, `planned_confrontation`,
+  `future_timing`, `intimidation`, `condition`, `repeated_intimidation`. Names only; no words
+  of the call.
+- `foundBy: "rules"`: word patterns raised it and the model did not. Always `certainty: low`.
+- `reviewPriority` follows `severity`: how soon a person should look. Nothing else follows.
+- `indicatorEvidence`, with the evidence only, also in `GET /v1/alerts/{alertId}/evidence`:
+  `{ indicators: [{ kind, segmentId, quote, source }], innocentEvidence: { segmentId, quote } | null }`,
+  or `null` for an alert without a finding.
+
 It never changes a reviewed detection.
 
 **Evidence:**

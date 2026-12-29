@@ -30,6 +30,7 @@ BUFFER_MS = 60_000
 MAX_ATTEMPTS = 3  # for one chunk
 LOST_IN_A_ROW = 3  # then wait before trying again, twice as long each time
 MAX_PAUSE_S = 300.0
+FINISH_S = 18.0  # for all attempts at the last lines. The worker allows 30 s, closing included
 LOUD_RMS = 100  # about -50 dBFS. A heuristic: it never decides that nobody spoke
 Health = Literal["ok", "degraded", "down"]
 Timing = Literal["provider", "estimated"]
@@ -71,6 +72,9 @@ class LiveResult:
     # Of a final line: sound before this is answered for. None: up to end_ms. Earlier
     # than end_ms when the line may not have covered all the sound in its span.
     answered_ms: int | None = None
+    # Who heard it, if not the transcriber itself: see providers.FallbackLive.
+    provider: str | None = None
+    model_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -103,9 +107,11 @@ class RateLimited(Exception):
 
 
 class LiveStream(Protocol):
-    """One provider session for one side. `expired`: open a new one next time."""
+    """One provider session for one side. `expired`: open a new one next time.
+    `cut_off`: finish() came back, but the last lines may be missing."""
 
     expired: bool
+    cut_off: bool
 
     async def send(self, chunk: AudioChunk) -> list[Output]: ...
     async def finish(self) -> list[Output]: ...
@@ -143,12 +149,13 @@ class SidePipeline:
                  chunk_ms: int = 1000, retry_s: float = 0.5, timeout_s: float = 10,
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
                  replay_ms: int = 15_000, cooldown_s: float = 15, rate_limit_s: float = 30,
-                 max_streams: int = 50, clock: Callable[[], float] = monotonic) -> None:
+                 max_streams: int = 50, clock: Callable[[], float] = monotonic,
+                 finish_s: float = FINISH_S) -> None:
         self.call_id, self.side, self.transcriber, self.sink = call_id, side, transcriber, sink
         self.chunk_bytes, self.retry_s, self.timeout_s = chunk_ms * BYTES_PER_MS, retry_s, timeout_s
         self.sleep, self.clock = sleep, clock
         self.replay_ms, self.cooldown_s, self.rate_limit_s = replay_ms, cooldown_s, rate_limit_s
-        self.max_streams = max_streams
+        self.max_streams, self.finish_s = max_streams, finish_s
         self.clock_ms: int | None = None  # where the next sample belongs
         self.invalid_frames = 0
         self.streams_opened = 0
@@ -225,14 +232,7 @@ class SidePipeline:
                     if self._queue.empty() and not self._stopped:
                         await self._flush_gap()
                 item = None
-            if self._stream is not None:
-                try:
-                    await self._deliver(
-                        await asyncio.wait_for(self._stream.finish(), self.timeout_s))
-                except Exception as e:
-                    log.warning("call %s %s: stream did not finish: %s",
-                                self.call_id, self.side, type(e).__name__)
-                await self._close()
+            await self._end()
         except BaseException:  # out of time, or broken: what was not sent is a gap as well
             self._give_up("not_transcribed")
             while True:
@@ -246,6 +246,51 @@ class SidePipeline:
         finally:
             self._give_up("not_transcribed")
             await self._flush_gap()
+
+    async def _end(self) -> None:
+        """Get the last lines. If the session fails first, a new one hears the sound it
+        still owes, within a limit. What is owed after that is a gap: see run()."""
+        try:
+            async with asyncio.timeout(self.finish_s):
+                for attempt in range(1, MAX_ATTEMPTS + 1):
+                    if self._stream is None and (
+                            not self._owed or self._stopped
+                            or (self._paused and self.clock() < self._paused[0])):
+                        return
+                    try:
+                        if await self._finish_stream():
+                            await self._report("ok")
+                            return
+                        why = "cut off"
+                    except (TranscriptionStopped, ServiceUnavailable, RateLimited) as e:
+                        log.warning("call %s %s: no last lines: %s",
+                                    self.call_id, self.side, type(e).__name__)
+                        await self._report("degraded")
+                        return
+                    except Exception as e:  # the type only: a message may quote speech
+                        why = type(e).__name__
+                    log.warning("call %s %s: attempt %d at the last lines failed: %s",
+                                self.call_id, self.side, attempt, why)
+                    await self._close()
+                    await self._report("degraded")
+                    if attempt < MAX_ATTEMPTS:
+                        await self.sleep(self.retry_s * 2 ** (attempt - 1))
+        except TimeoutError:
+            log.warning("call %s %s: no time left for the last lines", self.call_id, self.side)
+            await self._report("degraded")
+        finally:
+            await self._close()
+
+    async def _finish_stream(self) -> bool:
+        """False: the last lines may be missing."""
+        results: list[Output] = []
+        if self._stream is None:
+            results += await self._open(self.clock_ms or 0)
+        assert self._stream is not None
+        results += await asyncio.wait_for(self._stream.finish(), self.timeout_s)
+        complete = not self._stream.cut_off
+        await self._deliver(results)
+        return complete or not self._owed
 
     async def _send(self, chunk: AudioChunk) -> None:
         if self._stopped:
@@ -302,16 +347,23 @@ class SidePipeline:
     async def _through_stream(self, chunk: AudioChunk) -> list[Output]:
         results: list[Output] = []
         if self._stream is None:
-            if self.streams_opened >= self.max_streams:
-                raise TranscriptionStopped("too_many_sessions")
-            self.streams_opened += 1
-            replay = self._replay(chunk)
-            first = replay[0].start_ms if replay else chunk.start_ms
-            self._stream = await asyncio.wait_for(
-                self.transcriber.open(self.call_id, self.side, first), self.timeout_s)
-            for old in replay:  # what the failed session took and never answered for
-                results += await asyncio.wait_for(self._stream.send(old), self.timeout_s)
+            results += await self._open(chunk.start_ms)
+        assert self._stream is not None
         results += await asyncio.wait_for(self._stream.send(chunk), self.timeout_s)
+        return results
+
+    async def _open(self, at_ms: int) -> list[Output]:
+        """A new session, which first hears what the failed one never answered for."""
+        if self.streams_opened >= self.max_streams:
+            raise TranscriptionStopped("too_many_sessions")
+        self.streams_opened += 1
+        results: list[Output] = []
+        replay = self._replay(at_ms)
+        first = replay[0].start_ms if replay else at_ms
+        self._stream = await asyncio.wait_for(
+            self.transcriber.open(self.call_id, self.side, first), self.timeout_s)
+        for old in replay:
+            results += await asyncio.wait_for(self._stream.send(old), self.timeout_s)
         return results
 
     def _remember(self, chunk: AudioChunk) -> None:
@@ -331,12 +383,12 @@ class SidePipeline:
         first = self._owed[0][0] if self._owed else math.inf
         self._unanswered = [c for c in self._unanswered if c.end_ms > first]
 
-    def _replay(self, chunk: AudioChunk) -> list[AudioChunk]:
+    def _replay(self, at_ms: int) -> list[AudioChunk]:
         """What a new session must hear first. It stays unanswered: that session may fail
         too. Sound too old to be sent again is a gap."""
         self._unanswered = [c for c in self._unanswered
-                            if chunk.start_ms - c.start_ms <= self.replay_ms]
-        first = self._unanswered[0].start_ms if self._unanswered else chunk.start_ms
+                            if at_ms - c.start_ms <= self.replay_ms]
+        first = self._unanswered[0].start_ms if self._unanswered else at_ms
         for start, end in self._owed:
             self._lost(start, min(end, first), "stream_lost")
         self._answered(first)
@@ -366,9 +418,9 @@ class SidePipeline:
                 continue
             if not r.text.strip() or "\x00" in r.text or not 0 <= r.start_ms <= r.end_ms:
                 continue
-            if r.final:
-                self._answered(r.end_ms if r.answered_ms is None else r.answered_ms)
             await (self.sink.final if r.final else self.sink.partial)(self.side, r)
+            if r.final:  # only once it is stored: if that is cut short, the sound is a gap
+                self._answered(r.end_ms if r.answered_ms is None else r.answered_ms)
 
     def _lost(self, start_ms: int, end_ms: int, reason: str) -> None:
         """Join neighbouring losses, so an outage is one marker and not thousands."""

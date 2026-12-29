@@ -39,7 +39,7 @@ be missed, while most calls are ordinary family conversations.
 | Component | Purpose | State |
 |---|---|---|
 | Calling app | Prisoner calls an approved contact from a department-owned fixed device | Not built. A browser page stands in for it |
-| Backend | Python FastAPI API, workers, PostgreSQL, LiveKit, Gemini | **Partly built** (this repository) |
+| Backend | Python FastAPI API, workers, PostgreSQL, LiveKit, Gemini or Sarvam AI | **Partly built** (this repository) |
 | Officer dashboard | Next.js screens for live calls, transcripts, alerts and reports | Not built |
 
 ## Five modules
@@ -58,10 +58,10 @@ Details: [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ```text
 Recorded file --> upload_worker ----------------------------+
-Live call --> LiveKit --> live_worker --> Gemini Live ------+--> PostgreSQL 16 (RLS, audit log)
+Live call --> LiveKit --> live_worker --> Gemini or Sarvam -+--> PostgreSQL 16 (RLS, audit log)
                                                             |          |
                          detection_worker <-- final lines --+          v
-                         Gemini (JSON schema) --> findings --> REST + WebSocket --> dashboard
+                         Gemini or Sarvam     --> findings --> REST + WebSocket --> dashboard
 ```
 
 More: [ARCHITECTURE.md](ARCHITECTURE.md). Interfaces between modules:
@@ -74,7 +74,7 @@ More: [ARCHITECTURE.md](ARCHITECTURE.md). Interfaces between modules:
 | Backend | Python 3.13, FastAPI 0.170, Uvicorn, Pydantic 2 |
 | Database | PostgreSQL 16 (Docker), SQLAlchemy 2.1 async with asyncpg, Alembic |
 | Live audio | LiveKit server 1.14.1 (Docker), `livekit` Python SDK 1.4 |
-| AI | Google Gemini through `google-genai` 3.12: `gemini-transcribe-live-1` (live speech), `gemini-3.5-flash-lite` (detection), `gemini-3.8-flash-tts` (test speech only) |
+| AI | Google Gemini through `google-genai` 3.12: `gemini-transcribe-live-1` (live speech), `gemini-3.5-flash-lite` (detection), `gemini-3.8-flash-tts` (test speech only). Optional: Sarvam AI `saaras:v4` (speech) and `sarvam-105b` (detection) |
 | Checks | pytest, mypy `--strict` |
 | Planned | Next.js dashboard, calling app |
 
@@ -135,6 +135,19 @@ DETECTION_ENABLED=true       # threat detection worker
 On Google's free tier, **what you send may be used to improve Google's products**. Use
 only synthetic or acted audio and text. Never put a key in code, documents or chat.
 
+### Sarvam AI (optional)
+
+A second provider for Hindi, Kannada, English and mixed speech. Gemini stays the default.
+
+```text
+AI_PROVIDER=SARVAM           # or GEMINI; TRANSCRIPTION_PROVIDER and DETECTION_PROVIDER choose apart
+SARVAM_API_KEY=<your own key from dashboard.sarvam.ai>
+DETECTION_ENABLED=true
+```
+
+Models, endpoints, prices, fallback and limits: [AI_PROVIDERS.md](backend/docs/AI_PROVIDERS.md).
+Existing databases need `python -m alembic upgrade head` (migration `0014`).
+
 ### Run
 
 ```powershell
@@ -160,6 +173,7 @@ cd backend
 .\.venv\Scripts\python -m pytest                                  # needs Docker running; makes its own test databases
 .\.venv\Scripts\python -m mypy --strict vigilvoice migrations tests
 $env:VIGILVOICE_REAL_GEMINI = "1"; .\.venv\Scripts\python -m pytest tests\test_gemini_real.py tests\test_detection_real.py -s   # real Google calls, uses quota
+$env:VIGILVOICE_REAL_SARVAM = "1"; .\.venv\Scripts\python -m pytest tests\test_sarvam_real.py -s   # real Sarvam calls, costs money
 ```
 
 **Latest full run** (29 December 2026, on `main`): **476 passed, 1 failed, 17 skipped**;

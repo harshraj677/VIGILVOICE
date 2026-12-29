@@ -62,6 +62,8 @@ row-level security, the audit log, database migrations, and the severity rules.
   | `0010` | Module 1, reprocessing | `main` |
   | `0011` | Module 2, the recording of a live call | `main` |
   | `0012` | Proposed, not approved: dashboard audit viewer and closing accounts | `backend/proposals/` |
+  | `0013` | Module 3, what a finding is made of (`detections.details`). Awaiting a second reviewer | `feature/live-audio` |
+  | `0014` | Two AI providers: the worker may correct provider names (rights only). Awaiting a second reviewer | `feature/live-audio` |
 
 - **Claim the next number with the team before writing one**, by adding it here.
 - `0009` to `0011` reached `main` first, so Module 4 joined the chain: `0008_alerts.py` has
@@ -74,6 +76,7 @@ row-level security, the audit log, database migrations, and the severity rules.
 - `0009` and `0010` were pushed as `0008` and `0009` for a few hours on 29 December. If
   you ran them on a local database then, correct its version once: `alembic stamp 0009`
   if it says `0008`, or `alembic stamp 0010` if it says `0009`.
+- `0013` follows `0008`, and `0014` follows `0013`. If the proposed `0012` is adopted, it must follow `0014`.
 - Never edit a migration that is already on `main`. Add a new one.
 - Each migration needs an upgrade, a downgrade (or a downgrade that refuses safely,
   as `0006` to `0008` do), and a test.

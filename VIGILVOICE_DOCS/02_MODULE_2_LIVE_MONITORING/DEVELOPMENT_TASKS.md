@@ -54,6 +54,11 @@ side that was never transcribed when someone spoke in the first second. Details:
 - [ ] M2-12 Transcribe again after the call, following the decision on [G11](../PROJECT_STATUS.md#known-gaps-in-the-specification)
 - [x] M2-13 Reject segments for unmonitored calls in the database, [G15](../PROJECT_STATUS.md#known-gaps-in-the-specification)
 
+## Second provider
+
+- [x] Live transcription with Sarvam AI `saaras:v4` (Realtime API, one session per side), with fallback (`vigilvoice/sarvam_live.py`, `backend/docs/AI_PROVIDERS.md`). *Synthetic speech only*
+- [ ] A live call between two browsers with Sarvam, and a long one
+
 ## Tests
 
 - [ ] M2-14 T4, T5 and T6, recording the measured delay

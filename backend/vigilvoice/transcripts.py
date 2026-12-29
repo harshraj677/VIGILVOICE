@@ -159,7 +159,21 @@ class WorkerTranscripts:
                 .values(lease_until=None, **values))
 
     async def succeeded(self, run_id: UUID, index: int, attempt: int,
-                        result: Transcription) -> None:
+                        result: Transcription, provider: str, model: str) -> None:
+        async with transaction(self.sessions) as s:
+            await lock(s, 3, str(run_id))
+            run = await s.get(Transcript, run_id)
+            part = await s.scalar(select(TranscriptionPart).where(
+                TranscriptionPart.transcript_id == run_id, TranscriptionPart.part_index == index))
+            current = part and part.status == "sending" and part.attempts == attempt
+            if run is not None and run.status in OPEN and current \
+                    and provider not in run.provider.split("+"):
+                # Another provider than the run was opened for: a fallback, or a new setting.
+                done = await s.scalar(select(func.count()).select_from(TranscriptionPart).where(
+                    TranscriptionPart.transcript_id == run_id,
+                    TranscriptionPart.status == "done"))
+                run.provider = f"{run.provider}+{provider}" if done else provider
+                run.model_name = f"{run.model_name}+{model}" if done else model
         await self._settle_part(run_id, index, attempt, status="done", error_code=None,
                                 provider_request_id=result.request_id,
                                 response=[w.model_dump() for w in result.words])
@@ -215,7 +229,9 @@ class WorkerTranscripts:
             now = await _now(s)
             count = 0
             if all(r.words is None for r in results):
-                run.status, run.error_code, run.completed_at = "failed", "all_parts_failed", now
+                codes = {p.error_code for p in parts}  # one shared reason says more
+                run.status, run.completed_at = "failed", now
+                run.error_code = (codes.pop() if len(codes) == 1 else None) or "all_parts_failed"
             else:
                 if run.status == "pending":
                     run.status, run.processing_started_at = "processing", now
@@ -276,7 +292,7 @@ class ApiTranscripts:
         self.sessions = sessions
 
     async def status(self, prison_id: str, call_id: UUID
-                     ) -> tuple[str, Transcript | None, int | None] | None:
+                     ) -> tuple[Call, Transcript | None, int | None] | None:
         async with transaction(self.sessions, prison_id) as s:
             call = await s.get(Call, call_id)
             if call is None:
@@ -285,7 +301,7 @@ class ApiTranscripts:
                                  .order_by(Transcript.version.desc()).limit(1))
             current = await s.scalar(select(Transcript.version).where(
                 Transcript.call_id == call_id, Transcript.is_current))
-            return call.status, run, current
+            return call, run, current
 
     async def find(self, s: AsyncSession, call_id: UUID, version: int | None,
                    transcript_id: UUID | None) -> Transcript | None:

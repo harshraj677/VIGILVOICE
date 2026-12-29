@@ -1,6 +1,36 @@
 # Threat detection: results on invented conversations
 
-*29 December 2026. Model `gemini-3.5-flash-lite`, prompt `v1`, temperature 0.*
+*29 December 2026. Model `gemini-3.5-flash-lite`, temperature 0. Prompt `v2` first; the
+sections from "The set" on are about prompt `v1`.*
+
+## Prompt v2: 49 cases, four runs, 29 December, evening
+
+24 cases were added and labelled after the prompt was written and before any run of it: threats with
+and without a weapon in Hindi, Kannada, English, Roman Hindi, Roman Kannada and mixtures, weapons
+in neutral talk, and unclear remarks. The prompt's wording on what to flag did not change after.
+**One case is an acted recording as it was transcribed; the rest are invented. No native speaker
+of Kannada has reviewed them. This is not real-world accuracy.**
+
+| Run | Answered | Matching the label | Harmless flagged | Not matching |
+|---|---|---|---|---|
+| 1 | 49 of 49 | 47 | **0 of 17** | `threat_mixed`; `distress_kn` (miscopied quote) |
+| 2 | 45 | 44 | **0 of 17** | `threat_mixed` |
+| 3 | 47 | 46 | **0 of 17** | `threat_mixed` |
+| 4 | 45 | 44 | **0 of 17** | `threat_mixed` |
+
+- "Matching" for the new weapon cases also asks for the weapon as an indicator and at least `high`.
+- `threat_mixed` is the old disagreement: called coercion, and flagged `high`.
+- Requests without an answer got `503` or `429` from Google, after retries. The test fails when any
+  request does, so runs 2 to 4 are reported as failed by pytest.
+- **The acted recording that v1 played down** (`medium`, "angry exaggeration") was `high` in all four
+  runs, with the weapon quoted and no harmless reading.
+- **A fault found by these runs:** the model miscopies Kannada letters, and the quote check then
+  drops a true finding. In one test, 4 of 8 answers about the Kannada warning were lost. A letter
+  from another Indian script is now put right, and the window is asked about again after any other
+  mismatch. With the letters put right, 23 of 24 single answers to two Kannada cases were accepted;
+  asking again is for the rest. In run 4 the demo pair gave the same category 3 of 3 times each.
+- Severity still moves between `medium` and `high` for hints such as the Kannada warning.
+- 3 to 22 s per request, median about 6.5 s.
 
 **These numbers describe 25 invented conversations, labelled by the team before
 any run. They are not real-world accuracy.** Real calls are longer, noisier,

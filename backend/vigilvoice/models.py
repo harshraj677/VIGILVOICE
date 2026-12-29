@@ -483,6 +483,8 @@ class Detection(Base):
     provider: Mapped[str]
     model_name: Mapped[str]
     prompt_version: Mapped[str]
+    details: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True))  # null in findings made before migration 0013
     status: Mapped[str] = mapped_column(server_default=sql_text("'pending_review'"))
     review_outcome: Mapped[str | None]
     reviewed_by: Mapped[uuid.UUID | None]

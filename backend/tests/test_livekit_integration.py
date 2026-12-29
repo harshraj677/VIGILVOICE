@@ -111,7 +111,7 @@ class Measuring:
         outer = self
 
         class Stream:
-            expired = False
+            expired = cut_off = False
 
             async def send(self, chunk: AudioChunk) -> list[Output]:
                 samples = struct.unpack(f"<{len(chunk.pcm) // 2}h", chunk.pcm)

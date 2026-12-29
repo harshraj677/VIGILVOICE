@@ -37,7 +37,6 @@ def finding(*evidence: tuple[str, str], category: str = "coercion", specificity:
             immediacy: str = "none", certainty: str = "medium", **extra: Any) -> dict[str, Any]:
     return {"category": category, "specificity": specificity, "immediacy": immediacy,
             "certainty": certainty, "explanation": "Asks for a warning to be passed on.",
-            "innocent_reading": "Advice about his own case.",
             "evidence": [{"segment_id": s, "quote": q} for s, q in evidence], **extra}
 
 
