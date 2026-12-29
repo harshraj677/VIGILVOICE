@@ -129,9 +129,6 @@ describe("answers from the backend", () => {
     expect(toError(422, { detail: [{ loc: ["body", "note"], msg: "too short" }] }).message).toBe("note: too short");
     expect(toError(500, null).message).toBe("The request failed. Try again.");
     expect(toError(404, { detail: "Not Found" }).missingRoute).toBe(true);
-    // Not JSON, so not from the backend: no word about prisons, and no development sign-in.
-    expect(toError(404, null).message).toMatch(/does not lead to the VIGILVOICE service/);
-    expect(toError(404, null).missingRoute).toBe(false);
     expect(toError(404, { detail: "Not found" }).missingRoute).toBe(false);
   });
   it("repeats list filters and leaves out empty ones", () => {

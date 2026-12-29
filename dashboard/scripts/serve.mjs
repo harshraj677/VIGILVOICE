@@ -99,10 +99,7 @@ server.on("upgrade", (req, socket, head) => {
 if (dev) {
   const next = spawn(process.execPath,
     [path.resolve(import.meta.dirname, "../node_modules/next/dist/bin/next"), "dev", "-H", HOST, "-p", String(nextPort)],
-    {
-      stdio: "inherit",
-      env: { ...process.env, VIGILVOICE_DEV_ADDRESS: `http://localhost:${port}`, VIGILVOICE_DEV_INTERNAL_PORT: String(nextPort) },
-    });
+    { stdio: "inherit" });
   next.on("exit", (code) => process.exit(code ?? 1));
   for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { next.kill(signal); process.exit(0); });
 }

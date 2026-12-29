@@ -20,8 +20,6 @@ const FALLBACK: Record<number, string> = {
 export function toError(status: number, body: unknown): ApiError {
   const data = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
   let message = FALLBACK[status] ?? "The request failed. Try again.";
-  // The backend always answers a 404 in JSON. Without it, something else answered.
-  if (status === 404 && body === null) message = "This address does not lead to the VIGILVOICE service. Check the dashboard's address.";
   if (typeof data.detail === "string") message = data.detail;
   else if (Array.isArray(data.detail)) {
     // FastAPI's own validation errors: a list of {loc, msg}.
