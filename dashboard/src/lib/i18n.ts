@@ -22,7 +22,7 @@ export const KN = {
   // The language itself
   "Report language": "ವರದಿಯ ಭಾಷೆ",
   "Show the English original too": "ಇಂಗ್ಲಿಷ್ ಮೂಲವನ್ನೂ ತೋರಿಸಿ",
-  "Translated by machine from the English report. It can be wrong. The original words of the call decide.": "ಇಂಗ್ಲಿಷ್ ವರದಿಯಿಂದ ಯಂತ್ರ ಮಾಡಿದ ಅನುವಾದ. ಇದರಲ್ಲಿ ತಪ್ಪುಗಳಿರಬಹುದು. ಕರೆಯ ಮೂಲ ಪದಗಳೇ ಅಂತಿಮ.",
+  "AI-generated translation of the English report. It can be wrong. The original words of the call decide.": "ಇಂಗ್ಲಿಷ್ ವರದಿಯಿಂದ AI ಮಾಡಿದ ಅನುವಾದ. ಇದರಲ್ಲಿ ತಪ್ಪುಗಳಿರಬಹುದು. ಕರೆಯ ಮೂಲ ಪದಗಳೇ ಅಂತಿಮ.",
   "Loading the Kannada text": "ಕನ್ನಡ ಪಠ್ಯವನ್ನು ತೆರೆಯಲಾಗುತ್ತಿದೆ",
   "The Kannada translation is being made. Until then the English original is shown, marked as such.": "ಕನ್ನಡ ಅನುವಾದ ಸಿದ್ಧವಾಗುತ್ತಿದೆ. ಅಲ್ಲಿಯವರೆಗೆ ಇಂಗ್ಲಿಷ್ ಮೂಲವನ್ನು ಗುರುತಿನೊಂದಿಗೆ ತೋರಿಸಲಾಗಿದೆ.",
   "This is taking longer than usual. The translation service may not be running.": "ಇದು ಸಾಮಾನ್ಯಕ್ಕಿಂತ ಹೆಚ್ಚು ಸಮಯ ತೆಗೆದುಕೊಳ್ಳುತ್ತಿದೆ. ಅನುವಾದ ಸೇವೆ ಚಾಲನೆಯಲ್ಲಿ ಇಲ್ಲದಿರಬಹುದು.",

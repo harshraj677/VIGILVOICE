@@ -1,7 +1,8 @@
 # Reports in English and Kannada
 
 *30 December 2026.* An officer can read a call's intelligence report and an AI alert in English or in Kannada
-(ಕನ್ನಡ). English is the default. The choice is kept in the browser for each officer.
+(ಕನ್ನಡ). English is the default. The choice is beside "What happened in the conversation" in a report, and above an alert. It
+counts for the whole report and is kept in the browser for each officer.
 
 **Nobody who speaks Kannada has checked any of this yet.** The fixed wording was written by a machine and
 the rest is translated by a model. Before use outside a demonstration, a person who speaks both languages must
@@ -24,8 +25,11 @@ The analysis runs once and writes English, as before. Kannada is a second layer 
   gets another explanation, the old translation no longer fits and is not shown.
 - **Quotes are never replaced.** The original words stay on top, with their language, time and marks. English and Kannada
   meanings stand below and say that a machine made them.
-- **On paper a Kannada report has both languages**: each Kannada text with the English it was made from. On the
-  screen, "Show the English original too" does the same.
+- **On paper the summary is in the chosen language only**, and in Kannada it says that it is an AI-generated translation.
+  Every other text of a Kannada report is printed with the English it was made from. "Show the English original too"
+  adds the English everywhere, on the screen and on paper.
+- **"Analyse again" makes a new summary, and it gets a new translation.** The page follows the analysis to its end, shows
+  the new English at once and asks for its Kannada if Kannada is chosen. The old Kannada is not shown again.
 
 ## Asking for one
 
@@ -90,7 +94,7 @@ translations only. Requests, results and readings are audited without any text.
 | File | Real | Fake |
 |---|---|---|
 | `test_translation.py` | PostgreSQL, the API, the worker's lane, every fixed sentence, the checks, migration 0015 | The models |
-| `test_e2e_kannada.py` | Also the built dashboard and Chrome: switching both ways, evidence and times, fonts, three widths, paper and PDF, alerts, failures | The models |
+| `test_e2e_kannada.py` | Also the built dashboard and Chrome: switching both ways, two recordings, "Analyse again", evidence and times, fonts, three widths, paper and PDF, alerts, failures | The models |
 | `test_translation_real.py` | Gemini, 1 or 2 requests, only with `VIGILVOICE_REAL_GEMINI=1` | Nothing |
 | `dashboard/tests/i18n.test.ts` | Every fixed phrase and label | |
 

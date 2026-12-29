@@ -110,15 +110,20 @@ export function TranscriptView({ callId, report, onTime, onQuote, onChanged }: {
   const analysis = useLoad(`analysis:${callId}:${status.data?.callStatus}`, (signal) => recordings.analysis(callId, signal));
   const marks = useMemo(() => marksOf(report), [report]);
   const about = useLoad(`about:${callId}:${version}`, (signal) => dashboard.call(callId, signal));
-  const busy = waiting || analysis.data?.analysis === "in_progress";
+  // "Analyse again" is pressed in the report above, which then waits for this to see the end.
+  const running = report?.analysis === "in_progress";
+  const busy = waiting || running || analysis.data?.analysis === "in_progress";
   const { reload: again } = status;
   const { reload: analysisAgain } = analysis;
+  const moved = useEffectEvent(() => onChanged?.());
+  // The analysis can end between two looks. The report is then the only one that has not heard.
+  const missed = useEffectEvent(() => { if (running && analysis.data && analysis.data.analysis !== "in_progress") moved(); });
+  useEffect(() => { if (running) analysisAgain(); }, [running, analysisAgain]);
   useEffect(() => {
     if (!busy) return;
-    const timer = setInterval(() => { again(); analysisAgain(); }, 4000);
+    const timer = setInterval(() => { missed(); again(); analysisAgain(); }, 4000);
     return () => clearInterval(timer);
   }, [busy, again, analysisAgain]);
-  const moved = useEffectEvent(() => onChanged?.());
   const state = `${status.data?.callStatus}:${analysis.data?.analysis}`;
   useEffect(() => { moved(); }, [state]);
   useLiveEvent((e) => {

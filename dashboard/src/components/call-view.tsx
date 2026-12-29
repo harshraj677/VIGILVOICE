@@ -7,7 +7,7 @@ import { AudioPlayer, usePlayback } from "@/components/audio-player";
 import { Busy, ErrorNote, Loading, Panel, SeverityTag, SourceTag } from "@/components/bits";
 import { EvidenceTimeline } from "@/components/evidence-timeline";
 import { FindingCard } from "@/components/finding-card";
-import { AiText, LanguageBar, Title } from "@/components/language-bar";
+import { AiText, BothLanguages, LanguageStatus, LanguageToggle, Title } from "@/components/language-bar";
 import { TranscriptView } from "@/components/transcript";
 import { Button } from "@/components/ui/button";
 import { alerts, recordings } from "@/lib/api/endpoints";
@@ -57,7 +57,6 @@ function Call({ callId }: { callId: string }) {
   return (
     <CallTranslation callId={callId} version={version}>
     <div ref={page} lang={lang} className="space-y-4">
-      <LanguageBar />
       {report.error ? <ErrorNote error={report.error} retry={report.reload} /> : !r ? <Panel flush><Loading rows={3} label="Loading the report" /></Panel> : <Overview report={r} onPick={show} changed={refresh} />}
       <Panel className="z-10 lg:sticky lg:top-16 print:hidden">
         <AudioPlayer callId={callId} playback={playback} track={r ? (now, length) => <EvidenceTimeline report={r} now={now} length={length} onPick={pick} /> : undefined} />
@@ -98,10 +97,12 @@ function Overview({ report: r, onPick, changed }: { report: CallReport; onPick: 
           {r.requires_human_review && <p className="mt-2"><SourceTag kind="machine" /></p>}
         </div>
         <div>
-          <h3 className="text-sm font-semibold"><Title p="What happened in the conversation" /></h3>
-          {r.conversation_summary ? <p className="mt-1 max-w-[75ch] break-words whitespace-pre-line"><AiText>{r.conversation_summary}</AiText></p>
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2"><h3 className="text-sm font-semibold"><Title p="What happened in the conversation" /></h3><LanguageToggle /></div>
+          <LanguageStatus className="mt-2" />
+          {r.conversation_summary ? <p className="mt-1 max-w-[75ch] break-words whitespace-pre-line"><AiText alone>{r.conversation_summary}</AiText></p>
             : <p className="mt-1 text-muted-foreground">{t(STATE[r.analysis] ?? (r.outdated ? "This call was analysed before summaries and translations existed. Analyse it again to get them." : "The analysis wrote no summary."))}</p>}
           <p className="mt-2 text-sm text-muted-foreground">{r.language.map((x) => languageLabel(x, lang)).join(", ") || t("Language not identified")}{r.duration ? `, ${t("{time} long", { time: position(r.duration * 1000) })}` : ""}{waiting && <> <Busy /></>}</p>
+          <BothLanguages className="mt-2" />
         </div>
       </div>
       {r.threat_categories.length > 0 && (

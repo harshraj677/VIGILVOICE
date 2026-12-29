@@ -40,17 +40,18 @@ const POLL_MS = 2_000, SLOW_AFTER = 45, SLOW_POLL_MS = 10_000;
 export function CallTranslation({ callId, version, onReady, children }: { callId: string; version: string | null; /** A translation that was waited for has ended. */ onReady?: () => void; children: React.ReactNode }) {
   const { lang } = useWords();
   const [slow, setSlow] = useState(false);
-  const { data, error, loading, reload } = useLoad<ReportKannada>(lang === "kn" && version !== null ? `kannada:${callId}` : null, async (signal) => {
+  const { data, error, loading, reload } = useLoad<ReportKannada & { of: string | null }>(lang === "kn" && version !== null ? `kannada:${callId}` : null, async (signal) => {
     const found = await recordings.kannada(callId, true, signal);
-    if (found.state !== "missing") return found;
+    if (found.state !== "missing") return { ...found, of: version };
     await recordings.translate(callId);
-    return { ...found, state: "waiting" };
+    return { ...found, state: "waiting", of: version };
   });
   const seen = useRef(version);
   useEffect(() => {
     if (seen.current !== version && seen.current !== null) reload(); // the report has other words now
     seen.current = version;
   }, [version, reload]);
+  const old = data !== null && !error && data.of !== version; // it is about the words before
   const waiting = lang === "kn" && data?.state === "waiting";
   const ended = useEffectEvent(() => { setSlow(false); reload(); onReady?.(); });
   useEffect(() => {
@@ -67,6 +68,6 @@ export function CallTranslation({ callId, version, onReady, children }: { callId
     return () => { over = true; clearTimeout(timer); };
   }, [waiting, callId, data]);
   const again = useCallback(() => { void recordings.translate(callId).catch(() => null).then(reload); }, [callId, reload]);
-  const value = useMemo(() => ({ kannada: lang === "kn" ? data : null, error, loading: lang === "kn" && loading, slow, again }), [lang, data, error, loading, slow, again]);
+  const value = useMemo(() => ({ kannada: lang === "kn" ? data : null, error, loading: lang === "kn" && (loading || old), slow, again }), [lang, data, error, loading, old, slow, again]);
   return <TranslatedContext.Provider value={value}>{children}</TranslatedContext.Provider>;
 }
