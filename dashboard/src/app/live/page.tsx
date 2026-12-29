@@ -13,23 +13,26 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ApiError } from "@/lib/api/client";
-import { alerts, dashboard, live, recordings } from "@/lib/api/endpoints";
+import { alerts, dashboard, live, recordings, spoken } from "@/lib/api/endpoints";
 import type { Gap, Line, LiveSessionDetail, Side } from "@/lib/api/types";
 import { monitoringView, shortId, sideLabel, timeOfDay, when, words } from "@/lib/format";
 import { useLive, useLiveEvent, useRefreshOnReconnect } from "@/lib/live";
 import { addLine } from "@/lib/live-core";
 import { marksOf } from "@/lib/marks";
 import { useAction, useLoad, usePages } from "@/lib/use-load";
+import { useWords } from "@/lib/language";
 
-const transcription = (s: { transcription: string | null }) => !s.transcription ? "Not started" : s.transcription === "ok" ? "Working" : words(s.transcription);
+const transcription = (s: { transcription: string | null }) => !s.transcription ? "Not started" : s.transcription === "ok" ? "Working" : words(s.transcription); // for `l`
 const over = (s: { status: string }) => s.status === "ended" || s.status === "ending";
 
 export default function LivePage() {
+  const { t } = useWords();
   const id = useSearchParams().get("id");
-  return <><title>Live monitoring · VIGILVOICE</title>{id ? <Call key={id} id={id} /> : <Sessions />}</>;
+  return <><title>{`${t("Live monitoring")} · VIGILVOICE`}</title>{id ? <Call key={id} id={id} /> : <Sessions />}</>;
 }
 
 function Sessions() {
+  const { lang, t, l } = useWords();
   const router = useRouter();
   const { health } = useLive();
   const [show, setShow] = useState("open");
@@ -46,48 +49,50 @@ function Sessions() {
   const rows = list.items?.filter((s) => show === "all" || over(s) === (show === "ended"));
   return (
     <>
-      <PageHeader title="Live monitoring" actions={<Button onClick={() => setStarting(true)}><Plus />Start a call</Button>}>Calls in progress and what is really being captured. A call counts as monitored only while capture is confirmed.</PageHeader>
+      <PageHeader title={t("Live monitoring")} actions={<Button onClick={() => setStarting(true)}><Plus />{t("Start a call")}</Button>}>{t("Calls in progress and what is really being captured. A call counts as monitored only while capture is confirmed.")}</PageHeader>
       {starting && <StartCall onClose={() => setStarting(false)} onStarted={(id) => router.push(`/live?id=${id}`)} />}
-      <Panel title="Calls" flush actions={<Select hideLabel label="Show" value={show} onChange={setShow} options={[["open", "In progress"], ["ended", "Ended"], ["all", "All"]]} />}>
+      <Panel title={t("Calls")} flush actions={<Select hideLabel label={t("Show")} value={show} onChange={setShow} options={[["open", t("In progress")], ["ended", t("Ended")], ["all", t("All")]]} />}>
         {list.error && <div className="p-4"><ErrorNote error={list.error} retry={reload} /></div>}
-        {list.loading ? <Loading /> : rows && !rows.length ? <Empty title={show === "open" ? "No call is in progress" : "No calls to show"}>{health?.captureAvailable === false ? "Capture is not running, so a monitored call cannot start." : "A call appears here as soon as it is created."}</Empty> : rows && (
+        {list.loading ? <Loading /> : rows && !rows.length ? <Empty title={show === "open" ? t("No call is in progress") : t("No calls to show")}>{health?.captureAvailable === false ? t("Capture is not running, so a monitored call cannot start.") : t("A call appears here as soon as it is created.")}</Empty> : rows && (
           <Table>
-            <TableHeader><TableRow><TableHead className="pl-4">Call</TableHead><TableHead>Monitoring</TableHead><TableHead>Transcription</TableHead><TableHead>Created</TableHead><TableHead className="pr-4">Ended</TableHead></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead className="pl-4">{t("Call")}</TableHead><TableHead>{t("Monitoring")}</TableHead><TableHead>{t("Transcription")}</TableHead><TableHead>{t("Created")}</TableHead><TableHead className="pr-4">{t("Ended")}</TableHead></TableRow></TableHeader>
             <TableBody>{rows.map((s) => (
               <TableRow key={s.sessionId}>
                 <TableCell className="pl-4"><TextLink href={`/live?id=${s.sessionId}`}><span className="font-mono text-sm">{shortId(s.sessionId)}</span></TextLink></TableCell>
-                <TableCell><MonitoringTag session={s} /></TableCell><TableCell>{s.monitored ? transcription(s) : "None"}</TableCell>
-                <TableCell>{when(s.createdAt)}</TableCell><TableCell className="pr-4">{s.endedAt ? when(s.endedAt) : "–"}</TableCell>
+                <TableCell><MonitoringTag session={s} /></TableCell><TableCell>{l(s.monitored ? transcription(s) : "None")}</TableCell>
+                <TableCell>{when(s.createdAt, lang)}</TableCell><TableCell className="pr-4">{s.endedAt ? when(s.endedAt, lang) : "–"}</TableCell>
               </TableRow>))}</TableBody>
           </Table>
         )}
-        {list.hasMore && <div className="border-t p-3 text-center"><Button variant="outline" onClick={list.more}>Load older calls</Button></div>}
+        {list.hasMore && <div className="border-t p-3 text-center"><Button variant="outline" onClick={list.more}>{t("Load older calls")}</Button></div>}
       </Panel>
     </>
   );
 }
 
 function StartCall({ onClose, onStarted }: { onClose: () => void; onStarted: (id: string) => void }) {
+  const { t, l } = useWords();
   const [q, setQ] = useState("");
   const people = useLoad(`people:${q}`, (signal) => dashboard.people(q, signal));
   const options = (people.data?.people ?? []).flatMap((p) => p.contacts.filter((c) => c.verified).map((c) =>
-    [`${p.inmateId}|${c.contactId}`, `${p.prisonerNo} ${p.name}, to ${c.relation} (number ending ${c.phoneEnding})${c.privileged ? ", private" : ""}`] as const));
+    [`${p.inmateId}|${c.contactId}`, t(c.privileged ? "{prisoner}, to {relation} (number ending {end}), private" : "{prisoner}, to {relation} (number ending {end})", { prisoner: `${p.prisonerNo} ${p.name}`, relation: l(words(c.relation)).toLowerCase(), end: c.phoneEnding })] as const));
   return (
-    <Ask title="Start a call" submit="Start call" onClose={onClose}
-      description="Only approved and verified contacts are listed. A privileged contact makes the call private: nothing is captured."
-      fields={[{ name: "pair", label: "Prisoner and contact", kind: "select", options, hint: people.loading ? "Reading the records…" : people.data?.more ? "Only the first 50 prisoners are listed. Search to find others." : options.length ? undefined : "No verified contact matches." },
-        { name: "authorityRef", label: "Authority for monitoring", optional: true, max: 200, hint: "Needed unless the contact is privileged." }]}
+    <Ask title={t("Start a call")} submit={t("Start call")} onClose={onClose}
+      description={t("Only approved and verified contacts are listed. A privileged contact makes the call private: nothing is captured.")}
+      fields={[{ name: "pair", label: t("Prisoner and contact"), kind: "select", options, hint: people.loading ? t("Reading the records…") : people.data?.more ? t("Only the first 50 prisoners are listed. Search to find others.") : options.length ? undefined : t("No verified contact matches.") },
+        { name: "authorityRef", label: t("Authority for monitoring"), optional: true, max: 200, hint: t("Needed unless the contact is privileged.") }]}
       onSubmit={async (v) => {
         const [inmateId, contactId] = v.pair!.split("|") as [string, string];
         onStarted((await live.create({ inmateId, contactId, ...(v.authorityRef ? { authorityRef: v.authorityRef } : {}) })).sessionId);
       }}>
-      <div><Label htmlFor="find-person" className="mb-1.5">Search by prisoner number or name</Label><Input id="find-person" type="search" maxLength={100} value={q} onChange={(e) => setQ(e.target.value)} /></div>
+      <div><Label htmlFor="find-person" className="mb-1.5">{t("Search by prisoner number or name")}</Label><Input id="find-person" type="search" maxLength={100} value={q} onChange={(e) => setQ(e.target.value)} /></div>
       {people.error && <ErrorNote error={people.error} retry={people.reload} />}
     </Ask>
   );
 }
 
 function Call({ id }: { id: string }) {
+  const { lang, t, l } = useWords();
   const { connection, health } = useLive();
   const session = useLoad(`session:${id}`, (signal) => live.get(id, signal));
   const act = useAction();
@@ -98,37 +103,37 @@ function Call({ id }: { id: string }) {
   const s = session.data;
   const finished = !s || s.status === "ended";
   useEffect(() => { if (finished) return; const t = setInterval(reload, 15_000); return () => clearInterval(t); }, [finished, reload]);
-  const back = <Button asChild variant="ghost" size="sm" className="mb-2"><Link href="/live"><ArrowLeft />All calls</Link></Button>;
+  const back = <Button asChild variant="ghost" size="sm" className="mb-2"><Link href="/live"><ArrowLeft />{t("All calls")}</Link></Button>;
   if (!s) return <>{back}{session.error ? <ErrorNote error={session.error} retry={reload} /> : <Panel flush><Loading rows={6} /></Panel>}</>;
 
   // An old answer must not keep saying "monitored" once the screen has lost touch.
   const unsure = !over(s) && (connection !== "online" || Boolean(session.error) || !health?.captureAvailable);
-  const view = unsure && s.monitoring === "monitored" ? { label: "Not confirmed", detail: "This screen has lost touch with the service, so it cannot say whether the call is being captured.", tone: "bad" } : monitoringView(s);
+  const view = unsure && s.monitoring === "monitored" ? { label: t("Not confirmed"), detail: t("This screen has lost touch with the service, so it cannot say whether the call is being captured."), tone: "bad" } : monitoringView(s, lang);
   const act1 = (fn: () => Promise<unknown>) => () => void act.run(async () => { try { await fn(); } finally { reload(); } });
   const tone = { good: "border-good/40 bg-good-soft text-good", wait: "border-gold/50 bg-gold-soft text-gold-ink", bad: "border-high/40 bg-high-soft text-high", quiet: "bg-muted text-muted-foreground" }[view.tone];
   return (
     <>
       {back}
-      {ending && <Ask title="End this call" submit="End call" destructive onClose={() => setEnding(false)} description="Both people are disconnected at once. This cannot be undone." fields={[]} onSubmit={async () => { try { await live.end(id); } finally { reload(); } }} />}
-      <PageHeader title={`Call ${shortId(id)}`} actions={!over(s) && <Button variant="destructive" onClick={() => setEnding(true)}><Square />End call</Button>} />
+      {ending && <Ask title={t("End this call")} submit={t("End call")} destructive onClose={() => setEnding(false)} description={t("Both people are disconnected at once. This cannot be undone.")} fields={[]} onSubmit={async () => { try { await live.end(id); } finally { reload(); } }} />}
+      <PageHeader title={t("Call {id}", { id: shortId(id) })} actions={!over(s) && <Button variant="destructive" onClick={() => setEnding(true)}><Square />{t("End call")}</Button>} />
       <div className="space-y-4">
-        <div role="status" className={`rounded-lg border px-4 py-3 ${tone}`}><p className="text-lg font-semibold">{view.label}</p><p>{view.detail}{s.failure && ` Reason: ${s.failure.replace(/_/g, " ")}.`}</p></div>
+        <div role="status" className={`rounded-lg border px-4 py-3 ${tone}`}><p className="text-lg font-semibold">{view.label}</p><p>{view.detail}{s.failure && ` ${t("Reason: {reason}.", { reason: l(words(s.failure)) })}`}</p></div>
         {act.error && <ErrorNote error={act.error} />}
         <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
           <div className="min-w-0 space-y-4 xl:order-1">
-            {!s.monitored ? <Unavailable title="Private call">There is no transcript, no audio and no listening. The contact is privileged, or their entry on record leaves it unclear.</Unavailable> : <Captions id={id} session={s} />}
+            {!s.monitored ? <Unavailable title={t("Private call")}>{t("There is no transcript, no audio and no listening. The contact is privileged, or their entry on record leaves it unclear.")}</Unavailable> : <Captions id={id} session={s} />}
           </div>
           <div className="space-y-4 xl:order-2">
             {s.monitored && !over(s) && (
-              <Panel title="Before capture starts" note="Record that each side heard the monitoring notice.">
+              <Panel title={t("Before capture starts")} note={t("Record that each side heard the monitoring notice.")}>
                 <ul className="space-y-2">{(["inmate", "outside"] as Side[]).map((side) => (
-                  <li key={side} className="flex items-center justify-between gap-2"><span>{sideLabel(side)}</span>
-                    {s.notice[side] ? <span className="text-sm text-good">Heard at {timeOfDay(s.notice[side])}</span> : <Button size="sm" variant="outline" disabled={act.busy} onClick={act1(() => live.notice(id, side))}>Record notice</Button>}</li>))}</ul>
+                  <li key={side} className="flex items-center justify-between gap-2"><span>{l(sideLabel(side))}</span>
+                    {s.notice[side] ? <span className="text-sm text-good">{t("Heard at {time}", { time: timeOfDay(s.notice[side]) })}</span> : <Button size="sm" variant="outline" disabled={act.busy} onClick={act1(() => live.notice(id, side))}>{t("Record notice")}</Button>}</li>))}</ul>
               </Panel>
             )}
             {s.monitored && !over(s) && <Listen id={id} session={s} />}
-            <Panel title="Call details"><Facts items={[["Created", when(s.createdAt)], ["Capture started", s.captureStartedAt ? when(s.captureStartedAt) : "Not started"], ["Transcription", s.monitored ? transcription(s) : "None"],
-              ...s.participants.map((p) => [sideLabel(p.side), p.connected ? "Connected" : p.joins ? "Left the call" : "Not joined"] as [string, string]), ...(s.endedAt ? [["Ended", when(s.endedAt)], ["End reason", s.endReason ? words(s.endReason) : "Not recorded"]] as [string, string][] : [])]} /></Panel>
+            <Panel title={t("Call details")}><Facts items={[[t("Created"), when(s.createdAt, lang)], [t("Capture started"), s.captureStartedAt ? when(s.captureStartedAt, lang) : t("Not started")], [t("Transcription"), l(s.monitored ? transcription(s) : "None")],
+              ...s.participants.map((p) => [l(sideLabel(p.side)), p.connected ? t("Connected") : p.joins ? t("Left the call") : t("Not joined")] as [string, string]), ...(s.endedAt ? [[t("Ended"), when(s.endedAt, lang)], [t("End reason"), s.endReason ? l(words(s.endReason)) : t("Not recorded")]] as [string, string][] : [])]} /></Panel>
           </div>
         </div>
       </div>
@@ -137,12 +142,13 @@ function Call({ id }: { id: string }) {
 }
 
 function Captions({ id, session }: { id: string; session: LiveSessionDetail }) {
+  const { lang, t, l } = useWords();
   const saved = useLoad(`live-text:${id}`, (signal) => live.transcript(id, signal));
   const [fresh, setFresh] = useState<Line[]>([]);
   const [gaps, setGaps] = useState<Gap[]>([]);
   const [partial, setPartial] = useState<Record<string, { text: string; startMs: number }>>({});
   const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
-  const raised = useLoad(`live-alerts:${id}`, (signal) => alerts.list({ callId: id, limit: 50, sort: "urgent", quotes: "true" }, signal));
+  const raised = useLoad(`live-alerts:${id}:${lang}`, (signal) => alerts.list({ callId: id, limit: 50, sort: "urgent", quotes: "true", ...spoken(lang) }, signal));
   const report = useLoad(`live-report:${id}`, (signal) => recordings.report(id, signal)); // where the exact words stand
   const marks = useMemo(() => marksOf(report.data), [report.data]);
   useRefreshOnReconnect(() => { saved.reload(); raised.reload(); report.reload(); });
@@ -174,16 +180,16 @@ function Captions({ id, session }: { id: string; session: LiveSessionDetail }) {
   return (
     <>
       {raised.error && <ErrorNote error={raised.error} retry={raised.reload} />}
-      {raised.data && raised.data.alerts.length > 0 && <Panel title="Alerts on this call" flush><AlertTable alerts={raised.data.alerts} compact /></Panel>}
-      <Panel title={over(session) ? "Transcript" : "Live transcript"} note={<><MachineNote estimated />{marks.size > 0 && <p className="text-sm text-muted-foreground">Marked words are the exact words the AI quoted.</p>}</>} flush>
+      {raised.data && raised.data.alerts.length > 0 && <Panel title={t("Alerts on this call")} flush><AlertTable alerts={raised.data.alerts} compact /></Panel>}
+      <Panel title={over(session) ? t("Transcript") : t("Live transcript")} note={<><MachineNote estimated />{marks.size > 0 && <p className="text-sm text-muted-foreground">{t("Marked words are the exact words the AI quoted.")}</p>}</>} flush>
         {saved.error && <div className="p-4"><ErrorNote error={saved.error} retry={saved.reload} /></div>}
-        {saved.loading ? <Loading /> : empty ? <Empty title={over(session) ? "No words were transcribed" : "Nothing said yet"}>{over(session) ? "There is nothing to read for this call." : "Words appear a few seconds after they are spoken, once capture is confirmed."}</Empty> : (
+        {saved.loading ? <Loading /> : empty ? <Empty title={over(session) ? t("No words were transcribed") : t("Nothing said yet")}>{over(session) ? t("There is nothing to read for this call.") : t("Words appear a few seconds after they are spoken, once capture is confirmed.")}</Empty> : (
           <div className="relative">
-            <div ref={box} onScroll={onScroll} tabIndex={0} role="log" aria-label="Transcript lines" aria-live="off" className="h-[28rem] overflow-y-auto py-2">
+            <div ref={box} onScroll={onScroll} tabIndex={0} role="log" aria-label={t("Transcript lines")} aria-live="off" className="h-[28rem] overflow-y-auto py-2">
               <Lines lines={lines} gaps={allGaps} marks={marks} approximate />
-              {interim.map(([side, p]) => <p key={side} className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 px-4 py-2 text-muted-foreground italic sm:grid-cols-[4.5rem_8rem_minmax(0,1fr)]"><span className="text-sm not-italic">now</span><span className="text-sm font-semibold not-italic">{sideLabel(side)}</span><span className="max-sm:col-start-2">{p.text}…</span></p>)}
+              {interim.map(([side, p]) => <p key={side} className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 px-4 py-2 text-muted-foreground italic sm:grid-cols-[4.5rem_8rem_minmax(0,1fr)]"><span className="text-sm not-italic">{t("now")}</span><span className="text-sm font-semibold not-italic">{l(sideLabel(side))}</span><span className="max-sm:col-start-2">{p.text}…</span></p>)}
             </div>
-            {!follow && <Button size="sm" className="absolute right-5 bottom-3 shadow" onClick={jump}>Jump to latest</Button>}
+            {!follow && <Button size="sm" className="absolute right-5 bottom-3 shadow" onClick={jump}>{t("Jump to latest")}</Button>}
           </div>
         )}
       </Panel>
@@ -192,6 +198,7 @@ function Captions({ id, session }: { id: string; session: LiveSessionDetail }) {
 }
 
 function Listen({ id, session }: { id: string; session: LiveSessionDetail }) {
+  const { t } = useWords();
   const room = useRef<Room | null>(null);
   const audio = useRef<HTMLDivElement>(null);
   const [on, setOn] = useState(false);
@@ -212,11 +219,11 @@ function Listen({ id, session }: { id: string; session: LiveSessionDetail }) {
     setOn(true);
   });
   return (
-    <Panel title="Listen" note="You are not heard by either side. That you listened is logged.">
+    <Panel title={t("Listen")} note={t("You are not heard by either side. That you listened is logged.")}>
       <div ref={audio} />
-      {on ? <div className="flex items-center gap-3"><Button variant="outline" onClick={stop}>Stop listening</Button><span role="status" className="text-sm text-muted-foreground">{hearing ? `Hearing ${hearing === 1 ? "one side" : "both sides"}` : "Joined. No audio yet"}</span></div>
-        : <Button variant="outline" disabled={!allowed || busy} onClick={() => void start()}>{busy ? <Busy /> : <Headphones />}Listen to the call</Button>}
-      {!allowed && !on && <p className="mt-2 text-sm text-muted-foreground">Possible once capture is confirmed.</p>}
+      {on ? <div className="flex items-center gap-3"><Button variant="outline" onClick={stop}>{t("Stop listening")}</Button><span role="status" className="text-sm text-muted-foreground">{t(!hearing ? "Joined. No audio yet" : hearing === 1 ? "Hearing one side" : "Hearing both sides")}</span></div>
+        : <Button variant="outline" disabled={!allowed || busy} onClick={() => void start()}>{busy ? <Busy /> : <Headphones />}{t("Listen to the call")}</Button>}
+      {!allowed && !on && <p className="mt-2 text-sm text-muted-foreground">{t("Possible once capture is confirmed.")}</p>}
       {error && <ErrorNote className="mt-3" error={error} />}
     </Panel>
   );

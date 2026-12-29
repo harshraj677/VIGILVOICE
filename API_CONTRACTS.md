@@ -200,15 +200,15 @@ was found or it was not assessed; read `overall_risk_reason`), `threat_categorie
 the same words) and `evidence`: `evidence_text`, `translated_evidence`, `speaker_id`, `start_time`, `end_time`, `timing`
 (`word`, `provider` for the line, `estimated`) and `mark` (`start`, `end` in the line, in UTF-16 units).
 
-| `GET /v1/calls/{callId}/report/translation?language=kn&content=true` | | The Kannada wording of the report, below. Audited as `report_translation_open`; `content=false` gives only the state and is not |
+| `GET /v1/calls/{callId}/report/translation?language=kn&content=true` | | The report's wording in Kannada (`kn`) or Hindi (`hi`), below. Audited as `report_translation_open`; `content=false` gives only the state and is not |
 | `POST /v1/calls/{callId}/report/translation?language=kn` | | `202`, the same answer. Asks for what is missing; does nothing if nothing is. Audited as `report_translation_requested`. **Analyses nothing** |
 
-**The report in Kannada** (30 December 2026). The report itself is the same in both languages. The translation is
+**The report in Kannada or Hindi** (30 December 2026). The report itself is the same in every language. The translation is
 `{ recording_id, language, state, reason, not_translated, texts, quotes }`: `state` is `ready`, `waiting`, `missing`,
 `partial` or `unavailable`; `texts` gives `{ text, uncertain, fixed }` by the **exact English text** of the report; each of
 `quotes` has `segment_id`, `start` and `end` (as `mark`), `text` and `uncertain`. **A text that is not there has no
-translation: show the original and say so.** `GET /v1/alerts?quotes=true&language=kn` adds `explanationKannada` to
-a preview and `kannada` to each of its `words`: `{ text, unsure }`, or `null` when none is kept. It asks for none.
+translation: show the original and say so.** `GET /v1/alerts?quotes=true&language=kn` adds `explanationLocalized` to
+a preview and `localized` to each of its `words`: `{ text, unsure }`, or `null` when none is kept. It asks for none.
 Details: `backend/docs/REPORT_LANGUAGES.md`.
 
 Added to a detection (all may be `null` for older ones): `explicitness`, `target`, `timeReference`,

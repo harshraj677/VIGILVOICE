@@ -1,6 +1,6 @@
-"""Module 3 storage and work for reports in Kannada: what needs a translation, and getting it.
+"""Module 3 storage and work for reports in other languages: what needs a translation, and getting it.
 
-An officer who opens a report in Kannada asks for it (the API notes the time and no more). The
+An officer who opens a report in Kannada or Hindi asks for it (the API notes the time and no more). The
 detection worker then translates what is missing, usually all of it in one request, and keeps it.
 Opening the report again, or changing the language, asks for nothing.
 
@@ -32,10 +32,11 @@ from .detection_worker import DetectionWorker
 from .models import (Alert, Call, Detection, DetectionEvidence, DetectionJob, ReportTranslation,
                      TranscriptSegment)
 from .provider import Refusals
-from .translation import KANNADA, NOTE, QUOTE, Need, Translator, check, in_kannada
+from .translation import NOTE, QUOTE, Need, Translator, check, readable
 
 log = logging.getLogger(__name__)
 ACTOR = "system:translation-worker"
+Of = tuple[uuid.UUID, str]  # a call and a language: the key of its row
 AROUND = 2  # lines beside a quote, for its meaning
 IDLE_S = 1.0
 BUSY_S = 2.0
@@ -43,11 +44,11 @@ AGAIN_S = 10  # between the end of one translation of a report and the start of 
 SHORT_WAIT_S = 60.0  # after a rate limit that does not say how long
 
 
-def quote_need(e: DetectionEvidence, line: TranscriptSegment, around: Sequence[str] = ()
-               ) -> Need | None:
-    """None: it is in Kannada letters already, or its line does not say it."""
+def quote_need(e: DetectionEvidence, line: TranscriptSegment, language: str,
+               around: Sequence[str] = ()) -> Need | None:
+    """None: whoever reads this language can read it already, or its line does not say it."""
     found = place(e.quote, line_of(line))
-    if found is None or in_kannada(found.text):
+    if found is None or readable(found.text, language, line.lang):
         return None
     return Need(QUOTE, found.text, line.lang, line.text, tuple(around), e.translation)
 
@@ -57,8 +58,8 @@ def notes_of(d: Detection) -> list[str]:
     return [x for x in (d.explanation, d.innocent_reading, d.uncertainty, *d.review_steps) if x]
 
 
-async def needs(s: AsyncSession, call: Call) -> list[Need]:
-    """Everything in this call's report and alerts that has no fixed Kannada, each once."""
+async def needs(s: AsyncSession, call: Call, language: str) -> list[Need]:
+    """Everything in this call's report and alerts that has no fixed translation, each once."""
     run = await shown_transcript(s, call)
     if run is None:
         return []
@@ -90,7 +91,7 @@ async def needs(s: AsyncSession, call: Call) -> list[Need]:
                 DetectionEvidence.detection_id.in_([d.id for d in rows]))
                 .order_by(DetectionEvidence.id)):
             of, i = place_of[e.segment_id]
-            add(quote_need(e, of[i], [x.text for x in (
+            add(quote_need(e, of[i], language, [x.text for x in (
                 *of[max(0, i - AROUND):i], *of[i + 1:i + 1 + AROUND])]))
     return list(found.values())
 
@@ -99,14 +100,14 @@ def waiting(row: ReportTranslation) -> bool:
     return row.finished_at is None or row.requested_at > row.finished_at
 
 
-async def ask(s: AsyncSession, call: Call, officer_id: str) -> None:
-    """Note that an officer wants this report in Kannada. The worker does the rest."""
+async def ask(s: AsyncSession, call: Call, officer_id: str, language: str) -> None:
+    """Note that an officer wants this report in this language. The worker does the rest."""
     now = func.clock_timestamp()
     await s.execute(upsert(ReportTranslation).values(
-        call_id=call.id, language=KANNADA, prison_id=call.prison_id)
+        call_id=call.id, language=language, prison_id=call.prison_id)
         .on_conflict_do_update(index_elements=["call_id", "language"], set_={"requested_at": now}))
     await audit.append(s, officer_id, "report_translation_requested", f"call:{call.id}",
-                       {"language": KANNADA})
+                       {"language": language})
 
 
 class WorkerTranslations:
@@ -153,54 +154,52 @@ class WorkerTranslations:
         return (await s.execute(select(func.clock_timestamp()))).scalar_one() + timedelta(
             seconds=seconds)
 
-    async def _own(self, s: AsyncSession, call_id: uuid.UUID, owner: str
-                   ) -> ReportTranslation | None:
-        row = await s.get(ReportTranslation, (call_id, KANNADA), with_for_update=True)
+    async def _own(self, s: AsyncSession, of: Of, owner: str) -> ReportTranslation | None:
+        row = await s.get(ReportTranslation, of, with_for_update=True)
         return row if row and row.lease_owner == owner else None
 
-    async def missing(self, call_id: uuid.UUID) -> list[Need]:
+    async def missing(self, of: Of) -> list[Need]:
         async with transaction(self.sessions) as s:
-            call = await s.get(Call, call_id)
-            row = await s.get(ReportTranslation, (call_id, KANNADA))
+            call, row = await s.get(Call, of[0]), await s.get(ReportTranslation, of)
             assert call and row
-            return [n for n in await needs(s, call) if n.key not in row.texts]
+            return [n for n in await needs(s, call, of[1]) if n.key not in row.texts]
 
-    async def spend(self, call_id: uuid.UUID, owner: str, count: int = 1) -> bool:
+    async def spend(self, of: Of, owner: str, count: int = 1) -> bool:
         """Count a request before it is made. -1: it was refused before any work."""
         async with transaction(self.sessions) as s:
-            row = await self._own(s, call_id, owner)
+            row = await self._own(s, of, owner)
             if row is None:
                 return False  # the lease ran out and another worker has it
             now, until = await self._in(s, 0), await self._in(s, self.cfg.detection_lease_s)
             row.requests, row.last_request_at, row.lease_until = row.requests + count, now, until
             return True
 
-    async def keep(self, call_id: uuid.UUID, owner: str, good: dict[str, Any], reply: Reply,
+    async def keep(self, of: Of, owner: str, good: dict[str, Any], reply: Reply,
                    translator: Translator) -> None:
         async with transaction(self.sessions) as s:
-            if row := await self._own(s, call_id, owner):
+            if row := await self._own(s, of, owner):
                 row.texts = {**row.texts, **good}
                 row.model_name, row.prompt_version = (translator.model_name,
                                                       translator.prompt_version)
                 row.input_tokens += reply.input_tokens or 0
                 row.output_tokens += reply.output_tokens or 0
 
-    async def later(self, call_id: uuid.UUID, owner: str, code: str, seconds: float) -> None:
+    async def later(self, of: Of, owner: str, code: str, seconds: float) -> None:
         async with transaction(self.sessions) as s:
-            if row := await self._own(s, call_id, owner):
+            if row := await self._own(s, of, owner):
                 after = await self._in(s, seconds)
                 row.error_code, row.next_attempt_at = code, after
                 row.lease_owner = row.lease_until = None
 
-    async def finish(self, call_id: uuid.UUID, owner: str, code: str | None,
+    async def finish(self, of: Of, owner: str, code: str | None,
                      refused: dict[str, str]) -> None:
         """Done, or given up with a code. Words that the report no longer has are dropped."""
         async with transaction(self.sessions) as s:
-            row = await self._own(s, call_id, owner)
-            call = await s.get(Call, call_id)
+            row = await self._own(s, of, owner)
+            call = await s.get(Call, of[0])
             if row is None or call is None:
                 return
-            used = {n.key for n in await needs(s, call)}
+            used = {n.key for n in await needs(s, call, of[1])}
             now, after = await self._in(s, 0), await self._in(s, AGAIN_S)
             row.texts = {k: v for k, v in row.texts.items() if k in used}
             row.refused = refused
@@ -208,8 +207,8 @@ class WorkerTranslations:
             row.finished_at, row.next_attempt_at = now, after
             row.lease_owner = row.lease_until = None
             await s.flush()
-            await audit.append(s, ACTOR, "report_translated", f"call:{call_id}", {
-                "language": KANNADA, "translated": len(row.texts), "notAccepted": len(refused),
+            await audit.append(s, ACTOR, "report_translated", f"call:{of[0]}", {
+                "language": of[1], "translated": len(row.texts), "notAccepted": len(refused),
                 "code": code or "", "model": row.model_name or ""})
 
 
@@ -251,7 +250,7 @@ class TranslationLane:
         row = await self.store.claim(self.owner)
         if row is None:
             return False
-        await self.translate(row.call_id, row.attempts)
+        await self.translate((row.call_id, row.language), row.attempts)
         return True
 
     def _part(self, todo: list[Need]) -> list[Need]:
@@ -265,55 +264,55 @@ class TranslationLane:
             part.append(need)
         return part
 
-    async def translate(self, call_id: uuid.UUID, attempt: int) -> None:
-        todo = await self.store.missing(call_id)
+    async def translate(self, of: Of, attempt: int) -> None:
+        todo = await self.store.missing(of)
         again: dict[str, str] = {}
         refused: dict[str, str] = {}
         while todo:
             if code := await self.cannot():
-                await self.store.finish(call_id, self.owner, code, refused)
+                await self.store.finish(of, self.owner, code, refused)
                 return
             part = self._part(todo)
-            if not await self.store.spend(call_id, self.owner):
+            if not await self.store.spend(of, self.owner):
                 return
             try:
-                reply = await asyncio.wait_for(self.translator.translate(part, again),
+                reply = await asyncio.wait_for(self.translator.translate(part, again, of[1]),
                                                self.cfg.translation_timeout_s + 5)
             except ProviderFailure as e:
-                await self._failed(call_id, attempt, e, refused)
+                await self._failed(of, attempt, e, refused)
                 return
             except TimeoutError:
-                await self._failed(call_id, attempt, ProviderFailure(
+                await self._failed(of, attempt, ProviderFailure(
                     "transient", "transient:timeout"), refused)
                 return
             self.refusals.clear()
             try:
-                good, bad = check(part, reply)
+                good, bad = check(part, reply, of[1])
             except InvalidOutput:
                 good, bad = {}, {n.key: "the reply could not be read" for n in part}
-            await self.store.keep(call_id, self.owner, good, reply, self.translator)
+            await self.store.keep(of, self.owner, good, reply, self.translator)
             for key, why in bad.items():
-                log.warning("call %s: a translation was not accepted: %s", call_id, why)
+                log.warning("call %s: a translation (%s) was not accepted: %s", *of, why)
                 if key in again:  # twice is enough: the page shows the original
                     refused[key] = why
                 again[key] = why
             todo = [n for n in todo if n.key not in good and n.key not in refused]
-        await self.store.finish(call_id, self.owner, None, refused)
+        await self.store.finish(of, self.owner, None, refused)
 
-    async def _failed(self, call_id: uuid.UUID, attempt: int, e: ProviderFailure,
+    async def _failed(self, of: Of, attempt: int, e: ProviderFailure,
                       refused: dict[str, str]) -> None:
-        log.warning("call %s: translation failed: %s", call_id, e.code)
+        log.warning("call %s: translation (%s) failed: %s", *of, e.code)
         if e.kind in ("rate", "setup"):  # refused before any work
-            await self.store.spend(call_id, self.owner, -1)
+            await self.store.spend(of, self.owner, -1)
         if e.kind == "rate":
             day = e.code.endswith(":day")
             self.block(e.code, 3600.0 if day else (e.retry_s or SHORT_WAIT_S) + 1)
         elif e.kind == "setup":
             self.block(e.code, self.refusals.next_wait())
         elif e.kind == "transient" and attempt < self.cfg.translation_max_attempts:
-            await self.store.later(call_id, self.owner, e.code, 5.0 * attempt)
+            await self.store.later(of, self.owner, e.code, 5.0 * attempt)
             return
-        await self.store.finish(call_id, self.owner, e.code, refused)
+        await self.store.finish(of, self.owner, e.code, refused)
 
     async def run(self, stop: asyncio.Event) -> None:
         while not stop.is_set():

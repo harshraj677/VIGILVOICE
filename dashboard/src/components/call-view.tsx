@@ -15,14 +15,12 @@ import type { CallReport } from "@/lib/api/types";
 import { categoryShort, languageLabel, position } from "@/lib/format";
 import type { Phrase } from "@/lib/i18n";
 import { useLiveEvent } from "@/lib/live";
-import { CallTranslation, ReportLanguage, useWords } from "@/lib/report-language";
+import { useWords } from "@/lib/language";
+import { CallTranslation } from "@/lib/report-language";
 import { useAction, useLoad } from "@/lib/use-load";
 
 /** A call with its audio, what the AI found in it, and its transcript. `finding` in the address opens one. */
 export function CallView({ callId }: { callId: string }) {
-  return <ReportLanguage><Call callId={callId} /></ReportLanguage>;
-}
-function Call({ callId }: { callId: string }) {
   const { lang, t } = useWords();
   const wanted = useSearchParams().get("finding");
   const playback = usePlayback(callId);
@@ -57,7 +55,7 @@ function Call({ callId }: { callId: string }) {
   return (
     <CallTranslation callId={callId} version={version}>
     <div ref={page} lang={lang} className="space-y-4">
-      {report.error ? <ErrorNote error={report.error} retry={report.reload} /> : !r ? <Panel flush><Loading rows={3} label="Loading the report" /></Panel> : <Overview report={r} onPick={show} changed={refresh} />}
+      {report.error ? <ErrorNote error={report.error} retry={report.reload} /> : !r ? <Panel flush><Loading rows={3} label={t("Loading the report")} /></Panel> : <Overview report={r} onPick={show} changed={refresh} />}
       <Panel className="z-10 lg:sticky lg:top-16 print:hidden">
         <AudioPlayer callId={callId} playback={playback} track={r ? (now, length) => <EvidenceTimeline report={r} now={now} length={length} onPick={pick} /> : undefined} />
       </Panel>

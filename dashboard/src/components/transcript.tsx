@@ -7,9 +7,9 @@ import { Input } from "@/components/ui/input";
 import { dashboard, live, recordings } from "@/lib/api/endpoints";
 import { ApiError } from "@/lib/api/client";
 import type { CallReport, Gap, Line } from "@/lib/api/types";
-import { categoryLabel, languageLabel, plural, position, sideLabel, when, words } from "@/lib/format";
+import { categoryLabel, languageLabel, position, sideLabel, when, words } from "@/lib/format";
 import { useLiveEvent } from "@/lib/live";
-import { useWords } from "@/lib/report-language";
+import { useWords } from "@/lib/language";
 import { marksOf, pieces, worst, type Mark } from "@/lib/marks";
 import { useLoad } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
@@ -36,9 +36,10 @@ export function Marked({ text, find, marks }: { text: string; find: string; /** 
 
 /** A line's time: a button when the call can be played from there. */
 export function LineTime({ ms, approximate, onTime }: { ms: number; approximate?: boolean; onTime?: (ms: number) => void }) {
+  const { t } = useWords();
   const text = `${approximate ? "≈ " : ""}${position(ms)}`;
   return onTime
-    ? <button type="button" className="self-start text-left text-sm text-primary tabular-nums underline decoration-input underline-offset-3" onClick={() => onTime(ms)} aria-label={`Play from ${position(ms)}`}>{text}</button>
+    ? <button type="button" className="self-start text-left text-sm text-primary tabular-nums underline decoration-input underline-offset-3" onClick={() => onTime(ms)} aria-label={t("Play from {time}", { time: position(ms) })}>{text}</button>
     : <span className="text-sm text-muted-foreground tabular-nums">{text}</span>;
 }
 
@@ -48,7 +49,7 @@ export function Lines({ lines, gaps = [], marks, find = "", onTime, onQuote, app
   lines: Line[]; gaps?: Gap[];
   marks?: Map<string, Mark[]>; find?: string; onTime?: (ms: number) => void; onQuote?: (ms: number, findingId: string, endMs?: number) => void; approximate?: boolean;
 }) {
-  const { l } = useWords();
+  const { t, l } = useWords();
   const rows = useMemo<Row[]>(() => [
     ...lines.map((line) => ({ at: line.startMs, line })), ...gaps.map((gap) => ({ at: gap.startMs, gap })),
   ].sort((a, b) => a.at - b.at), [lines, gaps]);
@@ -58,7 +59,7 @@ export function Lines({ lines, gaps = [], marks, find = "", onTime, onQuote, app
         if ("gap" in row) {
           return (
             <li key={`g${i}`} className="border-y border-dashed border-input bg-muted/50 px-4 py-1.5 text-sm text-muted-foreground">
-              Not transcribed from {position(row.gap.startMs)}{row.gap.endMs ? ` to ${position(row.gap.endMs)}` : ""}{row.gap.channel ? `, ${sideLabel(row.gap.channel).toLowerCase()}` : ""}. Words may be missing here.
+              {t(row.gap.endMs ? "Not transcribed from {from} to {to}" : "Not transcribed from {from}", { from: position(row.gap.startMs), to: position(row.gap.endMs) })}{row.gap.channel ? `, ${l(sideLabel(row.gap.channel)).toLowerCase()}` : ""}. {t("Words may be missing here.")}
             </li>
           );
         }
@@ -89,7 +90,7 @@ export const PENDING = ["queued", "transcribing", "analysing", "running", "pendi
 export function TranscriptView({ callId, report, onTime, onQuote, onChanged }: {
   callId: string; report: CallReport | null; onTime?: (ms: number) => void; onQuote?: (ms: number, findingId: string, endMs?: number) => void; /** The call moved on, so its report may have too. */ onChanged?: () => void;
 }) {
-  const { lang, t } = useWords();
+  const { lang, t, tn, l } = useWords();
   const [find, setFind] = useState("");
   const [side, setSide] = useState("");
   const [only, setOnly] = useState("");
@@ -149,37 +150,37 @@ export function TranscriptView({ callId, report, onTime, onQuote, onChanged }: {
     <div className="space-y-4">
       <Panel>
         <Facts items={[
-          ["Call", <span key="c" className="font-mono text-xs">{callId}</span>],
-          ["Transcription", status.data.transcription?.waitingToRetry ? "Waiting to try again" : words(status.data.transcription?.status ?? status.data.callStatus)],
-          ["AI analysis", analysis.data ? ANALYSIS[analysis.data.analysis] ?? analysis.data.analysis : analysis.error ? "Could not be read" : "Reading…"],
-          ["Findings", analysis.data ? `${analysis.data.detections.pendingReview} to review, ${analysis.data.detections.reviewed} reviewed` : "–"],
-          ...(about.data ? [["Source", about.data.source === "live" ? "Live call" : "Uploaded recording"], [about.data.source === "live" ? "Call started" : "Recorded", when(about.data.startedAt)],
-            ["Authority", about.data.authorityRef ?? "None recorded"], ["Line times", !about.data.timing ? "None yet" : about.data.timing === "provider" ? "From the speech service, not checked by ear" : "Estimated"]] as [string, React.ReactNode][] : []),
-          ...(data?.head ? [["Version", `${data.head.version} (${data.head.modelName})`], ["Length", position(data.head.durationMs)],
-            ["Languages", data.head.detectedLanguages?.map((x) => languageLabel(x, lang)).join(", ") || "Not identified"]] as [string, React.ReactNode][] : []),
+          [t("Call"), <span key="c" className="font-mono text-xs">{callId}</span>],
+          [t("Transcription"), status.data.transcription?.waitingToRetry ? t("Waiting to try again") : l(words(status.data.transcription?.status ?? status.data.callStatus))],
+          [t("AI analysis"), analysis.data ? l(ANALYSIS[analysis.data.analysis] ?? analysis.data.analysis) : analysis.error ? t("Could not be read") : t("Reading…")],
+          [t("Findings"), analysis.data ? t("{n} to review, {m} reviewed", { n: analysis.data.detections.pendingReview, m: analysis.data.detections.reviewed }) : "–"],
+          ...(about.data ? [[t("Source"), about.data.source === "live" ? t("Live call") : t("Uploaded recording")], [about.data.source === "live" ? t("Call started") : t("Recorded"), when(about.data.startedAt, lang)],
+            [t("Authority"), about.data.authorityRef ?? t("None recorded")], [t("Line times"), !about.data.timing ? t("None yet") : about.data.timing === "provider" ? t("From the speech service, not checked by ear") : t("Estimated")]] as [string, React.ReactNode][] : []),
+          ...(data?.head ? [[t("Version"), `${data.head.version} (${data.head.modelName})`], [t("Length"), position(data.head.durationMs)],
+            [t("Languages"), data.head.detectedLanguages?.map((x) => languageLabel(x, lang)).join(", ") || t("Not identified")]] as [string, React.ReactNode][] : []),
         ]} />
       </Panel>
-      {failed && <ErrorNote error={new ApiError(0, `Transcription failed${status.data.transcription?.errorCode ? ` (${status.data.transcription.errorCode.replace(/_/g, " ")})` : ""}. This call has not been fully screened, so having no alerts says nothing about it.`)} />}
-      <Panel title={t("Transcript")} note={<><MachineNote estimated={rough} />{lang === "kn" && <p className="text-sm">{t("The lines are the original words of the call and are not translated.")}</p>}{marks.size > 0 && <p className="text-sm text-muted-foreground">{t("Marked words are the AI's exact quotes.")}{onQuote && ` ${t("Select one to hear it.")}`}</p>}</>} flush>
+      {failed && <ErrorNote error={new ApiError(0, "Transcription failed. This call has not been fully screened, so having no alerts says nothing about it.")} note={status.data.transcription?.errorCode ?? undefined} />}
+      <Panel title={t("Transcript")} note={<><MachineNote estimated={rough} />{lang !== "en" && <p className="text-sm">{t("The lines are the original words of the call and are not translated.")}</p>}{marks.size > 0 && <p className="text-sm text-muted-foreground">{t("Marked words are the AI's exact quotes.")}{onQuote && ` ${t("Select one to hear it.")}`}</p>}</>} flush>
         {content.error ? <div className="p-4"><ErrorNote error={content.error} retry={content.reload} /></div>
           : content.loading ? <Loading rows={6} />
             : !data?.lines.length ? (
-              <Empty title={waiting ? "Transcription is not finished" : failed ? "No transcript" : "No words were transcribed"}>
-                {waiting ? status.data.callStatus === "queued" ? "Waiting for its turn. If it stays here, the upload worker is not running or recorded transcription is switched off in the backend. This page keeps checking." : "This page checks again every few seconds." : "There is nothing to read for this call."}
+              <Empty title={waiting ? t("Transcription is not finished") : failed ? t("No transcript") : t("No words were transcribed")}>
+                {waiting ? status.data.callStatus === "queued" ? t("Waiting for its turn. If it stays here, the upload worker is not running or recorded transcription is switched off in the backend. This page keeps checking.") : t("This page checks again every few seconds.") : t("There is nothing to read for this call.")}
               </Empty>
             ) : (
               <>
                 <div className="flex flex-wrap items-end gap-3 border-b p-4">
                   <div className="relative min-w-52 flex-1">
                     <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" aria-hidden />
-                    <Input type="search" aria-label="Search this transcript" placeholder="Search this transcript" className="bg-card pl-8" value={find} onChange={(e) => setFind(e.target.value)} />
+                    <Input type="search" aria-label={t("Search this transcript")} placeholder={t("Search this transcript")} className="bg-card pl-8" value={find} onChange={(e) => setFind(e.target.value)} />
                   </div>
-                  {twoSided && <Select hideLabel label="Speaker" value={side} onChange={setSide} options={[["", "Both sides"], ["inmate", "Prisoner"], ["outside", "Outside party"]]} />}
-                  <Select hideLabel label="Lines" value={only} onChange={setOnly} options={[["", "All lines"], ["flagged", "Lines with findings"]]} />
-                  <p role="status" className="py-2 text-sm text-muted-foreground">{filtered ? `${shown.length} of ${data.lines.length} lines` : plural(data.lines.length, "line")}</p>
+                  {twoSided && <Select hideLabel label={t("Speaker")} value={side} onChange={setSide} options={[["", t("Both sides")], ["inmate", t("Prisoner")], ["outside", t("Outside party")]]} />}
+                  <Select hideLabel label={t("Lines")} value={only} onChange={setOnly} options={[["", t("All lines")], ["flagged", t("Lines with findings")]]} />
+                  <p role="status" className="py-2 text-sm text-muted-foreground">{filtered ? t("{n} of {m} lines", { n: shown.length, m: data.lines.length }) : tn(data.lines.length, "{n} line", "{n} lines")}</p>
                 </div>
-                {shown.length ? <div className="max-h-[70vh] overflow-y-auto py-2" tabIndex={0} role="region" aria-label="Transcript lines"><Lines lines={shown} gaps={filtered ? [] : data.gaps} marks={marks} find={query} onTime={onTime} onQuote={onQuote} approximate={rough} /></div>
-                  : <Empty title="No line matches">Try fewer letters, or show both sides.</Empty>}
+                {shown.length ? <div className="max-h-[70vh] overflow-y-auto py-2" tabIndex={0} role="region" aria-label={t("Transcript lines")}><Lines lines={shown} gaps={filtered ? [] : data.gaps} marks={marks} find={query} onTime={onTime} onQuote={onQuote} approximate={rough} /></div>
+                  : <Empty title={t("No line matches")}>{t("Try fewer letters, or show both sides.")}</Empty>}
               </>
             )}
       </Panel>

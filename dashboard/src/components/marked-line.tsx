@@ -1,7 +1,7 @@
 import type { Severity } from "@/lib/api/types";
 import { categoryShort, position, severityLabel } from "@/lib/format";
 import { pieces, worst, type Mark } from "@/lib/marks";
-import { useWords } from "@/lib/report-language";
+import { useWords } from "@/lib/language";
 import { cn } from "@/lib/utils";
 
 const INK: Record<Severity, string> = {

@@ -1,10 +1,10 @@
-"""Module 3: a call's report in Kannada, beside the report itself.
+"""Module 3: a call's report in Kannada or Hindi, beside the report itself.
 
-    GET  /v1/calls/{id}/report/translation?language=kn   the Kannada wording that there is
+    GET  /v1/calls/{id}/report/translation?language=kn   the wording that there is, or hi
     POST /v1/calls/{id}/report/translation?language=kn   ask for what is missing
 
 The report (intelligence.py) does not change with the language. This gives, for each English
-text of it, the Kannada, by the exact English words, and for each quote its place in its line. The
+text of it, the translation, by the exact English words, and for each quote its place in its line. The
 page puts the two together. A text that is not here has no translation, and the page says so.
 Neither call reads a transcript with a model or touches a finding, an alert or a decision.
 """
@@ -29,10 +29,10 @@ from .detection_api import NOT_FOUND, database, why
 from .detection_store import line_of
 from .errors import ApiError
 from .intelligence import Report, build
-from .kannada import fixed
 from .models import Call, Detection, DetectionEvidence, ReportTranslation, TranscriptSegment
-from .translation import KANNADA, NOTE, Need
+from .translation import NOTE, Language, Need
 from .translation_store import ask, needs, notes_of, quote_need, waiting
+from .wording import fixed, part_of
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/calls")
@@ -45,13 +45,13 @@ class Part(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class Kannada(Part):
+class Wording(Part):
     text: str
     uncertain: bool  # the model was not sure
     fixed: bool  # a sentence of the program, not the work of a model
 
 
-class QuoteInKannada(Part):
+class QuoteWording(Part):
     segment_id: str
     start: int  # as `mark` in the report, in UTF-16 units
     end: int
@@ -61,14 +61,14 @@ class QuoteInKannada(Part):
 
 class Translation(Part):
     recording_id: str
-    language: Literal["kn"]
+    language: Language
     # waiting: asked for. missing: nobody has asked. partial, unavailable: tried, and some or
     # all of the AI's words have no translation.
     state: State
     reason: str | None  # a code: why the service gave none
     not_translated: int
-    texts: dict[str, Kannada]  # by the English text of the report
-    quotes: list[QuoteInKannada]
+    texts: dict[str, Wording]  # by the English text of the report
+    quotes: list[QuoteWording]
 
 
 def state_of(row: ReportTranslation | None, wanted: list[Need]) -> tuple[State, int]:
@@ -93,25 +93,25 @@ def kept(row: ReportTranslation | None, need: Need) -> dict[str, Any] | None:
     return found
 
 
-def in_words(row: ReportTranslation | None, text: str) -> Kannada | None:
-    """One English text of the report in Kannada: from the model, or one of our sentences."""
+def in_words(row: ReportTranslation | None, text: str, language: str) -> Wording | None:
+    """One English text of the report in this language: from the model, or one of our sentences."""
     if found := kept(row, Need(NOTE, text)):
-        return Kannada(text=found["text"], uncertain=found["unsure"], fixed=False)
-    if sentence := fixed(text):
-        return Kannada(text=sentence, uncertain=False, fixed=True)
+        return Wording(text=found["text"], uncertain=found["unsure"], fixed=False)
+    if sentence := fixed(text, language):
+        return Wording(text=sentence, uncertain=False, fixed=True)
     return None
 
 
-def summary_of(row: ReportTranslation | None, text: str) -> Kannada | None:
+def summary_of(row: ReportTranslation | None, text: str, language: str) -> Wording | None:
     """The summary of a long call is made of parts, each translated by itself. All or none."""
     split = PART.split(text)
     if len(split) == 1:
-        return in_words(row, text)
-    parts = [(split[i], split[i + 1], in_words(row, split[i + 2]))
+        return in_words(row, text, language)
+    parts = [(split[i], split[i + 1], in_words(row, split[i + 2], language))
              for i in range(1, len(split), 3)]
     if any(p is None for _, _, p in parts):
         return None
-    return Kannada(text="\n\n".join(f"ಭಾಗ {i} / {n}: {p.text}" for i, n, p in parts if p),
+    return Wording(text="\n\n".join(part_of(language, i, n) + p.text for i, n, p in parts if p),
                    uncertain=any(p.uncertain for *_, p in parts if p), fixed=False)
 
 
@@ -124,16 +124,16 @@ def said(r: Report) -> list[str]:
     return texts
 
 
-async def made(s: AsyncSession, call: Call, content: bool) -> Translation:
-    row = await s.get(ReportTranslation, (call.id, KANNADA), populate_existing=True)
-    wanted = await needs(s, call)
+async def made(s: AsyncSession, call: Call, language: Language, content: bool) -> Translation:
+    row = await s.get(ReportTranslation, (call.id, language), populate_existing=True)
+    wanted = await needs(s, call, language)
     state, absent = state_of(row, wanted)
-    texts: dict[str, Kannada] = {}
-    quotes: dict[tuple[str, int, int], QuoteInKannada] = {}
+    texts: dict[str, Wording] = {}
+    quotes: dict[tuple[str, int, int], QuoteWording] = {}
     if content:
         report = await build(s, call)
         if report.conversation_summary and (
-                whole := summary_of(row, report.conversation_summary)):
+                whole := summary_of(row, report.conversation_summary, language)):
             texts[report.conversation_summary] = whole
         every = said(report)
         if call.monitored:
@@ -144,16 +144,16 @@ async def made(s: AsyncSession, call: Call, content: bool) -> Translation:
                 Detection, Detection.id == DetectionEvidence.detection_id).where(
                 Detection.call_id == call.id))
             for e, line in rows:
-                need, found = quote_need(e, line), place(e.quote, line_of(line))
-                if need and found and (kn := kept(row, need)):
-                    quotes[(str(line.id), found.start, found.end)] = QuoteInKannada(
+                need, found = quote_need(e, line, language), place(e.quote, line_of(line))
+                if need and found and (own := kept(row, need)):
+                    quotes[(str(line.id), found.start, found.end)] = QuoteWording(
                         segment_id=str(line.id), start=found.start, end=found.end,
-                        text=kn["text"], uncertain=kn["unsure"])
+                        text=own["text"], uncertain=own["unsure"])
         for text in every:
-            if text not in texts and (kn_text := in_words(row, text)):
-                texts[text] = kn_text
+            if text not in texts and (own_text := in_words(row, text, language)):
+                texts[text] = own_text
     return Translation(
-        recording_id=str(call.id), language="kn", state=state, not_translated=absent,
+        recording_id=str(call.id), language=language, state=state, not_translated=absent,
         reason=row.error_code if row and state in ("partial", "unavailable") else None,
         texts=texts, quotes=list(quotes.values()))
 
@@ -166,12 +166,12 @@ async def _call(s: AsyncSession, call_id: UUID) -> Call:
 
 
 @router.get("/{call_id}/report/translation", response_model=Translation)
-async def translation(call_id: UUID, request: Request, language: Literal["kn"] = Query(),
+async def translation(call_id: UUID, request: Request, language: Language = Query(),
                       content: bool = True,
                       officer: Officer = Depends(require_reader)) -> Translation:
     """`content=false`: only the state, for a page that waits. That is not audited."""
     async with database(), transaction(request.app.state.sessions, officer.prison_id) as s:
-        found = await made(s, await _call(s, call_id), content)
+        found = await made(s, await _call(s, call_id), language, content)
         if content:  # no content is returned unless this entry is saved
             await audit.append(s, officer.id, "report_translation_open", f"call:{call_id}",
                                {"language": language, "state": found.state})
@@ -179,14 +179,14 @@ async def translation(call_id: UUID, request: Request, language: Literal["kn"] =
 
 
 @router.post("/{call_id}/report/translation", response_model=Translation, status_code=202)
-async def translate(call_id: UUID, request: Request, language: Literal["kn"] = Query(),
+async def translate(call_id: UUID, request: Request, language: Language = Query(),
                     officer: Officer = Depends(require_reader)) -> Translation:
     """Asks only for what has no translation. When nothing is missing, or it was asked for
     already, nothing happens."""
     async with database(), transaction(request.app.state.sessions, officer.prison_id) as s:
         call = await _call(s, call_id)
-        found = await made(s, call, content=False)
+        found = await made(s, call, language, content=False)
         if found.state in ("missing", "partial", "unavailable"):
-            await ask(s, call, officer.id)
+            await ask(s, call, officer.id, language)
             found = found.model_copy(update={"state": "waiting", "reason": None})
     return found

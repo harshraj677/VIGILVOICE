@@ -2,15 +2,10 @@
 
 Our own code writes them in English (detection.py: why a severity was given; intelligence.py:
 notes, checks, the overall risk), always in the same words. They are looked up here by those
-words, so nothing in the rules changes. tests/test_translation.py fails when one is missing.
+words (wording.py), so nothing in the rules changes. tests/test_translation.py fails when one is missing.
 
 WRITTEN BY A MACHINE AND NOT YET CHECKED BY A PERSON WHO SPEAKS KANNADA.
 """
-from __future__ import annotations
-
-import re
-from collections.abc import Callable
-
 # Why a severity was given (detection.rule and detection.assess)
 REASONS = {
     "Someone may be in danger now": "ಯಾರಾದರೂ ಈಗ ಅಪಾಯದಲ್ಲಿರಬಹುದು",
@@ -86,53 +81,14 @@ SENTENCES = {
     "this report.": "ಈ ಕರೆಯ ಹಿಂದಿನ ಪ್ರತಿಲಿಪಿಯನ್ನೂ ವಿಶ್ಲೇಷಿಸಲಾಗಿದೆ. ಅದರ ಎಚ್ಚರಿಕೆಗಳು ಎಚ್ಚರಿಕೆಗಳ ಪಟ್ಟಿಯಲ್ಲಿವೆ, ಈ ವರದಿಯಲ್ಲಿಲ್ಲ.",
 }
 
-
-def reason(text: str) -> str | None:
-    """Why a severity was given, without its full stop."""
-    if text in REASONS:
-        return REASONS[text]
-    first, held, doubt = text.partition(". Held at medium because ")
-    if held and first in REASONS and doubt in DOUBTS:
-        return f"{REASONS[first]}. ಮಧ್ಯಮ ಮಟ್ಟದಲ್ಲೇ ಇರಿಸಲಾಗಿದೆ, ಏಕೆಂದರೆ {DOUBTS[doubt]}"
-    return None
-
-
-def _highest(m: re.Match[str]) -> str | None:
-    """The overall risk: the count, the reason, what is not counted and what is unfinished."""
-    why = reason(m["why"])
-    if why is None:
-        return None
-    out = (f"{m['n']} ಪತ್ತೆಗಳಲ್ಲಿ ಅತಿ ಹೆಚ್ಚಿನ ಮಟ್ಟ: {why}." if m["n"] != "1"
-           else f"ಇರುವ 1 ಪತ್ತೆಯ ಮಟ್ಟ: {why}.")
-    if m["aside"]:
-        out += f" ಅಧಿಕಾರಿ ತಪ್ಪು ಎಚ್ಚರಿಕೆ ಎಂದು ಹೇಳಿದ {m['aside']} ಪತ್ತೆಯನ್ನು ಎಣಿಸಿಲ್ಲ."
-    return out + (f" {SENTENCES[m['rest']]}" if m["rest"] else "")
-
-
-REST = "|".join(re.escape(x) for x in (
-    "The analysis is still running.",
-    "Part of the transcript could not be analysed, so this may be too low."))
-PATTERNS: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], str | None]], ...] = (
-    (re.compile(r"The highest of (?P<n>\d+) findings?: (?P<why>.+?)\."
-                r"(?: (?P<aside>\d+) called a false alarm by an officer (?:is|are) not counted\.)?"
-                rf"(?: (?P<rest>{REST}))?"), _highest),
-    (re.compile(rf"Not assessed\. (?P<rest>{REST})"),
-     lambda m: f"{SENTENCES['Not assessed.']} {SENTENCES[m['rest']]}"),
-    (re.compile(r"Words are missing in (\d+) places?\."),
-     lambda m: f"{m[1]} ಕಡೆ ಪದಗಳು ಕಾಣೆಯಾಗಿವೆ."),
-    (re.compile(r"(\d+) further findings? (?:was|were) dropped because the words quoted are not in "
-                r"the transcript\."),
-     lambda m: f"ಉಲ್ಲೇಖಿಸಿದ ಪದಗಳು ಪ್ರತಿಲಿಪಿಯಲ್ಲಿ ಇಲ್ಲದ ಕಾರಣ ಇನ್ನೂ {m[1]} ಪತ್ತೆಯನ್ನು ಕೈಬಿಡಲಾಗಿದೆ."),
-)
-
-
-def fixed(text: str) -> str | None:
-    """A sentence that our own code wrote, in Kannada. None: it is not one of them."""
-    if found := SENTENCES.get(text):
-        return found
-    if text.endswith(".") and (why := reason(text[:-1])):
-        return f"{why}."
-    for pattern, write in PATTERNS:
-        if m := pattern.fullmatch(text):
-            return write(m)
-    return None
+# Sentences with a number or another sentence in them (wording.py)
+SHAPES = {
+    "stop": ".",
+    "held": "{reason}. ಮಧ್ಯಮ ಮಟ್ಟದಲ್ಲೇ ಇರಿಸಲಾಗಿದೆ, ಏಕೆಂದರೆ {doubt}",
+    "only": "ಇರುವ 1 ಪತ್ತೆಯ ಮಟ್ಟ: {reason}.",
+    "highest": "{n} ಪತ್ತೆಗಳಲ್ಲಿ ಅತಿ ಹೆಚ್ಚಿನ ಮಟ್ಟ: {reason}.",
+    "aside": "ಅಧಿಕಾರಿ ತಪ್ಪು ಎಚ್ಚರಿಕೆ ಎಂದು ಹೇಳಿದ {n} ಪತ್ತೆಯನ್ನು ಎಣಿಸಿಲ್ಲ.",
+    "missing": "{n} ಕಡೆ ಪದಗಳು ಕಾಣೆಯಾಗಿವೆ.",
+    "dropped": "ಉಲ್ಲೇಖಿಸಿದ ಪದಗಳು ಪ್ರತಿಲಿಪಿಯಲ್ಲಿ ಇಲ್ಲದ ಕಾರಣ ಇನ್ನೂ {n} ಪತ್ತೆಯನ್ನು ಕೈಬಿಡಲಾಗಿದೆ.",
+    "part": "ಭಾಗ {i} / {n}: ",
+}

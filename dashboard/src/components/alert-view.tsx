@@ -15,7 +15,8 @@ import { assessmentLabel, categoryLabel, languageLabel, position, shortId, sideL
 import { useLive, useLiveEvent, useRefreshOnReconnect } from "@/lib/live";
 import type { Mark } from "@/lib/marks";
 import { alertRules } from "@/lib/rules";
-import { CallTranslation, useWords } from "@/lib/report-language";
+import { useWords } from "@/lib/language";
+import { CallTranslation } from "@/lib/report-language";
 import { useOfficer } from "@/lib/session";
 import { useAction, useLoad } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
@@ -40,7 +41,7 @@ export function AlertView({ alertId, onChanged }: { alertId: string; onChanged: 
     if (e.type.startsWith("incident.")) alert.reload();
   });
 
-  if (alert.loading) return <Panel flush><Loading rows={6} label="Loading alert" /></Panel>;
+  if (alert.loading) return <Panel flush><Loading rows={6} label={t("Loading alert")} /></Panel>;
   if (!alert.data) return alert.error && <ErrorNote error={alert.error} retry={alert.reload} />;
   const a = alert.data;
   const f = a.finding;
@@ -63,8 +64,8 @@ export function AlertView({ alertId, onChanged }: { alertId: string; onChanged: 
         <div className="flex flex-wrap items-center gap-2"><SeverityTag severity={a.severity} /><StatusTag status={a.status} />{a.source === "ai" && !a.closure && <SourceTag kind="machine" />}{a.closure && <SourceTag kind="officer" />}</div>
         <h2 className="mt-2 text-xl font-semibold break-words">{l(categoryLabel(a.category))}</h2>
         <p className="mt-1 text-muted-foreground">
-          {a.source === "help_button" ? t("Someone on a live call pressed the help button at {time}. Check on the person.", { time: when(a.sourceAt) })
-            : t("From {from} to {to} in call {call}. Raised {time}.", { from: position(a.startMs), to: position(a.endMs), call: shortId(a.callId), time: when(a.createdAt) })}
+          {a.source === "help_button" ? t("Someone on a live call pressed the help button at {time}. Check on the person.", { time: when(a.sourceAt, lang) })
+            : t("From {from} to {to} in call {call}. Raised {time}.", { from: position(a.startMs), to: position(a.endMs), call: shortId(a.callId), time: when(a.createdAt, lang) })}
         </p>
         {a.source === "ai" && <p className="mt-2"><TextLink href={`/transcripts?id=${a.callId}&finding=${a.detectionId}`}>{t("Open the full transcript at this evidence")}</TextLink></p>}
         {a.source === "help_button" && <p className="mt-2"><TextLink href={`/live?id=${a.callId}`}>{t("Open the live call")}</TextLink></p>}
@@ -75,7 +76,7 @@ export function AlertView({ alertId, onChanged }: { alertId: string; onChanged: 
         <Panel title={t("Officer decision")} actions={<SourceTag kind="officer" />}>
           <p className="font-semibold">{l(assessmentLabel(a.closure.assessment))}</p>
           <p className="mt-1 max-w-[65ch] break-words whitespace-pre-wrap">{a.closure.reason}</p>
-          <p className="mt-1 text-sm text-muted-foreground">{nameOf(a.closure.closedBy)}, {when(a.closure.closedAt)}</p>
+          <p className="mt-1 text-sm text-muted-foreground">{nameOf(a.closure.closedBy)}, {when(a.closure.closedAt, lang)}</p>
         </Panel>
       )}
 
@@ -107,13 +108,13 @@ export function AlertView({ alertId, onChanged }: { alertId: string; onChanged: 
                 <li key={line.segmentId} className={cn("grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 px-4 py-2 sm:grid-cols-[4.5rem_8rem_minmax(0,1fr)]", line.quoted && "bg-gold-soft shadow-[inset_4px_0_0_var(--gold)]")}>
                   <LineTime ms={line.startMs} approximate={line.timing === "estimated"} onTime={playback.playFrom} />
                   <span className="text-sm font-semibold">{l(sideLabel(line.channel))}</span>
-                  <p lang={line.language ?? undefined} className={cn("break-words max-sm:col-start-2", line.quoted && !marks.has(line.segmentId) && "font-medium")}><MarkedLine text={line.text} marks={marks.get(line.segmentId)} onPlay={playback.playFrom && ((ms, _, endMs) => playback.playFrom!(ms, endMs))} />{line.quoted && <span className="sr-only"> (quoted by the AI)</span>}</p>
+                  <p lang={line.language ?? undefined} className={cn("break-words max-sm:col-start-2", line.quoted && !marks.has(line.segmentId) && "font-medium")}><MarkedLine text={line.text} marks={marks.get(line.segmentId)} onPlay={playback.playFrom && ((ms, _, endMs) => playback.playFrom!(ms, endMs))} />{line.quoted && <span className="sr-only"> ({t("quoted by the AI")})</span>}</p>
                 </li>
               ))}
               {evidence.context.some((line) => line.timing === "estimated") && <li className="px-4 pt-2 text-sm text-muted-foreground">{t("≈ marks an estimated time.")}</li>}
             </ol>
           ) : <div className="p-4"><Button onClick={readEvidence} disabled={reading.busy}>{reading.busy && <Busy />}{t("Open evidence")}</Button></div>}
-          {lang === "en" ? translated.length > 0 && <div className="border-t p-4"><h3 className="text-sm font-semibold">In English, by machine</h3><ul className="mt-1 space-y-1">{translated.map((q, i) => <li key={i}>{q.translation}{q.translationUnsure && <span className="text-sm text-muted-foreground"> (uncertain)</span>}</li>)}</ul></div>
+          {lang === "en" ? translated.length > 0 && <div className="border-t p-4"><h3 className="text-sm font-semibold">{t("In English, by machine")}</h3><ul className="mt-1 space-y-1">{translated.map((q, i) => <li key={i}>{q.translation}{q.translationUnsure && <span className="text-sm text-muted-foreground"> ({t("uncertain")})</span>}</li>)}</ul></div>
             : evidence && <ul className="space-y-3 border-t p-4">{evidence.evidence.map((q, i) => <li key={i}><p className="text-sm text-muted-foreground">{timeSpan(q, lang)}. {t("Original words, {language}", { language: languageLabel(q.language, lang) })}</p><p className="font-semibold break-words" lang={q.language ?? undefined}><q>{q.quote}</q></p><QuoteMeaning quote={q.quote} language={q.language} english={q.translation} unsure={q.translationUnsure} segmentId={q.segmentId} mark={q.mark} /></li>)}</ul>}
           <div className="border-t p-4"><AudioPlayer callId={a.callId} playback={playback} /></div>
         </Panel>

@@ -34,12 +34,12 @@ export type Timing = "word" | "provider" | "estimated";
 export interface QuotedWords {
   quote: string; language: string | null; translation: string | null; translationUnsure: boolean;
   speaker: string | null; startMs: number; endMs: number; timing: Timing;
-  /** Only when the list was asked for Kannada. Null: none is kept. */ kannada?: { text: string; unsure: boolean } | null;
+  /** Only when the list was asked for a language. Null: none is kept. */ localized?: { text: string; unsure: boolean } | null;
 }
 /** The first quote, and every quote of the finding in `words`. */
 export interface AlertPreview extends QuotedWords {
   quotes: number; words: QuotedWords[]; target: string | null; explanation: string; severityReason: string; notFoundAgain?: boolean;
-  explanationKannada?: { text: string; unsure: boolean } | null;
+  explanationLocalized?: { text: string; unsure: boolean } | null;
 }
 export interface Finding {
   detectionId: string; callId: string; category: AlertCategory; severity: Severity;

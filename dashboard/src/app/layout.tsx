@@ -5,6 +5,7 @@ import "./globals.css";
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { Shell } from "@/components/shell";
+import { LanguageProvider } from "@/lib/language";
 import { SessionProvider } from "@/lib/session";
 
 export const metadata: Metadata = {
@@ -18,7 +19,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en">
       <body>
         <SessionProvider>
-          <Suspense><Shell>{children}</Shell></Suspense>
+          <Suspense><LanguageProvider><Shell>{children}</Shell></LanguageProvider></Suspense>
         </SessionProvider>
       </body>
     </html>

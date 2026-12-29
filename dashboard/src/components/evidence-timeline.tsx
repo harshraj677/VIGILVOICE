@@ -1,8 +1,9 @@
+"use client";
 import { AlertTriangle, CircleAlert, Info, OctagonAlert } from "lucide-react";
 import type { CallReport, Severity } from "@/lib/api/types";
 import { categoryShort, position, severityLabel } from "@/lib/format";
 import { lanes } from "@/lib/marks";
-import { useWords } from "@/lib/report-language";
+import { useWords } from "@/lib/language";
 import { cn } from "@/lib/utils";
 
 const FILL: Record<Severity, string> = { critical: "bg-risk-critical", high: "bg-risk-high", medium: "bg-risk-medium", low: "bg-risk-low" };

@@ -15,14 +15,16 @@ import { recordings } from "@/lib/api/endpoints";
 import { useUploads } from "@/lib/calls";
 import { useOfficer } from "@/lib/session";
 import { useAction, useLoad } from "@/lib/use-load";
+import { useWords } from "@/lib/language";
 
 export default function Recordings() {
+  const { t } = useWords();
   const id = useSearchParams().get("id");
   return (
     <>
-      <title>Recorded audio · VIGILVOICE</title>
-      <PageHeader title={id ? "Recording" : "Recorded audio"} actions={id && <TextLink href="/recordings">Upload another</TextLink>}>
-        {id ? undefined : "Send an authorised recording for transcription and screening. An officer reviews whatever is found."}
+      <title>{`${t("Recorded audio")} · VIGILVOICE`}</title>
+      <PageHeader title={id ? t("Recording") : t("Recorded audio")} actions={id && <TextLink href="/recordings">{t("Upload another")}</TextLink>}>
+        {id ? undefined : t("Send an authorised recording for transcription and screening. An officer reviews whatever is found.")}
       </PageHeader>
       {id ? <Recording key={id} id={id} /> : <div className="grid items-start gap-4 xl:grid-cols-[26rem_minmax(0,1fr)]"><UploadForm /><StoredCalls page="/recordings" /></div>}
     </>
@@ -30,6 +32,7 @@ export default function Recordings() {
 }
 
 function Recording({ id }: { id: string }) {
+  const { t } = useWords();
   const me = useOfficer();
   const status = useLoad(`recording:${id}`, (signal) => recordings.status(id, signal));
   const { busy, error, run } = useAction();
@@ -45,9 +48,9 @@ function Recording({ id }: { id: string }) {
   return (
     <div className="space-y-4">
       {status.data?.callStatus === "failed" && (
-        <Panel title="Transcription failed">
-          <Button disabled={busy || (me.role !== null && me.role !== "supervisor")} onClick={async () => { if (await run(() => recordings.reprocess(id))) { status.reload(); setRound((n) => n + 1); } }}>{busy && <Busy />}Transcribe again</Button>
-          <p className="mt-2 text-sm text-muted-foreground">For supervisors. Damaged or unreadable files must be uploaded again.</p>
+        <Panel title={t("Transcription failed")}>
+          <Button disabled={busy || (me.role !== null && me.role !== "supervisor")} onClick={async () => { if (await run(() => recordings.reprocess(id))) { status.reload(); setRound((n) => n + 1); } }}>{busy && <Busy />}{t("Transcribe again")}</Button>
+          <p className="mt-2 text-sm text-muted-foreground">{t("For supervisors. Damaged or unreadable files must be uploaded again.")}</p>
           {error && <ErrorNote className="mt-3" error={error.missingRoute ? new ApiError(404, "The running backend cannot transcribe a recording again yet.") : error} />}
         </Panel>
       )}
@@ -57,6 +60,7 @@ function Recording({ id }: { id: string }) {
 }
 
 function UploadForm() {
+  const { t } = useWords();
   const router = useRouter();
   const { add } = useUploads();
   const [file, setFile] = useState<File | null>(null);
@@ -72,7 +76,7 @@ function UploadForm() {
   const changed = <T,>(set: (v: T) => void) => (v: T) => { set(v); setKey(crypto.randomUUID()); };
   const ready = file && authority.trim() && notLegal;
   return (
-    <Panel title="Upload a recording">
+    <Panel title={t("Upload a recording")}>
       <form className="space-y-4" onSubmit={(e) => {
         e.preventDefault();
         if (!ready || busy) return;
@@ -90,25 +94,25 @@ function UploadForm() {
         });
       }}>
         <div>
-          <Label htmlFor="file" className="mb-1.5">Audio file</Label>
+          <Label htmlFor="file" className="mb-1.5">{t("Audio file")}</Label>
           <Input id="file" type="file" accept=".wav,.mp3,.m4a,.ogg,audio/*" className="h-auto bg-card py-2 file:mr-3 file:rounded file:bg-secondary file:px-2 file:py-1" onChange={(e) => { changed(setFile)(e.target.files?.[0] ?? null); setSeparate(false); }} />
-          <p className="mt-1 text-sm text-muted-foreground">WAV, MP3, M4A or OGG. For now use acted or synthetic recordings only.</p>
+          <p className="mt-1 text-sm text-muted-foreground">{t("WAV, MP3, M4A or OGG. For now use acted or synthetic recordings only.")}</p>
         </div>
         <div>
-          <Label htmlFor="authority" className="mb-1.5">Authority for reviewing this call</Label>
+          <Label htmlFor="authority" className="mb-1.5">{t("Authority for reviewing this call")}</Label>
           <Input id="authority" className="bg-card" maxLength={200} value={authority} onChange={(e) => changed(setAuthority)(e.target.value)} />
-          <p className="mt-1 text-sm text-muted-foreground">The order or approval number that allows it.</p>
+          <p className="mt-1 text-sm text-muted-foreground">{t("The order or approval number that allows it.")}</p>
         </div>
         <div>
-          <Label htmlFor="recorded" className="mb-1.5">Recorded on <span className="font-normal text-muted-foreground">(optional, India time)</span></Label>
+          <Label htmlFor="recorded" className="mb-1.5">{t("Recorded on")} <span className="font-normal text-muted-foreground">{t("(optional, India time)")}</span></Label>
           <Input id="recorded" type="datetime-local" className="bg-card" value={recordedAt} onChange={(e) => changed(setRecordedAt)(e.target.value)} />
         </div>
-        <Label className="items-start leading-snug font-normal"><Checkbox className="mt-0.5" checked={notLegal} onCheckedChange={(v) => setNotLegal(v === true)} />I confirm this is not a call with a lawyer or another privileged contact.</Label>
-        {twin && <Label className="items-start leading-snug font-normal"><Checkbox className="mt-0.5" checked={separate} onCheckedChange={(v) => changed(setSeparate)(v === true)} />This is a separate call with the same audio. Store it anyway.</Label>}
-        {busy && <div role="status"><progress className="h-2 w-full accent-(--primary)" value={share} max={1} /><p className="text-sm text-muted-foreground">{share < 1 ? `Sending, ${Math.round(share * 100)}%` : "Checking and storing the file…"}</p></div>}
+        <Label className="items-start leading-snug font-normal"><Checkbox className="mt-0.5" checked={notLegal} onCheckedChange={(v) => setNotLegal(v === true)} />{t("I confirm this is not a call with a lawyer or another privileged contact.")}</Label>
+        {twin && <Label className="items-start leading-snug font-normal"><Checkbox className="mt-0.5" checked={separate} onCheckedChange={(v) => changed(setSeparate)(v === true)} />{t("This is a separate call with the same audio. Store it anyway.")}</Label>}
+        {busy && <div role="status"><progress className="h-2 w-full accent-(--primary)" value={share} max={1} /><p className="text-sm text-muted-foreground">{share < 1 ? t("Sending, {n}%", { n: Math.round(share * 100) }) : t("Checking and storing the file…")}</p></div>}
         {error && <ErrorNote error={error} />}
-        {twin && <TextLink href={`/recordings?id=${twin}`}>Open the recording that is already stored</TextLink>}
-        <Button type="submit" className="w-full" disabled={!ready || busy}>{busy ? <Busy /> : <UploadIcon />}Upload and analyse</Button>
+        {twin && <TextLink href={`/recordings?id=${twin}`}>{t("Open the recording that is already stored")}</TextLink>}
+        <Button type="submit" className="w-full" disabled={!ready || busy}>{busy ? <Busy /> : <UploadIcon />}{t("Upload and analyse")}</Button>
       </form>
     </Panel>
   );

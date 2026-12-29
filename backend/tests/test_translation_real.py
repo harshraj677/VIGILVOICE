@@ -1,9 +1,10 @@
-"""The REAL model translates into Kannada. Sends invented text to Google, 1 or 2 requests.
+"""The REAL model translates into Kannada and Hindi. Sends invented text to Google, 2 to 4
+requests.
 
     VIGILVOICE_REAL_GEMINI=1 .venv/bin/python -m pytest -s tests/test_translation_real.py
 
 It checks what a program can check and writes every pair to var/detection-eval/ for a person
-who speaks both languages. Passing does not mean that the Kannada is right.
+who speaks both languages. Passing does not mean that a translation is right.
 """
 from __future__ import annotations
 
@@ -11,8 +12,9 @@ import asyncio
 import json
 from datetime import UTC, datetime
 
+import pytest
 from test_detection_real import OUT, real_settings
-from vigilvoice.translation import NOTE, QUOTE, GeminiTranslator, Need, check
+from vigilvoice.translation import NOTE, QUOTE, GeminiTranslator, Need, check, readable
 
 NEEDS = [
     Need(NOTE, "The speaker says that he will not hurt anyone. This does not look like a threat."),
@@ -32,23 +34,25 @@ NEEDS = [
          "I can't breathe properly, please call someone.")]
 
 
-def test_the_real_model_keeps_denials_doubts_and_numbers() -> None:
+@pytest.mark.parametrize("language", ["kn", "hi"])
+def test_the_real_model_keeps_denials_doubts_and_numbers(language: str) -> None:
     translator = GeminiTranslator(real_settings())
+    needs = [n for n in NEEDS if not readable(n.text, language, n.language)]
 
     async def go() -> tuple[dict[str, dict[str, object]], dict[str, str], dict[str, str]]:
-        good, bad = check(NEEDS, await translator.translate(NEEDS, {}))
+        good, bad = check(needs, await translator.translate(needs, {}, language), language)
         first = dict(bad)
         if bad:  # as the worker does
-            rest = [n for n in NEEDS if n.key in bad]
-            more, bad = check(rest, await translator.translate(rest, bad))
+            rest = [n for n in needs if n.key in bad]
+            more, bad = check(rest, await translator.translate(rest, bad, language), language)
             good |= more
         return good, first, bad
 
     good, first, bad = asyncio.run(go())
     OUT.mkdir(parents=True, exist_ok=True)
-    rows = [{"kind": n.kind, "original": n.text, "kannada": good.get(n.key),
-             "refused_first": first.get(n.key), "refused": bad.get(n.key)} for n in NEEDS]
-    path = OUT / f"kannada-{translator.model_name}-{datetime.now(UTC):%m%d-%H%M%S}.json"
+    rows = [{"kind": n.kind, "original": n.text, "translation": good.get(n.key),
+             "refused_first": first.get(n.key), "refused": bad.get(n.key)} for n in needs]
+    path = OUT / f"translation-{language}-{translator.model_name}-{datetime.now(UTC):%m%d-%H%M%S}.json"
     path.write_text(json.dumps({"model": translator.model_name, "prompt": translator.prompt_version,
                                 "note": "invented text; not checked by a speaker", "rows": rows},
                                ensure_ascii=False, indent=1), "utf-8")

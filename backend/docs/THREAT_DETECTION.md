@@ -26,7 +26,7 @@ detections + detection_evidence  <------  merged with findings awaiting review
 | Part | File |
 |---|---|
 | Schema, quote check, severity rules, prompt, Gemini client | `vigilvoice/detection.py` |
-| The report in Kannada ([REPORT_LANGUAGES.md](REPORT_LANGUAGES.md)) | `vigilvoice/translation*.py`, `kannada.py` |
+| The report in Kannada and Hindi ([REPORT_LANGUAGES.md](REPORT_LANGUAGES.md)) | `vigilvoice/translation*.py`, `wording.py`, `kannada.py`, `hindi.py` |
 | Which findings are about the same statement | `vigilvoice/same_threat.py` |
 | A refused key, project or model: how often to ask, and what to tell people | `vigilvoice/provider.py` |
 | Jobs, windows, saving and merging, reads and reviews | `vigilvoice/detection_store.py` |
@@ -316,7 +316,7 @@ synthetic or acted transcripts only.
 | `test_intelligence.py` | PostgreSQL, the report, word times, access, a second analysis, migration 0014 | The model (scripted replies) |
 | `test_same_threat.py` | The rules for the same statement, judged words and refused requests | Nothing; no database |
 | `test_names.py` | Names in three scripts, file names, PostgreSQL | Nothing |
-| `test_translation.py`, `test_e2e_kannada.py` | Reports in Kannada: see [REPORT_LANGUAGES.md](REPORT_LANGUAGES.md) | The models |
+| `test_translation.py`, `test_e2e_kannada.py`, `test_e2e_languages.py` | Reports and pages in other languages: see [REPORT_LANGUAGES.md](REPORT_LANGUAGES.md) | The models |
 | `test_e2e_dashboard.py` | PostgreSQL, the API, the built dashboard, Chrome: every category, exact words in three scripts, playback, search, decisions, a refused key | The model (scripted replies) |
 | `test_detection_real.py` | Gemini, the labelled cases, the worker and database with the real model | Nothing; skipped unless `VIGILVOICE_REAL_GEMINI=1` |
 

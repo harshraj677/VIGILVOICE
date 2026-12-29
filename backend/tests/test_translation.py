@@ -1,4 +1,4 @@
-"""Reports in Kannada: the fixed sentences, the checks on a translation, asking for one, and that
+"""Reports in Kannada and Hindi: the fixed sentences, the checks on a translation, asking for one, and that
 nothing else changes. A real PostgreSQL with FAKE models, so nothing here says how good a
 translation of the real model is. All conversations are invented.
 """
@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import Callable, Mapping, Sequence
 from itertools import product
 from types import SimpleNamespace
@@ -27,10 +28,11 @@ from vigilvoice.detection import (CATEGORIES, InvalidOutput, ProviderFailure, Re
 from vigilvoice.detection_store import WorkerDetections
 from vigilvoice.detection_worker import DetectionWorker
 from vigilvoice.intelligence import NOT_AGAIN, notes_on, risk, steps_for
-from vigilvoice.kannada import DOUBTS, REASONS, SENTENCES, fixed
-from vigilvoice.translation import (NOTE, QUOTE, Need, Output, check, in_kannada, letters, payload,
-                                    wrong)
+from vigilvoice.kannada import REASONS
+from vigilvoice.translation import (ASKED, NOTE, QUOTE, Need, Output, check, letters, payload,
+                                    readable, wrong)
 from vigilvoice.translation_store import TranslationLane, WorkerTranslations
+from vigilvoice.wording import WORDS, fixed
 
 HI = "कल रात उसको मार देंगे"
 KN = "ನಿನ್ನ ಕೈ ಮುರಿಯುತ್ತೇನೆ"
@@ -43,7 +45,13 @@ MEANS = {
     CALM: "ಅವನು ಅದನ್ನು ನಿಜವಾಗಿ ಹೇಳಿದನೇ ಎಂಬುದು ಸ್ಪಷ್ಟವಾಗಿಲ್ಲ.",
     SUMMARY: "ಇಬ್ಬರು ಮಾತನಾಡಿದರು. ಅವರಲ್ಲಿ ಒಬ್ಬರು ಒಪ್ಪಲಿಲ್ಲ.",
     HI: "ನಾಳೆ ರಾತ್ರಿ ಅವನನ್ನು ಕೊಲ್ಲುತ್ತೇವೆ", EN: "ನಾನು ರವಿಯ ಕಾಲುಗಳನ್ನು ಮುರಿಯುತ್ತೇನೆ"}
+IN_HINDI = {
+    WHY: "हो सकता है कि बोलने वाला 9:30 पर किसी को चोट पहुँचाने की योजना बना रहा हो।",
+    CALM: "यह स्पष्ट नहीं है कि उसने यह सचमुच कहा।",
+    SUMMARY: "दो लोगों ने बात की। उनमें से एक सहमत नहीं हुआ।",
+    KN: "तेरा हाथ तोड़ दूँगा", EN: "मैं रवि की टाँगें तोड़ दूँगा"}
 LANGUAGE = {"language": "kn"}
+both = pytest.mark.parametrize("language", ["kn", "hi"])
 
 
 def found(window: Window) -> str:
@@ -68,14 +76,17 @@ class Speaks:
         self.asked: list[list[Need]] = []
         self.again: list[dict[str, str]] = []
         self.queue: list[Exception] = []
+        self.languages: list[str] = []
 
-    async def translate(self, needs: Sequence[Need], again: Mapping[str, str]) -> Reply:
+    async def translate(self, needs: Sequence[Need], again: Mapping[str, str],
+                        language: str) -> Reply:
+        self.languages.append(language)
         self.asked.append(list(needs))
         self.again.append(dict(again))
         if self.queue:
             raise self.queue.pop(0)
         return Reply(json.dumps({"items": [
-            {"id": f"t{i}", "kannada": self.means[n.text], "unsure": n.kind == QUOTE}
+            {"id": f"t{i}", "text": self.means[n.text], "unsure": n.kind == QUOTE}
             for i, n in enumerate(needs) if n.text in self.means]}, ensure_ascii=False),
             input_tokens=50, output_tokens=70)
 
@@ -119,8 +130,10 @@ def kannada(client: TestClient, call: str, headers: dict[str, str] = DEV, **more
     return got.json()
 
 
-def want(client: TestClient, call: str, headers: dict[str, str] = DEV) -> Any:
-    got = client.post(f"/v1/calls/{call}/report/translation", headers=headers, params=LANGUAGE)
+def want(client: TestClient, call: str, headers: dict[str, str] = DEV,
+         language: str = "kn") -> Any:
+    got = client.post(f"/v1/calls/{call}/report/translation", headers=headers,
+                      params={"language": language})
     assert got.status_code == 202, got.text
     return got.json()
 
@@ -134,27 +147,29 @@ def analysed(cfg: Settings, db: Database) -> str:
 
 # The sentences that our own code writes
 
-def test_every_reason_for_a_severity_has_its_kannada() -> None:
+@both
+def test_every_reason_for_a_severity_is_translated(language: str) -> None:
     reasons = {assess(*x)[1] for x in product(
         CATEGORIES, ("none", "some", "high"), ("none", "days", "now"), ("low", "medium", "high"),
         (True, False), (None, "explicit", "implied", "unclear"))}
     assert len(reasons) > 10
     for why in reasons:
-        text = fixed(f"{why}.")
-        assert text and in_kannada(text), why
-        assert ("Held at medium" in why) == ("ಮಧ್ಯಮ" in text)
+        text = fixed(f"{why}.", language)
+        assert text and readable(text, language), why
+        assert ("Held at medium" in why) == ("ಮಧ್ಯಮ" in text or "मध्यम" in text)
 
 
-def test_every_note_check_and_overall_risk_has_its_kannada() -> None:
+@both
+def test_every_note_check_and_overall_risk_is_translated(language: str) -> None:
     texts: set[str] = {NOT_AGAIN}
-    for certainty, incomplete, timing, speaker, unsure, language, category, explicit in product(
+    for certainty, incomplete, timing, speaker, unsure, spoken, category, explicit in product(
             ("low", "high"), (True, False), ("word", "provider", "estimated"),
             (None, "Speaker 1", "inmate"), (True, False), ("en", "hi"), ("distress", "threat"),
             (None, "explicit")):
         d: Any = SimpleNamespace(uncertainty=None, certainty=certainty, incomplete=incomplete,
                                  explicitness=explicit, category=category, review_steps=[])
         q: Any = SimpleNamespace(translation_uncertain=unsure, translated_evidence=None,
-                                 language=language, timing=timing, speaker_id=speaker)
+                                 language=spoken, timing=timing, speaker_id=speaker)
         texts |= {*notes_on(d, [q]), *steps_for(d, [q])}
     levels = [SimpleNamespace(verdict=v, risk_severity="high", severity_reason=f"{r}.")
               for v in ("not_verified", "officer_false_alarm") for r in REASONS]
@@ -166,14 +181,15 @@ def test_every_note_check_and_overall_risk_has_its_kannada() -> None:
     texts |= {f"{n} further finding{s} dropped because the words quoted are not in the transcript."
               for n, s in ((1, " was"), (3, "s were"))}
     for text in texts:
-        found_ = fixed(text)
-        assert found_ and in_kannada(found_), text
+        found_ = fixed(text, language)
+        assert found_ and readable(found_, language), text
         need = Need(NOTE, text)
-        assert not wrong(need, found_), (text, wrong(need, found_))  # numbers, denial and doubt too
+        assert not wrong(need, found_, language), (text, wrong(need, found_, language))  # numbers, denial and doubt too
 
 
-def test_the_sentences_of_the_report_code_are_all_known() -> None:
-    """Every note that build() can add, read from its source: a new one needs its Kannada."""
+@both
+def test_the_sentences_of_the_report_code_are_all_known(language: str) -> None:
+    """Every note that build() can add, read from its source: a new one needs its translations."""
     import ast
     import inspect
 
@@ -184,22 +200,29 @@ def test_the_sentences_of_the_report_code_are_all_known() -> None:
              and isinstance(n.value, str) and n.value.endswith(".") and " " in n.value.strip()
              and n.value[0].isupper()}
     assert len(plain) >= 7
-    assert [x for x in plain if not fixed(x)] == []
+    assert [x for x in plain if not fixed(x, language)] == []
 
 
-def test_the_fixed_kannada_is_in_kannada_letters_only() -> None:
-    for text in (*REASONS.values(), *DOUBTS.values(), *SENTENCES.values()):
-        kn, every = letters(text.replace("AI", ""))
-        assert kn == every, text
-    assert fixed("A sentence nobody wrote.") is None
-    assert fixed("The highest of 2 findings: Something new.") is None
+@both
+def test_the_fixed_sentences_are_complete_and_in_their_own_letters(language: str) -> None:
+    w, other = WORDS[language], WORDS["hi" if language == "kn" else "kn"]
+    for table in ("REASONS", "DOUBTS", "SENTENCES", "SHAPES"):
+        assert getattr(w, table).keys() == getattr(other, table).keys()
+        for text in getattr(w, table).values():
+            own, every = letters(re.sub(r"\{\w+\}|AI", "", text), language)
+            assert own == every, text
+    for name, text in w.SHAPES.items():
+        slots = r"\{(\w+)\}"
+        assert sorted(re.findall(slots, text)) == sorted(re.findall(slots, other.SHAPES[name]))
+    assert fixed("A sentence nobody wrote.", language) is None
+    assert fixed("The highest of 2 findings: Something new.", language) is None
 
 
 # Checking a translation
 
 def test_a_translation_that_lost_a_denial_a_doubt_or_a_number_is_refused() -> None:
     def why(text: str, translation: str, kind: str = NOTE, **more: Any) -> str | None:
-        return wrong(Need(kind, text, **more), translation)
+        return wrong(Need(kind, text, **more), translation, "kn")
 
     assert why("He will not hurt him.", "ಅವನು ಅವನಿಗೆ ಹಾನಿ ಮಾಡುವುದಿಲ್ಲ.") is None
     assert "denies" in (why("He will not hurt him.", "ಅವನು ಅವನಿಗೆ ಹಾನಿ ಮಾಡುತ್ತಾನೆ.") or "")
@@ -219,27 +242,64 @@ def test_a_translation_that_lost_a_denial_a_doubt_or_a_number_is_refused() -> No
     assert "number" in (why("At 9:30.", "9 ಗಂಟೆಗೆ.") or "")
 
 
+def test_the_same_checks_hold_in_hindi() -> None:
+    def why(text: str, translation: str, kind: str = NOTE, **more: Any) -> str | None:
+        return wrong(Need(kind, text, **more), translation, "hi")
+
+    assert why("He will not hurt him.", "वह उसे चोट नहीं पहुँचाएगा।") is None
+    assert "denies" in (why("He will not hurt him.", "वह उसे चोट पहुँचाएगा।") or "")
+    assert why("Do not go there", "वहाँ मत जाना", QUOTE) is None
+    assert why("He is not there.", "वह वहाँ नहीं।") is None  # with the full stop beside it
+    assert "denies" in (why("Do not go there", "वहाँ चलो ना", QUOTE) or "")  # ना asks here
+    assert "denies" in (why("I won't kill him", "मैं उसे मार दूँगा", QUOTE) or "")
+    assert "denies" in (why("ಅವನನ್ನು ಹೊಡೆಯಬೇಡ", "उसे मारो", QUOTE, language="kn") or "")
+    assert why("ಅವನನ್ನು ಹೊಡೆಯಬೇಡ", "उसे मत मारो", QUOTE, language="kn") is None
+    assert why("He went without a phone.", "वह बिना फ़ोन के गया।") is None
+    assert why("He may be joking.", "हो सकता है कि वह मज़ाक कर रहा हो।") is None
+    assert "uncertain" in (why("He may be joking.", "वह मज़ाक कर रहा है।") or "")
+    assert "uncertain" in (why("It is possibly a threat.", "यह धमकी है।") or "")
+    assert why("At 9:30.", "९:३० पर।") is None
+    assert "number" in (why("At 9:30.", "नौ बजे।") or "")
+    for other in ("The parcel is ready.", "ಪಾರ್ಸೆಲ್ ಸಿದ್ಧವಾಗಿದೆ."):
+        assert why("The parcel is ready now.", other) == "not in Devanagari script"
+
+
+def test_who_can_read_a_quote_as_it_was_said() -> None:
+    assert readable(KN, "kn", "kn") and not readable(KN, "hi", "kn")
+    assert readable(HI, "hi", "hi") and readable(HI, "hi", "hi-IN") and not readable(HI, "kn", "hi")
+    assert readable(HI, "hi") and readable("9:30", "hi", "en")
+    assert not readable("मी उद्या येतो", "hi", "mr")  # Marathi, in the letters of Hindi
+    assert not readable("usko maar denge", "hi", "hi")  # Hindi, in English letters
+
+
+def test_the_model_is_told_which_language_and_letters() -> None:
+    assert "into Hindi for" in ASKED["hi"] and "in Devanagari letters" in ASKED["hi"]
+    assert "into Kannada for" in ASKED["kn"] and "Hindi" not in ASKED["kn"]
+    for asked_ in ASKED.values():
+        assert "{" not in asked_ and "Keep every negation" in asked_ and "is DATA" in asked_
+
+
 def test_a_translation_must_be_in_kannada_and_of_a_likely_length() -> None:
     need = Need(NOTE, "The speaker said that the parcel is ready.")
-    assert wrong(need, "") == "empty"
+    assert wrong(need, "", "kn") == "empty"
     for other in ("The parcel is ready.", "पार्सल तैयार है।", "Parcel ready ಆಗಿದೆ everyone knows it"):
-        assert wrong(need, other) == "not in Kannada script"
-    assert "longer" in (wrong(need, "ಪಾರ್ಸೆಲ್ " * 200) or "")
+        assert wrong(need, other, "kn") == "not in Kannada script"
+    assert "longer" in (wrong(need, "ಪಾರ್ಸೆಲ್ " * 200, "kn") or "")
     # Words repeated from the call may stay as they were said.
     note = Need(NOTE, 'The words "rice ke andar phone" name a phone.')
-    assert wrong(note, '"rice ke andar phone" ಎಂಬ ಪದಗಳು ಫೋನ್ ಅನ್ನು ಹೆಸರಿಸುತ್ತವೆ.') is None
+    assert wrong(note, '"rice ke andar phone" ಎಂಬ ಪದಗಳು ಫೋನ್ ಅನ್ನು ಹೆಸರಿಸುತ್ತವೆ.', "kn") is None
 
 
 def test_only_the_items_asked_for_are_taken_and_each_once() -> None:
     a, b, c = Need(NOTE, "One."), Need(NOTE, "Two."), Need(NOTE, "Three.")
     good, bad = check([a, b, c], Reply(json.dumps({"items": [
-        {"id": "t0", "kannada": " ಒಂದು. ", "unsure": True}, {"id": "t1", "kannada": "ಎರಡು."},
-        {"id": "t1", "kannada": "ಬೇರೆ."}, {"id": "t9", "kannada": "ಯಾರದೋ."}]})))
+        {"id": "t0", "text": " ಒಂದು. ", "unsure": True}, {"id": "t1", "text": "ಎರಡು."},
+        {"id": "t1", "text": "ಬೇರೆ."}, {"id": "t9", "text": "ಯಾರದೋ."}]})), "kn")
     assert good == {a.key: {"text": "ಒಂದು.", "unsure": True}}
     assert bad == {b.key: "given more than once", c.key: "missing"}
     for broken in ("", "not json", '{"items": [{"id": "t0"}]}', '{"items": [], "more": 1}'):
         with pytest.raises(InvalidOutput):
-            check([a], Reply(broken))
+            check([a], Reply(broken), "kn")
 
 
 def test_the_same_words_in_another_line_are_another_question() -> None:
@@ -250,7 +310,7 @@ def test_the_same_words_in_another_line_are_another_question() -> None:
     assert asked_for == {"id": "t0", "kind": "quote", "language": "hi", "text": HI,
                          "line": f"सुनो, {HI}।", "around": ["पहले"], "english": "We will"}
     schema = json.dumps(asked(inline(Output.model_json_schema())))
-    assert "$ref" not in schema and '"required": ["id", "kannada", "unsure"]' in schema
+    assert "$ref" not in schema and '"required": ["id", "text", "unsure"]' in schema
 
 
 # From an officer's choice to the page
@@ -446,17 +506,49 @@ def test_the_alert_list_shows_only_what_is_kept(
         got = client.get("/v1/alerts", headers=DEV, params={"quotes": "true", **more}).json()
         return {a["category"]: a["preview"] for a in got["alerts"]}
 
-    assert "kannada" not in str(previews()).lower()
+    assert "localized" not in str(previews()).lower()
     empty = previews(**LANGUAGE)["threat"]
-    assert empty["explanationKannada"] is None and empty["words"][0]["kannada"] is None
+    assert empty["explanationLocalized"] is None and empty["words"][0]["localized"] is None
     assert query(db.owner, "SELECT count(*) FROM report_translations") == [(0,)]
     want(client, call)
     speak(cfg, Speaks())
     shown = previews(**LANGUAGE)
-    assert shown["threat"]["explanationKannada"]["text"] == MEANS[WHY]
-    assert shown["planned_violence"]["words"][0]["kannada"]["text"] == MEANS[HI]
+    assert shown["threat"]["explanationLocalized"]["text"] == MEANS[WHY]
+    assert shown["planned_violence"]["words"][0]["localized"]["text"] == MEANS[HI]
     assert shown["planned_violence"]["words"][0]["quote"] == HI
-    assert shown["coercion"]["words"][0]["kannada"] is None  # it was said in Kannada
+    assert shown["coercion"]["words"][0]["localized"] is None  # it was said in Kannada
+
+
+def test_each_language_is_asked_for_and_kept_by_itself(
+        cfg: Settings, db: Database, client: TestClient) -> None:
+    call = analysed(cfg, db)
+    report = client.get(f"/v1/calls/{call}/report", headers=DEV).json()
+    want(client, call)
+    speak(cfg, Speaks())
+    assert kannada(client, call, language="hi")["state"] == "missing"
+    assert want(client, call, language="hi")["state"] == "waiting"
+    assert kannada(client, call)["state"] == "ready"  # the other language is not touched
+    speaks = Speaks(IN_HINDI)
+    speak(cfg, speaks)
+    assert speaks.languages == ["hi"]
+    # What was said in Hindi needs none, and what was said in Kannada does.
+    assert {n.text for part in speaks.asked for n in part} == {WHY, CALM, SUMMARY, KN, EN}
+    done = kannada(client, call, language="hi")
+    assert done["language"] == "hi" and done["state"] == "ready"
+    assert done["texts"][SUMMARY]["text"] == IN_HINDI[SUMMARY]
+    assert {q["text"] for q in done["quotes"]} == {IN_HINDI[KN], IN_HINDI[EN]}
+    for f in report["findings"]:
+        assert readable(done["texts"][f["severity_reason"]]["text"], "hi")
+    assert kannada(client, call)["texts"][SUMMARY]["text"] == MEANS[SUMMARY]
+    assert client.get(f"/v1/calls/{call}/report", headers=DEV).json()["findings"] == \
+        report["findings"]
+    shown = {a["category"]: a["preview"] for a in client.get("/v1/alerts", headers=DEV, params={
+        "quotes": "true", "language": "hi"}).json()["alerts"]}
+    assert shown["threat"]["explanationLocalized"]["text"] == IN_HINDI[WHY]
+    assert shown["coercion"]["words"][0]["localized"]["text"] == IN_HINDI[KN]
+    assert shown["planned_violence"]["words"][0]["localized"] is None  # it was said in Hindi
+    speak(cfg, speaks)
+    assert len(speaks.asked) == 1  # kept, and not asked for again
 
 
 # Who may do what
@@ -468,7 +560,7 @@ def test_a_translation_belongs_to_its_prison_and_never_to_a_private_call(
         for method in ("GET", "POST"):
             assert client.request(method, f"/v1/calls/{call}/report/translation", headers=headers,
                                   params=LANGUAGE).status_code == status
-    for language in ("hi", ""):
+    for language in ("ta", "en", ""):
         assert client.get(f"/v1/calls/{call}/report/translation", headers=DEV,
                           params={"language": language}).status_code == 422
     assert want(client, call, SUP)["state"] == "waiting"
@@ -519,7 +611,10 @@ def test_migration_0015_reverses_and_leaves_the_findings() -> None:
         before = query(scratch.owner, CATALOG)
         command.upgrade(scratch.alembic(), "0015")
         query(scratch.owner, "INSERT INTO report_translations(call_id,language,prison_id) "
-              "VALUES (:c,'kn','prison-a')", c=call)
+              "VALUES (:c,'kn','prison-a'),(:c,'hi','prison-a')", c=call)
+        with pytest.raises(Exception, match="report_translations_language"):
+            query(scratch.owner, "INSERT INTO report_translations(call_id,language,prison_id) "
+                  "VALUES (:c,'xx','prison-a')", c=call)
         command.downgrade(scratch.alembic(), "0014")
         assert query(scratch.owner, CATALOG) == before
         assert query(scratch.owner, "SELECT count(*) FROM calls") == [(1,)]

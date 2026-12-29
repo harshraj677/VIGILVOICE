@@ -9,5 +9,5 @@ export function rowsOf(tally: Tally, label: (k: string) => string, order?: reado
   const rows = keys.map((key) => ({ key, label: label(key), count: tally[key] ?? 0 }));
   return order ? rows : rows.sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
 }
-export const byCategory = (tally: Tally) => rowsOf(tally, categoryShort);
+export const byCategory = (tally: Tally, l: (english: string) => string = (x) => x) => rowsOf(tally, (k) => l(categoryShort(k)));
 export const daysBefore = (n: number, now = new Date()) => istDay(new Date(now.getTime() - n * 86_400_000));

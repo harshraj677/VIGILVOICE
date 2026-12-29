@@ -5,8 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ApiError } from "@/lib/api/client";
 import type { AlertStatus, HistoryEntry, LiveSession, Severity } from "@/lib/api/types";
-import { actorLabel, historyLabel, incidentStatusLabel, monitoringView, severityLabel, statusLabel, when } from "@/lib/format";
-import { useWords } from "@/lib/report-language";
+import { actorLabel, historyLabel, incidentStatusLabel, monitoringView, severityLabel, statusLabel, when, words } from "@/lib/format";
+import { Said, T, useWords } from "@/lib/language";
 import { cn } from "@/lib/utils";
 
 export function PageHeader({ title, children, actions }: { title: string; children?: React.ReactNode; actions?: React.ReactNode }) {
@@ -60,7 +60,8 @@ export function StatusTag({ status, incident }: { status: AlertStatus | string; 
   return <span className={cn(tag, style)}>{l(incident ? incidentStatusLabel(status) : statusLabel(status))}</span>;
 }
 export function MonitoringTag({ session }: { session: Pick<LiveSession, "monitoring" | "missingAudio"> }) {
-  const view = monitoringView(session);
+  const { lang } = useWords();
+  const view = monitoringView(session, lang);
   const style = { good: "bg-good-soft text-good", wait: "bg-gold-soft text-gold-ink", bad: "bg-high-soft text-high", quiet: "bg-muted text-muted-foreground" }[view.tone];
   return <span className={cn(tag, style)}><span aria-hidden className="size-1.5 rounded-full bg-current" />{view.label}</span>;
 }
@@ -72,12 +73,13 @@ export function SourceTag({ kind }: { kind: "machine" | "officer" }) {
     : <span className={cn(tag, "bg-good-soft text-good")}>{t("Officer decision")}</span>;
 }
 
-export function ErrorNote({ error, retry, className }: { error: ApiError; retry?: () => void; className?: string }) {
+export function ErrorNote({ error, retry, className, note }: { error: ApiError; /** A code, for whoever looks into it. */ note?: string; retry?: () => void; className?: string }) {
+  const { t } = useWords();
   return (
     <div role="alert" className={cn("flex flex-wrap items-center gap-3 rounded-md border border-high/40 bg-high-soft px-3 py-2 text-sm text-high", className)}>
       <AlertTriangle className="size-4 shrink-0" aria-hidden />
-      <span className="min-w-0 flex-1">{error.message}</span>
-      {retry && <Button size="sm" variant="outline" onClick={retry}><RefreshCw />Try again</Button>}
+      <span className="min-w-0 flex-1"><Said>{error.message}</Said>{note && <span className="font-mono text-xs"> ({note})</span>}</span>
+      {retry && <Button size="sm" variant="outline" onClick={retry}><RefreshCw />{t("Try again")}</Button>}
     </div>
   );
 }
@@ -99,10 +101,11 @@ export function Unavailable({ title, children }: { title: string; children: Reac
     </div>
   );
 }
-export function Loading({ rows = 4, label = "Loading" }: { rows?: number; label?: string }) {
+export function Loading({ rows = 4, label }: { rows?: number; label?: string }) {
+  const { t } = useWords();
   return (
     <div role="status" className="space-y-3 p-4">
-      <span className="sr-only">{label}</span>
+      <span className="sr-only">{label ?? t("Loading")}</span>
       {Array.from({ length: rows }, (_, i) => <Skeleton key={i} className="h-9 w-full" />)}
     </div>
   );
@@ -139,6 +142,8 @@ export function Facts({ items }: { items: [string, React.ReactNode][] }) {
 }
 
 export function Timeline({ entries, subject, nameOf }: { entries: HistoryEntry[]; subject: "alert" | "incident"; nameOf: (id: string) => string }) {
+  const { lang, t, l } = useWords();
+  const state = (s: string) => l((subject === "alert" ? statusLabel : incidentStatusLabel)(s)).toLowerCase();
   return (
     <ol className="relative ml-1.5 border-l-2 border-border">
       {entries.map((h) => {
@@ -148,16 +153,15 @@ export function Timeline({ entries, subject, nameOf }: { entries: HistoryEntry[]
           <li key={h.historyId} className="relative pb-4 pl-5 last:pb-0">
             <span aria-hidden className={cn("absolute top-1.5 -left-[7px] size-3 rounded-full ring-2 ring-card", officer ? "bg-primary" : "bg-gold")} />
             <p className="text-sm">
-              <span className="font-semibold">{historyLabel(h, subject)}</span>
-              <span className="text-muted-foreground"> by {actorLabel(h, nameOf)}</span>
+              <T p="{action} by {name}" v={{ action: <span className="font-semibold">{l(historyLabel(h, subject))}</span>, name: <span className="text-muted-foreground">{l(actorLabel(h, nameOf))}</span> }} />
               {h.fromStatus && h.toStatus && h.fromStatus !== h.toStatus && (
-                <span className="text-muted-foreground">, {(subject === "alert" ? statusLabel : incidentStatusLabel)(h.fromStatus).toLowerCase()} to {(subject === "alert" ? statusLabel : incidentStatusLabel)(h.toStatus).toLowerCase()}</span>
+                <span className="text-muted-foreground">, {t("{from} to {to}|state", { from: state(h.fromStatus), to: state(h.toStatus) })}</span>
               )}
-              {h.action === "assigned" && typeof to === "string" && <span className="text-muted-foreground"> to {nameOf(to)}</span>}
-              {h.action === "severity_raised" && <span className="text-muted-foreground"> from {String(h.detail?.from)} to {String(h.detail?.to)}</span>}
+              {h.action === "assigned" && typeof to === "string" && <span className="text-muted-foreground"> {t("to {name}", { name: nameOf(to) })}</span>}
+              {h.action === "severity_raised" && <span className="text-muted-foreground">, {t("{from} to {to}|state", { from: l(words(String(h.detail?.from))).toLowerCase(), to: l(words(String(h.detail?.to))).toLowerCase() })}</span>}
             </p>
             {h.note && <p className="mt-1 max-w-[65ch] text-sm break-words whitespace-pre-wrap">{h.note}</p>}
-            <time dateTime={h.at} className="text-xs text-muted-foreground">{when(h.at)}</time>
+            <time dateTime={h.at} className="text-xs text-muted-foreground">{when(h.at, lang)}</time>
           </li>
         );
       })}

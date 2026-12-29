@@ -7,6 +7,7 @@ import { ApiError } from "@/lib/api/client";
 import { recordings } from "@/lib/api/endpoints";
 import { position } from "@/lib/format";
 import { useLoad } from "@/lib/use-load";
+import { useWords } from "@/lib/language";
 
 export interface Seek { ms: number; n: number; play: boolean; /** Stop here: the end of the words chosen. */ endMs?: number }
 const AFTER_MS = 600; // PROPOSED: the last word is heard whole, though its time may be a little early
@@ -27,18 +28,21 @@ type Track = (now: number | null, length: number | null) => React.ReactNode;
 export type Playback = ReturnType<typeof usePlayback>;
 
 export function AudioPlayer({ callId, playback: { check, seek }, track }: { callId: string; playback: Playback; track?: Track }) {
-  if (check.loading) return <Loading rows={1} label="Checking for audio" />;
-  if (check.error) return <div className="space-y-3">{missing(check.error, check.reload)}{track?.(null, null)}</div>;
+  const { t } = useWords();
+  if (check.loading) return <Loading rows={1} label={t("Checking for audio")} />;
+  if (check.error) return <div className="space-y-3"><Missing error={check.error} retry={check.reload} />{track?.(null, null)}</div>;
   return <Player key={callId} src={recordings.audioUrl(callId)} seek={seek} track={track} />;
 }
 
-function missing(error: ApiError, retry: () => void) {
-  if (error.missingRoute) return <Unavailable title="Playback is not available yet">The running backend has no audio endpoint. The transcript can still be read.</Unavailable>;
-  if (error.code === "no_audio") return <Unavailable title="No audio is stored for this call">Live calls are transcribed but not recorded, and private calls are never kept.</Unavailable>;
+function Missing({ error, retry }: { error: ApiError; retry: () => void }) {
+  const { t } = useWords();
+  if (error.missingRoute) return <Unavailable title={t("Playback is not available yet")}>{t("The running backend has no audio endpoint. The transcript can still be read.")}</Unavailable>;
+  if (error.code === "no_audio") return <Unavailable title={t("No audio is stored for this call")}>{t("Live calls are transcribed but not recorded, and private calls are never kept.")}</Unavailable>;
   return <ErrorNote error={error} retry={retry} />;
 }
 
 function Player({ src, seek, track }: { src: string; seek?: Seek | null; track?: Track }) {
+  const { t } = useWords();
   const audio = useRef<HTMLAudioElement>(null);
   const stop = useRef<number | null>(null); // where the chosen words end. Any other use of the controls plays on
   const [playing, setPlaying] = useState(false);
@@ -70,19 +74,19 @@ function Player({ src, seek, track }: { src: string; seek?: Seek | null; track?:
         onDurationChange={(e) => setLength(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}
         onError={() => setError(new ApiError(0, "The recording stopped loading. Try again."))} />
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="icon-lg" onClick={() => { stop.current = null; if (playing) audio.current?.pause(); else start(); }} aria-label={playing ? "Pause" : "Play"}>{playing ? <Pause /> : <Play />}</Button>
-        <Button variant="outline" size="icon" onClick={() => jump(-5)} aria-label="Back 5 seconds"><RotateCcw /></Button>
-        <Button variant="outline" size="icon" onClick={() => jump(5)} aria-label="Forward 5 seconds"><RotateCw /></Button>
+        <Button size="icon-lg" onClick={() => { stop.current = null; if (playing) audio.current?.pause(); else start(); }} aria-label={playing ? t("Pause") : t("Play")}>{playing ? <Pause /> : <Play />}</Button>
+        <Button variant="outline" size="icon" onClick={() => jump(-5)} aria-label={t("Back 5 seconds")}><RotateCcw /></Button>
+        <Button variant="outline" size="icon" onClick={() => jump(5)} aria-label={t("Forward 5 seconds")}><RotateCw /></Button>
         <span className="text-sm tabular-nums">{position(now * 1000)} / {position(length * 1000)}</span>
-        <input type="range" aria-label="Position in the recording" aria-valuetext={`${position(now * 1000)} of ${position(length * 1000)}`} className="h-2 min-w-40 flex-1 accent-(--primary)" min={0} max={length || 1} step={0.1} value={Math.min(now, length || 1)}
+        <input type="range" aria-label={t("Position in the recording")} aria-valuetext={`${position(now * 1000)} / ${position(length * 1000)}`} className="h-2 min-w-40 flex-1 accent-(--primary)" min={0} max={length || 1} step={0.1} value={Math.min(now, length || 1)}
           onChange={(e) => { const at = Number(e.target.value); stop.current = null; setNow(at); if (audio.current) audio.current.currentTime = at; }} />
-        <Select hideLabel label="Speed" value={rate} onChange={(v) => { setRate(v); if (audio.current) audio.current.playbackRate = Number(v); }} options={[["0.75", "0.75×"], ["1", "1×"], ["1.25", "1.25×"], ["1.5", "1.5×"], ["2", "2×"]]} />
+        <Select hideLabel label={t("Speed")} value={rate} onChange={(v) => { setRate(v); if (audio.current) audio.current.playbackRate = Number(v); }} options={[["0.75", "0.75×"], ["1", "1×"], ["1.25", "1.25×"], ["1.5", "1.5×"], ["2", "2×"]]} />
         <span className="flex items-center gap-1">
-          <Button variant="ghost" size="icon" aria-pressed={muted} aria-label={muted ? "Unmute" : "Mute"} onClick={() => { if (audio.current) audio.current.muted = !muted; }}>{muted || !volume ? <VolumeX /> : <Volume2 />}</Button>
-          <input type="range" aria-label="Volume" aria-valuetext={`${Math.round(volume * 100)}%`} className="h-2 w-20 accent-(--primary)" min={0} max={1} step={0.05} value={muted ? 0 : volume}
+          <Button variant="ghost" size="icon" aria-pressed={muted} aria-label={muted ? t("Unmute") : t("Mute")} onClick={() => { if (audio.current) audio.current.muted = !muted; }}>{muted || !volume ? <VolumeX /> : <Volume2 />}</Button>
+          <input type="range" aria-label={t("Volume")} aria-valuetext={`${Math.round(volume * 100)}%`} className="h-2 w-20 accent-(--primary)" min={0} max={1} step={0.05} value={muted ? 0 : volume}
             onChange={(e) => { const v = Number(e.target.value); setVolume(v); setMuted(false); if (audio.current) { audio.current.muted = false; audio.current.volume = v; } }} />
         </span>
-        <span role="status" className="text-sm text-muted-foreground">{waiting && !error ? "Loading audio…" : ""}</span>
+        <span role="status" className="text-sm text-muted-foreground">{waiting && !error ? t("Loading audio…") : ""}</span>
       </div>
       {track?.(now * 1000, length ? length * 1000 : null)}
       {error && <ErrorNote error={error} retry={() => { setError(null); setWaiting(false); audio.current?.load(); }} />}

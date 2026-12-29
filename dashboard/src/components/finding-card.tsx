@@ -3,16 +3,17 @@ import { Check, FileText, Play } from "lucide-react";
 import { useState } from "react";
 import { AlertActions } from "@/components/alert-actions";
 import { Busy, ErrorNote, Facts, SeverityTag, SourceTag, StatusTag, TextLink } from "@/components/bits";
-import { AiText, NoKannada, Title } from "@/components/language-bar";
+import { AiText, NotTranslated, Title } from "@/components/language-bar";
 import { MarkedLine } from "@/components/marked-line";
 import { Button } from "@/components/ui/button";
 import { alerts } from "@/lib/api/endpoints";
-import type { Alert, ReportFinding, ReportLine, ReportQuote, Severity, Timing } from "@/lib/api/types";
+import type { Alert, AlertPreview, ReportFinding, ReportLine, ReportQuote, Severity, Timing } from "@/lib/api/types";
 import { categoryLabel, languageLabel, position, severityLabel, speakerLabel, words } from "@/lib/format";
-import { inKannada, quoteIn, type Phrase } from "@/lib/i18n";
+import { quoteIn, readable, type Phrase } from "@/lib/i18n";
 import { useLive } from "@/lib/live";
 import { quoteEnd } from "@/lib/marks";
-import { useTranslated, useWords } from "@/lib/report-language";
+import { useWords } from "@/lib/language";
+import { useTranslated } from "@/lib/report-language";
 import { useAction } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
 
@@ -26,17 +27,24 @@ const VERDICT = { officer_confirmed: "An officer confirmed that this needs atten
 const Head = ({ p }: { p: Phrase }) => <h4 className="text-sm font-semibold"><Title p={p} /></h4>;
 export const isEnglish = (lang: string | null) => (lang ?? "").toLowerCase().startsWith("en");
 
-/** The words as they were said, and what they mean in English and, on a Kannada page, in Kannada. */
-export function QuoteWords({ quote, translation, unsure, language, at, className, kannada }: { kannada?: { text: string; unsure: boolean } | null; /** When, in the call. */ at?: string; quote: string; translation: string | null; unsure: boolean; language: string | null; className?: string }) {
+/** The words as they were said, and what they mean in English and, on a page in another language, in that. */
+export function QuoteWords({ quote, translation, unsure, language, at, className, localized }: { localized?: { text: string; unsure: boolean } | null; /** When, in the call. */ at?: string; quote: string; translation: string | null; unsure: boolean; language: string | null; className?: string }) {
   const { lang, t } = useWords();
   return (
     <span className={cn("block", className)}>
       {at && <span className="text-muted-foreground tabular-nums">{at} </span>}<q lang={language ?? undefined} className="font-semibold break-words">{quote}</q>
       {translation ? <span className="mt-0.5 block break-words text-muted-foreground"><span lang="en">{translation}</span> <span className="text-xs">({languageLabel(language, lang)}, {t(lang === "en" ? "machine translation" : "In English, by machine")}{unsure && `, ${t("uncertain")}`})</span></span>
         : !isEnglish(language) && <span className="mt-0.5 block text-xs text-muted-foreground">{languageLabel(language, lang)}, {t("no translation yet")}</span>}
-      {lang === "kn" && kannada && <span className="mt-0.5 block break-words text-muted-foreground"><span lang="kn">{kannada.text}</span> <span className="text-xs">({t("In Kannada, by machine")}{kannada.unsure && `, ${t("uncertain")}`})</span></span>}
+      {lang !== "en" && localized && <span className="mt-0.5 block break-words text-muted-foreground"><span lang={lang}>{localized.text}</span> <span className="text-xs">({t("In this language, by machine")}{localized.unsure && `, ${t("uncertain")}`})</span></span>}
     </span>
   );
+}
+
+/** Why an alert was raised, in a list. A list asks for no translation, so it says when there is none. */
+export function Why({ preview: p, className }: { preview: AlertPreview; className?: string }) {
+  const { lang, t } = useWords();
+  const own = lang === "en" ? null : p.explanationLocalized;
+  return <span className={cn("block", className)}>{t("Why:")} {own ? own.text : <>{lang !== "en" && <span className="font-medium text-gold-ink">[{t("Not translated yet")}] </span>}<span lang="en">{p.explanation}</span></>}</span>;
 }
 
 export function NotAgain() {
@@ -44,20 +52,20 @@ export function NotAgain() {
   return <p className="rounded-md bg-gold-soft px-3 py-2 text-sm text-gold-ink">{t("Not found again by the newest analysis of the whole call. It stays open until an officer decides.")}</p>;
 }
 
-/** What a quote means: in English unless it is English and, on a Kannada page, in Kannada unless it is
- *  written in Kannada letters. Each says that a machine made it. The quote itself is never changed. */
+/** What a quote means: in English unless it is English and, on a page in another language, in that
+ *  unless it was said in it. Each says that a machine made it. The quote itself is never changed. */
 export function QuoteMeaning({ quote, language, english, unsure, segmentId, mark }: {
   quote: string; language: string | null; english: string | null; unsure: boolean; segmentId: string; mark: { start: number; end: number } | null | undefined;
 }) {
   const { lang, t } = useWords();
-  const { kannada } = useTranslated();
-  const kn = quoteIn(kannada, segmentId, mark);
+  const { found } = useTranslated();
+  const own = quoteIn(found, segmentId, mark);
   const by = (p: Phrase, doubt: boolean) => <span className="text-sm text-muted-foreground">({t(p)}{doubt && `, ${t("uncertain")}`})</span>;
   return (
     <>
-      {english ? <p className="mt-1 break-words"><span lang="en">{english}</span> {lang === "kn" ? by("In English, by machine", unsure) : <span className="text-sm text-muted-foreground">({languageLabel(language)}, machine translation{unsure && ", uncertain"})</span>}</p>
+      {english ? <p className="mt-1 break-words"><span lang="en">{english}</span> {lang !== "en" ? by("In English, by machine", unsure) : <span className="text-sm text-muted-foreground">({languageLabel(language, lang)}, {t("machine translation")}{unsure && `, ${t("uncertain")}`})</span>}</p>
         : !isEnglish(language) && <p className="mt-1 text-sm text-muted-foreground">{t("{language}. There is no translation yet.", { language: languageLabel(language, lang) })}</p>}
-      {lang === "kn" && !inKannada(quote) && <p className="mt-1 break-words">{kn ? <><span lang="kn">{kn.text}</span> {by("In Kannada, by machine", kn.uncertain)}</> : <>{t("In Kannada, by machine")}: <NoKannada /></>}</p>}
+      {lang !== "en" && !readable(lang, quote, language) && <p className="mt-1 break-words">{own ? <><span lang={lang}>{own.text}</span> {by("In this language, by machine", own.uncertain)}</> : <>{t("In this language, by machine")}: <NotTranslated /></>}</p>}
     </>
   );
 }

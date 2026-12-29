@@ -184,7 +184,7 @@ async def main() -> None:
     sessions, stop = make_sessions(engine), asyncio.Event()
     worker = DetectionWorker(cfg, WorkerDetections(sessions, cfg, classifier), classifier)
     lanes = [worker.run(stop)]
-    if cfg.translation_enabled:  # reports in Kannada, when an officer asks for one
+    if cfg.translation_enabled:  # reports in other languages, when asked
         lanes.append(TranslationLane(cfg, WorkerTranslations(sessions, cfg), GeminiTranslator(cfg),
                                      worker).run(stop))
     try:

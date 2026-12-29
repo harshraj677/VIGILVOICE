@@ -1,10 +1,12 @@
 import { ApiError, api, authHeaders, post, signedOut, toError, type Query } from "./client";
-import type { ReportKannada } from "@/lib/i18n";
+import type { Lang, ReportTranslation } from "@/lib/i18n";
 import type * as T from "./types";
 
 type Page<K extends string, V> = { [key in K]: V[] } & { nextCursor: string | null };
 type S = AbortSignal | undefined;
 const id = encodeURIComponent;
+/** Asks a list of alerts for the translations that are kept. */
+export const spoken = (lang: Lang): Query => (lang === "en" ? {} : { language: lang });
 
 export const auth = {
   me: () => api<T.Officer>("/v1/auth/me", { quiet401: true }),
@@ -84,10 +86,10 @@ export const recordings = {
   },
   /** Everything found in the call. Recorded by the backend as this officer opening it. */
   report: (c: string, signal?: S) => api<T.CallReport>(`/v1/calls/${id(c)}/report`, { signal }),
-  /** The Kannada wording of the report. `content` false: only how far it is. */
-  kannada: (c: string, content: boolean, signal?: S) => api<ReportKannada>(`/v1/calls/${id(c)}/report/translation`, { query: { language: "kn", content }, signal }),
+  /** The report's words in another language. `content` false: only how far it is. */
+  translation: (c: string, language: Lang, content: boolean, signal?: S) => api<ReportTranslation>(`/v1/calls/${id(c)}/report/translation`, { query: { language, content }, signal }),
   /** Translates only what has none. Nothing is analysed. */
-  translate: (c: string) => post<ReportKannada>(`/v1/calls/${id(c)}/report/translation?language=kn`),
+  translate: (c: string, language: Lang) => post<ReportTranslation>(`/v1/calls/${id(c)}/report/translation?language=${language}`),
   analyse: (c: string) => post<{ analysis: string }>(`/v1/calls/${id(c)}/analyse`),
   analysis: (c: string, signal?: S) => api<T.Analysis>(`/v1/calls/${id(c)}/analysis`, { signal }),
   reprocess: (c: string) => post<{ callId: string; status: string }>(`/v1/recordings/${id(c)}/reprocess`),

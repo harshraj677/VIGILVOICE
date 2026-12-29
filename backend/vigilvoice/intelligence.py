@@ -386,7 +386,7 @@ async def previews(sessions: Sessions, officer: Officer, alerts: list[Alert],
     """The words quoted for each alert's finding, for lists and banners. The first quote is
     at the top level and every quote, in order of time, in `words`. Audited by alert, as these
     are words from a call. Opening the evidence is still needed before a decision.
-    `language`: also the translations that are already kept (`kannada`, or None). A list never
+    `language`: also the translations that are already kept (`localized`, or None). A list never
     asks for one."""
     wanted = {a.detection_id: a.id for a in alerts if a.detection_id}
     if not wanted:
@@ -409,7 +409,7 @@ async def previews(sessions: Sessions, officer: Officer, alerts: list[Alert],
         def translated(d: Detection, need: Need | None) -> dict[str, Any]:
             if language is None:
                 return {}
-            return {"kannada": kept.get(d.call_id, {}).get(need.key) if need else None}
+            return {"localized": kept.get(d.call_id, {}).get(need.key) if need else None}
 
         for d, e, line in rows:
             quote = quote_of(e, line)
@@ -421,11 +421,11 @@ async def previews(sessions: Sessions, officer: Officer, alerts: list[Alert],
                 "translationUnsure": quote.translation_uncertain,
                 "speaker": quote.speaker_id, "startMs": round(quote.start_time * 1000),
                 "endMs": round(quote.end_time * 1000), "timing": quote.timing,
-                **translated(d, quote_need(e, line))}
+                **translated(d, quote_need(e, line, language) if language else None)}
             if d.id not in shown:
-                about = translated(d, Need(NOTE, d.explanation)).get("kannada")
+                about = translated(d, Need(NOTE, d.explanation)).get("localized")
                 shown[d.id] = {**part, "quotes": 0, "words": [], "target": d.target,
-                               **({} if language is None else {"explanationKannada": about}),
+                               **({} if language is None else {"explanationLocalized": about}),
                                "explanation": d.explanation, "severityReason": why(d),
                                "notFoundAgain": d.id in gone and d.id not in closed}
             shown[d.id]["quotes"] += 1

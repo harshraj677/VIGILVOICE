@@ -70,6 +70,14 @@ async def choose(tab: Tab, language: str) -> None:
     await tab.click(f"fieldset label[lang={language}]")
 
 
+async def everywhere(tab: Tab, language: str) -> None:
+    """Choose the language of the whole dashboard, in the top bar or on the sign-in page."""
+    await tab.until("[data-language]", "ಕನ್ನಡ")
+    await tab.js(f"""(() => {{ const s = document.querySelector('[data-language]');
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, '{language}');
+        s.dispatchEvent(new Event('change', {{ bubbles: true }})) }})()""")
+
+
 EVIDENCE = """JSON.stringify({
     lines: [...document.querySelectorAll('[data-line]')].map(l => [l.dataset.line,
         l.querySelector('p[lang]').childNodes.length,
@@ -118,16 +126,16 @@ def test_a_report_is_read_in_kannada_and_in_english_again(
         assert "0:00 to 0:02" in english and SUMMARY in english
         assert await tab.js("document.querySelector('fieldset input:checked').value") == "en"
 
-        # The control is beside the summary's heading, once on the page, with two choices.
+        # The control is beside the summary's heading, once on the page, with a choice for each language.
         assert await tab.js("""[...document.querySelectorAll('fieldset')].map(f => [
             f.parentElement.querySelector('h3').innerText,
             [...f.querySelectorAll('label')].map(l => l.innerText)])""") == [
-                ["What happened in the conversation", ["English", "ಕನ್ನಡ"]]]
+                ["What happened in the conversation", ["English", "ಕನ್ನಡ", "हिन्दी"]]]
 
         # Asked for: the original stays, and says that it is not Kannada.
         await choose(tab, "kn")
-        page = await tab.until(MAIN, "ಕನ್ನಡ ಅನುವಾದ ಸಿದ್ಧವಾಗುತ್ತಿದೆ")
-        assert SUMMARY in page and "being translated" in page
+        page = await tab.until(MAIN, "ಅನುವಾದ ಸಿದ್ಧವಾಗುತ್ತಿದೆ")
+        assert SUMMARY in page and "ಅನುವಾದವಾಗುತ್ತಿದೆ" in page
         assert "ಸಂಭವನೀಯ ಬಲವಂತ" in page and "ಒಟ್ಟಾರೆ ಅಪಾಯ" in page  # what needs no model
         await asyncio.to_thread(speak, cfg, speaks)
 
@@ -211,12 +219,12 @@ def test_each_recording_has_its_own_summary_and_a_new_one_after_analysing_again(
         await tab.open(f"{site}/recordings?id={court}")
         await tab.until(MAIN, COURT)
         await choose(tab, "kn")
-        await tab.until(MAIN, "ಕನ್ನಡ ಅನುವಾದ ಸಿದ್ಧವಾಗುತ್ತಿದೆ")
+        await tab.until(MAIN, "ಅನುವಾದ ಸಿದ್ಧವಾಗುತ್ತಿದೆ")
         await asyncio.to_thread(speak, cfg, speaks)
         assert COURT not in await tab.until(MAIN, SAYS[COURT])
 
         await tab.open(f"{site}/recordings?id={cricket}")  # Kannada is still chosen
-        page = await tab.until(MAIN, "ಕನ್ನಡ ಅನುವಾದ ಸಿದ್ಧವಾಗುತ್ತಿದೆ")
+        page = await tab.until(MAIN, "ಅನುವಾದ ಸಿದ್ಧವಾಗುತ್ತಿದೆ")
         assert CRICKET in page and SAYS[COURT] not in page
         await asyncio.to_thread(speak, cfg, speaks)
         assert SAYS[COURT] not in await tab.until(MAIN, SAYS[CRICKET])
@@ -231,7 +239,7 @@ def test_each_recording_has_its_own_summary_and_a_new_one_after_analysing_again(
         await asyncio.to_thread(run, cfg, second)
         page = await tab.until(MAIN, LATER)
         assert SAYS[COURT] not in page and COURT not in page
-        await tab.until(MAIN, "ಕನ್ನಡ ಅನುವಾದ ಸಿದ್ಧವಾಗುತ್ತಿದೆ")
+        await tab.until(MAIN, "ಅನುವಾದ ಸಿದ್ಧವಾಗುತ್ತಿದೆ")
         await asyncio.to_thread(due_now, db)
         await asyncio.to_thread(speak, cfg, speaks)
         assert LATER not in await tab.until(MAIN, SAYS[LATER])
@@ -277,7 +285,7 @@ def test_paper_has_the_summary_in_the_chosen_language(
             "ಕೇಳು, ", "").replace("ನಾನು ಒಪ್ಪುವುದಿಲ್ಲ.", ""))  # an English report prints as before
         await tab.command("Emulation.setEmulatedMedia", media="")
         await choose(tab, "kn")
-        await tab.until(MAIN, "ಕನ್ನಡ ಅನುವಾದ ಸಿದ್ಧವಾಗುತ್ತಿದೆ")
+        await tab.until(MAIN, "ಅನುವಾದ ಸಿದ್ಧವಾಗುತ್ತಿದೆ")
         await asyncio.to_thread(speak, cfg, Speaks(MEANS))
         await tab.until(MAIN, MEANS[SUMMARY])
         await tab.command("Emulation.setEmulatedMedia", media="print")
@@ -312,8 +320,8 @@ def test_an_alert_is_read_in_kannada_too(
     async def look(tab: Tab) -> None:
         await tab.open(f"{site}/alerts?id={alert}")
         assert WHY["threat"] in await tab.until(MAIN, "What the AI noticed")
-        await choose(tab, "kn")
-        page = await tab.until(MAIN, "ಕನ್ನಡ ಅನುವಾದ ಸಿದ್ಧವಾಗುತ್ತಿದೆ")
+        await everywhere(tab, "kn")
+        page = await tab.until(MAIN, "ಅನುವಾದ ಸಿದ್ಧವಾಗುತ್ತಿದೆ")
         assert "[ಇನ್ನೂ ಅನುವಾದವಾಗಿಲ್ಲ]" in page  # the queue says so too
         await asyncio.to_thread(speak, cfg, Speaks(MEANS))
         page = await tab.until(MAIN, MEANS[WHY["threat"]])
@@ -332,8 +340,8 @@ def test_an_alert_is_read_in_kannada_too(
         assert MEANS[WHY["coercion"]] in await tab.until(MAIN, MEANS[WHY["planned_violence"]])
         assert "[ಇನ್ನೂ ಅನುವಾದವಾಗಿಲ್ಲ]" not in await tab.seen(MAIN)
         # An officer decides as before.
-        await press(tab, "Acknowledge and take it")
-        await press(tab, "Start review")
+        await press(tab, "ಸ್ವೀಕರಿಸಿ ತೆಗೆದುಕೊಳ್ಳಿ")
+        await press(tab, "ಪರಿಶೀಲನೆ ಆರಂಭಿಸಿ")
 
     visit(site, tmp_path, look)
     assert query(db.owner, "SELECT category, status FROM alerts ORDER BY 1") == [
@@ -352,13 +360,13 @@ def test_without_a_translation_the_page_says_so(
         await tab.open(f"{site}/transcripts?id={call}")
         await report(tab)
         await choose(tab, "kn")
-        await tab.until(MAIN, "ಕನ್ನಡ ಅನುವಾದ ಸಿದ್ಧವಾಗುತ್ತಿದೆ")
+        await tab.until(MAIN, "ಅನುವಾದ ಸಿದ್ಧವಾಗುತ್ತಿದೆ")
         await asyncio.to_thread(speak, cfg, none)
         page = await tab.until(MAIN, "ಅನುವಾದ ಲಭ್ಯವಿಲ್ಲ. ಮೂಲ ವರದಿಯನ್ನು ತೋರಿಸಲಾಗಿದೆ.")
-        assert "(Translation unavailable)" in page and "ಇಂದಿನ ಮಿತಿ ಮುಗಿದಿದೆ" in page
+        assert "ಅನುವಾದ ಲಭ್ಯವಿಲ್ಲ" in page and "ಇಂದಿನ ಮಿತಿ ಮುಗಿದಿದೆ" in page
         assert await tab.js("""[...document.querySelectorAll('main [lang=en]')].filter(e =>
             e.textContent === %s).every(e => e.nextElementSibling.textContent.includes(
-            'Translation unavailable'))""" % json.dumps(SUMMARY)) is True
+            'ಅನುವಾದ ಲಭ್ಯವಿಲ್ಲ'))""" % json.dumps(SUMMARY)) is True
         assert SUMMARY in page and KN in page
         # English is there as before, without any notice.
         await choose(tab, "en")
@@ -370,7 +378,7 @@ def test_without_a_translation_the_page_says_so(
         await picture(tab, "kannada-unavailable")
         await asyncio.to_thread(due_now, db)
         await press(tab, "ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ")
-        await tab.until(MAIN, "ಕನ್ನಡ ಅನುವಾದ ಸಿದ್ಧವಾಗುತ್ತಿದೆ")
+        await tab.until(MAIN, "ಅನುವಾದ ಸಿದ್ಧವಾಗುತ್ತಿದೆ")
         await asyncio.to_thread(speak, cfg, bold)
         page = await tab.until(MAIN, "ಕೆಲವು ಪಠ್ಯಗಳಿಗೆ ಅನುವಾದ ಇಲ್ಲ")
         assert MEANS[SUMMARY] in page and DOUBT in page and "ಇದು ಕೇವಲ ಕೋಪ." not in page

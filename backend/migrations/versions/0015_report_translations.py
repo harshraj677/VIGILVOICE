@@ -1,4 +1,4 @@
-"""Module 3: the Kannada wording of a call's report, kept so that it is asked for once.
+"""Module 3: the Kannada or Hindi wording of a call's report, kept so that it is asked for once.
 
 One row for each call and language. `texts` holds translations by a hash of the exact words
 translated, so a translation can never be shown for words that have changed since. The API may
@@ -44,7 +44,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("call_id", "language", name=f"{T}_pkey"),
         sa.ForeignKeyConstraint(["call_id", "prison_id"], ["calls.id", "calls.prison_id"],
                                 name=f"{T}_call_fkey"),
-        check("language", "language IN ('kn')"),
+        check("language", "language IN ('kn','hi')"),
         check("texts", "jsonb_typeof(texts) = 'object' AND jsonb_typeof(refused) = 'object'"),
         check("counts", "attempts >= 0 AND requests >= 0 AND input_tokens >= 0 "
                         "AND output_tokens >= 0"),

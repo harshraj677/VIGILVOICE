@@ -26,6 +26,7 @@ from .detection_store import ApiDetections
 from .errors import ApiError
 from .intelligence import previews
 from .models import Alert, AlertHistory, IncidentHistory
+from .translation import Language
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/alerts")
@@ -157,10 +158,10 @@ async def listing(request: Request, limit: int = Query(50, ge=1, le=200),
                   detection_id: UUID | None = Query(None, alias="detectionId"),
                   assigned_to: str | None = Query(None, alias="assignedTo"),
                   prison_id: str | None = Query(None, alias="prisonId"),
-                  quotes: bool = False, language: Literal["kn"] | None = None,
+                  quotes: bool = False, language: Language | None = None,
                   officer: Officer = Depends(require_alerts)) -> dict[str, Any]:
     """`quotes`: also the first words quoted for each alert, which is audited by alert.
-    `language`: with the Kannada that is kept already. Asks for no translation."""
+    `language`: with the translations that are kept already. Asks for no translation."""
     urgent = sort == "urgent"
     after = urgent_cursor(cursor) if urgent else cursor_of(cursor)
     filters = {"severity": severity, "status": status, "category": category, "source": source,
