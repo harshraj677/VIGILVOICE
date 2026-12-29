@@ -304,6 +304,10 @@ written then:
    finished.
 3. End the call on no answer, busy or hanging up.
 
+A [test exchange](../../deploy/asterisk/README.md) (Asterisk, in Docker) lets SIP phones on one private
+network call each other. It has no trunk and is not connected to LiveKit or the backend, so it
+does not change the table above.
+
 Until then a second browser stands in for the phone, and the demo must say so. The phone
 network beyond a trunk is not encrypted by us.
 

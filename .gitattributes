@@ -1,2 +1,4 @@
 # A third-party file kept byte for byte: tests/test_call_page.py checks its SHA-256.
 backend/vigilvoice/web/livekit-client.umd.js -text
+# Read inside a Linux container, which cannot use Windows line ends.
+deploy/asterisk/** text eol=lf

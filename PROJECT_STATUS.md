@@ -126,6 +126,18 @@ The dashboard is in `dashboard/` and two apps are in `mobile/`, tested in a brow
 [Module 05](VIGILVOICE_DOCS/05_MODULE_5_OFFICER_DASHBOARD/MODULE_05_FINAL_REPORT.md) and
 [Module 07](VIGILVOICE_DOCS/07_MOBILE_APPLICATION/MODULE_07_FINAL_REPORT.md).
 
+## Option 2, Phase 1: test telephone exchange (SIP)
+
+Asterisk 22.9 in Docker, on the branch `feature/sip-pbx-setup`. For test calls on a private network only.
+It has no trunk and is not connected to LiveKit, the backend or the dashboard, so the phone line
+(M2-06) stays blocked. [Setup guide](deploy/asterisk/README.md).
+
+| Completed | Pending |
+|---|---|
+| Asterisk Docker setup, extensions `1001` and `1002`, echo number `600` | Registering an Android phone |
+| Software SIP phones: calls with sound both ways, refused passwords and numbers (`tests/test_sip_pbx.py`) | Incoming and outgoing calls on an Android phone |
+| Registration and call events, read-only | Real speech, heard by people |
+
 ## Test status
 
 **The merged code has its own results in its pull request.** The table below is for `main` before

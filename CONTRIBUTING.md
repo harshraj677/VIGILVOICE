@@ -13,6 +13,7 @@ For a 36-hour hackathon team. Getting set up: [TEAM_SETUP.md](TEAM_SETUP.md).
 | `feature/module-04-alerts` | Module 4: alerts and incidents |
 | `feature/module-05-dashboard` | Module 5: officer dashboard (Next.js) |
 | `feature/mobile-app` | Calling app |
+| `feature/sip-pbx-setup` | Option 2, Phase 1: a test telephone exchange (`deploy/asterisk`) |
 
 - Work on the branch for your module. For a larger task, branch from it
   (`feature/module-04-alerts-escalation`) and merge back.
@@ -105,5 +106,6 @@ another module uses.
 ## Things not to touch
 
 - Other projects' databases or containers on your machine. VIGILVOICE uses its own:
-  `vigilvoice-pg` (port 5433) and `vigilvoice-livekit` (7880 to 7882).
+  `vigilvoice-pg` (port 5433) and `vigilvoice-livekit` (7880 to 7882), and for SIP tests
+  `vigilvoice-pbx-asterisk-1` (5060, 5038 and 10000 to 10019).
 - Another developer's database. Each developer runs their own.
