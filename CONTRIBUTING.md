@@ -12,6 +12,7 @@ For a 36-hour hackathon team. Getting set up: [TEAM_SETUP.md](TEAM_SETUP.md).
 | `feature/module-03-ai-detection` | Module 3 changes and fixes |
 | `feature/module-04-alerts` | Module 4: alerts and incidents |
 | `feature/module-05-dashboard` | Module 5: officer dashboard (Next.js) |
+| `feature/ui-police-portal` | Module 3 threat reports, three languages and the dashboard's new look |
 | `feature/mobile-app` | Calling app |
 
 - Work on the branch for your module. For a larger task, branch from it
@@ -63,8 +64,8 @@ row-level security, the audit log, database migrations, and the severity rules.
   | `0011` | Module 2, the recording of a live call | `main` |
   | `0012` | Proposed, not approved: dashboard audit viewer and closing accounts | `backend/proposals/` |
   | `0013` | Proposed, not approved: monitoring orders | `backend/proposals/` |
-  | `0014` | Module 3, conversation report and second analysis. **Needs a second reviewer** | `feature/threat-intelligence` |
-  | `0015` | Module 3, reports in Kannada and Hindi: one new table. **Needs a second reviewer** | `feature/threat-intelligence` |
+  | `0014` | Module 3, conversation report and second analysis. **Needs a second reviewer** | `feature/ui-police-portal` |
+  | `0015` | Module 3, reports in Kannada and Hindi: one new table. **Needs a second reviewer** | `feature/ui-police-portal` |
 
 - `0014` follows `0008`, and `0015` follows `0014`. If `0012` is approved later, its `down_revision` must become `0015`; `0013` stays after it.
 - **Claim the next number with the team before writing one**, by adding it here.
