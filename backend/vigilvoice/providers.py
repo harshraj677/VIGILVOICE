@@ -26,6 +26,7 @@ from .transcribe import PendingTranscriber, Transcriber
 
 log = logging.getLogger(__name__)
 Task = Literal["live", "file", "detection"]
+STAND_IN = "stand-in"
 
 
 def configured(cfg: Settings, name: str, task: Task) -> bool:
@@ -66,6 +67,13 @@ def model_of(cfg: Settings, task: Task, name: str | None = None) -> str:
         return cfg.sarvam_llm_model if task == "detection" else cfg.sarvam_stt_model
     return {"live": cfg.gemini_live_model, "file": cfg.gemini_file_model,
             "detection": cfg.detection_model}[task]
+
+
+def stand_ins(cfg: Settings) -> bool:
+    """Do local stand-ins answer instead of a real AI? Demos and tests name their models so.
+    The name is stored with each transcript and finding, and the dashboard marks them by it."""
+    tasks: tuple[Task, ...] = ("live", "detection")
+    return any(STAND_IN in model_of(cfg, task) for task in tasks)
 
 
 def detector_identity(cfg: Settings) -> tuple[str, str, str]:

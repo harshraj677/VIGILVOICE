@@ -79,9 +79,15 @@ export interface LiveSession {
   captureStartedAt: string | null; endedAt: string | null; endReason: string | null;
   transcription: string | null; monitoring: Monitoring; failure: string | null;
   failedAt: string | null; missingAudio: string[];
+  inmate: { prisonerNo: string; name: string } | null;
+  contact: { relation: string; phoneEnding: string } | null;
+  participants: { side: Side; connected: boolean; joins: number }[];
+  /** The newest provider session of each side. */
+  transcribedBy: { side: Side; provider: string; model: string; state: string; error: string | null }[];
+  alerts: { total: number; pending: number };
 }
 export interface LiveSessionDetail extends LiveSession {
-  participants: { side: Side; connected: boolean; joins: number }[];
+  recorded: boolean;
   tracks: { side: Side; startedMs: number; endedMs: number | null; audioMs: number; invalidFrames: number }[];
 }
 export interface Line {
@@ -90,7 +96,7 @@ export interface Line {
 }
 export interface Gap { startMs: number; endMs: number | null; channel?: string | null; reason?: string | null }
 export interface LiveTranscript { status: string | null; segments: Line[]; gaps: Gap[]; nextAfterIndex: number }
-export interface LiveHealth { captureAvailable: boolean; workers: number; lastHeartbeatAt: string | null }
+export interface LiveHealth { captureAvailable: boolean; workers: number; /** Local stand-ins answer instead of a real AI. */ standIns?: boolean; lastHeartbeatAt: string | null }
 
 export interface TranscriptStatus {
   callId: string; callStatus: string; currentVersion: number | null;
@@ -115,6 +121,7 @@ export interface LiveEvent {
   status?: string; assignedTo?: string | null; change?: string; source?: string;
   channel?: string; text?: string; language?: string | null; segmentId?: string | number;
   startMs?: number; endMs?: number; reason?: string; code?: string; timing?: string;
+  side?: Side; transcription?: string; missingAudio?: string[];
 }
 
 // /v1/dashboard

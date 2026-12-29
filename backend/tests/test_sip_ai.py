@@ -15,6 +15,7 @@ import secrets
 import threading
 import time
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -131,8 +132,9 @@ class Fakes:
         return asyncio.run_coroutine_threadsafe(work, self.loop).result(10)
 
 
-@pytest.fixture
-def ai() -> Iterator[Fakes]:
+@contextmanager
+def stand_ins() -> Iterator[Fakes]:
+    """Also used by tools/sip_demo/dashboard_demo.py."""
     fakes = Fakes()
     logging.getLogger("websockets.server").setLevel(logging.CRITICAL)  # a killed worker
     threading.Thread(target=fakes.loop.run_forever, daemon=True).start()
@@ -175,6 +177,12 @@ def ai() -> Iterator[Fakes]:
     for server in (speech, sarvam):
         server.close()
     fakes.loop.call_soon_threadsafe(fakes.loop.stop)
+
+
+@pytest.fixture
+def ai() -> Iterator[Fakes]:
+    with stand_ins() as fakes:
+        yield fakes
 
 
 class Speaking(Talking):

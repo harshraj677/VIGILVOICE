@@ -88,7 +88,10 @@ class SoftPhone:
                     sound = QUIET
                 head = (0x80000000 | count & 0xFFFF).to_bytes(4, "big") + \
                     (count * 160 & 0xFFFFFFFF).to_bytes(4, "big") + b"demo"
-                self.phone.rtp.sendto(head + sound, (HOST, self.port))
+                try:
+                    self.phone.rtp.sendto(head + sound, (HOST, self.port))
+                except OSError as e:  # Windows reports that an earlier packet was refused
+                    say(f"phone {self.number}: a sound packet was not sent: {e}")
             count += 1
             time.sleep(max(began + count * 0.02 - time.monotonic(), 0))
 
@@ -201,6 +204,12 @@ class Demo:
                    "the live worker did not start", "live")
 
     def up(self) -> None:
+        self.make_voices()
+        self.serve("P-1")
+        self.worker()
+        self.dashboard()
+
+    def make_voices(self) -> None:
         say("making the synthetic voices")
         self.command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                      str(HERE / "speech.ps1"), "-Out", str(self.folder))
@@ -210,20 +219,26 @@ class Demo:
                 assert spoken.getparams()[:3] == (1, 2, 8000)
                 samples = array("h", spoken.readframes(spoken.getnframes()))
             self.voices.append(bytes(map(mulaw, samples)))
+
+    def serve(self, *prisoners: str) -> None:
+        """The exchange, LiveKit, a new database with its invented people, and the API."""
         say("starting the exchange, LiveKit and an empty database")
         self.compose("up", "-d", "--build", "--wait")
         py = sys.executable
         self.command(py, "-m", "vigilvoice.setup_db")
         self.command(py, "-m", "alembic", "upgrade", "head", cwd=BACKEND)
         self.command(py, "-m", "vigilvoice.setup_db", "--dev-officer", STAFF)
-        self.people = dict(re.findall(r"(\w+Id)=(\S+)", self.command(
-            py, "-m", "vigilvoice.setup_db", "--dev-inmate", "P-1", "--officer", STAFF)))
+        self.all_people = [dict(re.findall(r"(\w+Id)=(\S+)", self.command(
+            py, "-m", "vigilvoice.setup_db", "--dev-inmate", number, "--officer", STAFF)))
+            for number in prisoners]
+        self.people = self.all_people[0]
         self.command(py, "-m", "vigilvoice.officers", "set-password", STAFF, "--stdin",
                      typed=self.password + "\n")
-        say("starting the API and the live worker")
+        say("starting the API and the workers")
         self.start("api", py, "-m", "vigilvoice.serve", "--port", str(API_PORT))
         self.until(30, lambda: self.get("/v1/ready")["ready"], "the API did not start", "api")
-        self.worker()
+
+    def dashboard(self) -> None:
         if self.web:
             node = shutil.which("node")
             if not node or not (ROOT / "dashboard" / "out" / "index.html").exists():

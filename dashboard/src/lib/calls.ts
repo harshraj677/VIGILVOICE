@@ -1,9 +1,10 @@
 "use client";
 import { useState } from "react";
 import { detections } from "@/lib/api/endpoints";
-import { useLiveEvent } from "@/lib/live";
+import { isStandIn } from "@/lib/format";
+import { useLiveEvent, useRefreshOnReconnect } from "@/lib/live";
 import { useOfficer } from "@/lib/session";
-import type { Severity } from "@/lib/api/types";
+import type { Finding, Quote, Severity } from "@/lib/api/types";
 import { useLoad } from "@/lib/use-load";
 
 export interface Upload { callId: string; name: string; at: string }
@@ -21,16 +22,18 @@ export function useUploads() {
   return { uploads, add };
 }
 
-export interface Flag { category: string; severity: Severity }
-/** Which saved lines a finding quotes, by segment id. */
-export function useFlags(callId: string | null) {
-  const flags = useLoad(callId && `flags:${callId}`, async (signal) => {
+export interface Flag { category: string; severity: Severity; standIn: boolean }
+/** The findings of one call by id, and which saved lines they quote, by segment id. */
+export function useFindings(callId: string | null) {
+  const found = useLoad(callId && `flags:${callId}`, async (signal) => {
     const { detections: rows } = await detections.list({ callId, limit: 50 }, signal);
     const full = await Promise.all(rows.map((d) => detections.get(d.detectionId, signal)));
-    const map = new Map<string, Flag>();
-    for (const d of full) for (const q of d.evidence) map.set(q.segmentId, { category: d.category, severity: d.severity });
-    return map;
+    const flags = new Map<string, Flag>();
+    const findings = new Map<string, Finding & { evidence: Quote[] }>(full.map((d) => [d.detectionId, d]));
+    for (const d of full) for (const q of d.evidence) flags.set(q.segmentId, { category: d.category, severity: d.severity, standIn: isStandIn(d.model.name) });
+    return { flags, findings };
   });
-  useLiveEvent((e) => { if (e.callId === callId && e.type.startsWith("alert.")) flags.reload(); });
-  return flags;
+  useLiveEvent((e) => { if (e.callId === callId && e.type.startsWith("alert.")) found.reload(); });
+  useRefreshOnReconnect(found.reload);
+  return found;
 }

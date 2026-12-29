@@ -134,7 +134,7 @@ converted, and wait as `queued`.
 |---|---|---|
 | `POST /v1/live-sessions` | `{ inmateId, contactId, authorityRef }` | `201` session summary (below). Refusals: `unknown_inmate` 404, `not_a_contact` 422, `contact_not_verified` 422, `no_authority` 422, `no_worker` 503, `storage_full` 503, `already_in_call` 409, `no_contact_policy` 503 (production without an approved rule), and `authority_unknown`, `authority_expired` or `authority_revoked` 422 (only with the proposed migration `0013`). The answer also has `classification`: `ordinary`, `privileged`, `classification_missing` or `classification_conflict`. Anything but `ordinary` is a private call |
 | `GET /v1/live-sessions?limit=&cursor=` | | `{ sessions: [summary], nextCursor }` |
-| `GET /v1/live-sessions/{callId}` | | Summary plus `recorded` (then `/v1/recordings/{callId}/audio` plays it), `participants: [{ side, connected, joins }]`, `tracks: [{ side, startedMs, endedMs, audioMs, invalidFrames }]` |
+| `GET /v1/live-sessions/{callId}` | | Summary plus `recorded` (then `/v1/recordings/{callId}/audio` plays it), `tracks: [{ side, startedMs, endedMs, audioMs, invalidFrames }]` |
 | `POST /v1/live-sessions/{callId}/tokens` | `{ role: "inmate" \| "outside" \| "listener" }` | `{ token, url, room, identity, expiresInSeconds }`. The officer hands a party's token to that person, normally as the link `/call#<token>`. 2 minutes, one call, one side |
 | `POST /v1/live-sessions/{callId}/notice` | `{ side: "inmate" \| "outside" }` | Summary. The officer states that this side heard the notice. It does not prove it |
 | `POST /v1/live-sessions/{callId}/end` | | Summary. Safe to repeat |
@@ -142,7 +142,7 @@ converted, and wait as `queued`.
 | `GET /v1/live-sessions/{callId}/transcript?afterIndex=&limit=` | | `{ callId, machineTranscript, status, segments: [{ id, index, startMs, endMs, channel, language, text }], gaps, nextAfterIndex }`. `404` for a private call |
 | `GET /v1/live/contacts` | | `{ contacts: [{ inmateId, prisonerNo, inmateName, contactId, relation, phoneEnd, private }] }`, verified contacts of this prison only. Audited |
 | `POST /v1/live/ws-tickets` | | `201 { ticket, expiresInSeconds }`, one use |
-| `GET /v1/live/health` | | `{ captureAvailable, workers, lastHeartbeatAt, storageFull }` |
+| `GET /v1/live/health` | | `{ captureAvailable, workers, lastHeartbeatAt, storageFull, standIns }`. `standIns`: local test programs answer instead of a real AI (their model names contain `stand-in`) |
 
 **A party's device.** `Authorization: Bearer <the party's token>`; an officer's cookie is
 ignored. `401` when the token is not valid or older than 2 minutes, `409` when the call is over.
@@ -167,9 +167,16 @@ Session summary:
   "notice": { "inmate": "… or null", "outside": "… or null" },
   "captureStartedAt": null, "endedAt": null, "endReason": null,
   "transcription": "…", "monitoring": "…", "failure": null, "failedAt": null,
-  "missingAudio": []
+  "missingAudio": [],
+  "inmate": { "prisonerNo": "…", "name": "…" }, "contact": { "relation": "…", "phoneEnding": "1234" },
+  "participants": [{ "side": "inmate|outside", "connected": true, "joins": 1 }],
+  "transcribedBy": [{ "side": "…", "provider": "google|sarvam", "model": "…", "state": "open|closed|failed", "error": null }],
+  "alerts": { "total": 0, "pending": 0 }
 }
 ```
+
+The last five were added for the dashboard (SIP Phase 4). `transcribedBy` is the newest provider session of
+each side. `pending` counts the alerts that no officer has decided. `inmate` and `contact` may be `null`.
 
 A call to a privileged contact (an advocate) is `monitored: false`. It has no
 listener token, no notice, no transcript and no analysis.

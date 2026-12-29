@@ -1,4 +1,4 @@
-import type { AlertStatus, Finding, HistoryEntry, LiveSession, Severity } from "@/lib/api/types";
+import type { AlertStatus, Finding, HistoryEntry, LiveEvent, LiveSession, Severity } from "@/lib/api/types";
 
 const IST = "Asia/Kolkata";
 const dateTime = new Intl.DateTimeFormat("en-IN", { timeZone: IST, day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
@@ -75,7 +75,7 @@ export const categoryShort = (c: string) =>
     prohibited_activity: "Prohibited activity", distress: "Distress", help_request: "Help request", other: "Other" })[c] ?? words(c);
 export const severityLabel = (s: Severity) => words(s);
 export const statusLabel = (s: string) =>
-  ({ open: "New", dismissed: "Dismissed as false alarm" })[s] ?? words(s);
+  ({ open: "Pending review", resolved: "Reviewed", dismissed: "Reviewed, false alarm" })[s] ?? words(s);
 export const incidentStatusLabel = (s: string) => words(s);
 export const assessmentLabel = (a: string) =>
   ({ confirmed: "Officer confirmed the concern", unclear: "Officer could not tell", false_alarm: "Officer dismissed as a false alarm" })[a] ?? words(a);
@@ -110,7 +110,68 @@ export function monitoringView(s: Pick<LiveSession, "monitoring" | "missingAudio
     case "private": return { label: "Private", detail: "A privileged call. It is never captured, transcribed or listened to.", tone: "quiet" };
     case "ended": return { label: "Ended", detail: "This call is over.", tone: "quiet" };
     case "failed": return { label: "Capture failed", detail: "This call is not being monitored.", tone: "bad" };
-    default: return { label: "Not monitored", detail: "Nothing is capturing this call.", tone: "bad" };
+    default: return { label: "Not monitored", detail: s.missingAudio.length ? `No audio arrives from: ${s.missingAudio.map(sideLabel).join(", ")}.` : "Nothing is capturing this call.", tone: "bad" };
+  }
+}
+
+const REASONS: Record<string, string> = {
+  ended_by_officer: "Ended by an officer", party_left: "One side hung up and did not come back", expired: "The time limit was reached",
+  room_closed: "The call's room was closed", no_audio: "No audio arrived from one side", worker_lost: "The live worker stopped",
+  worker_stopped: "The live worker was shut down", no_worker: "No live worker was running", capture_not_started: "Capture did not start in time",
+  capture_start_failed: "Capture could not start", recording_failed: "The recording could not be written", abandoned: "The live worker gave the call up",
+  recording_cut_short: "The recording is incomplete", capture_failed: "Capture failed",
+};
+export const reasonLabel = (code: string) => REASONS[code] ?? words(code);
+
+/** The state of a call as a whole. Only `monitoringView` may say that it is monitored. */
+export function callView(s: Pick<LiveSession, "status" | "monitored" | "monitoring" | "missingAudio" | "failure" | "endReason" | "captureStartedAt" | "participants">): MonitoringView {
+  if (s.failure) return { label: "Failed", detail: `${s.status === "ended" ? "This call was ended because it could not be monitored" : "This call is being ended because it cannot be monitored"}. ${reasonLabel(s.failure)}.`, tone: "bad" };
+  if (s.status === "ending") return { label: "Ending", detail: "The last lines are being saved.", tone: "wait" };
+  if (s.status === "ended") {
+    const why = s.endReason ? `${reasonLabel(s.endReason)}.` : "No reason was recorded.";
+    return s.monitored && !s.captureStartedAt ? { label: "Ended, never monitored", detail: `${why} Nothing was captured.`, tone: "quiet" } : { label: "Completed", detail: why, tone: "quiet" };
+  }
+  const gone = s.participants.filter((p) => p.joins > 0 && !p.connected);
+  if (gone.length && s.monitored) return { label: "Disconnected", detail: `${gone.map((p) => sideLabel(p.side)).join(" and ")} left. The call ends by itself unless they come back.`, tone: "bad" };
+  return monitoringView(s);
+}
+
+/** 0:07, 12:30. From the call's creation to its end, or to now. */
+export const callLength = (s: Pick<LiveSession, "createdAt" | "endedAt">, now: number) =>
+  position(Math.max(0, (s.endedAt ? Date.parse(s.endedAt) : now) - Date.parse(s.createdAt)));
+
+/** Demos and tests answer with local stand-ins, whose model names say so (backend providers.py). */
+export const isStandIn = (model: string | null | undefined) => Boolean(model?.includes("stand-in"));
+const PROVIDERS: Record<string, string> = { google: "Google Gemini", sarvam: "Sarvam AI" };
+export const providerLabel = (p: string) => PROVIDERS[p] ?? words(p);
+/** Who transcribes a call, and whether that works. */
+export function transcriptionView(s: Pick<LiveSession, "monitored" | "transcription" | "transcribedBy" | "status">): { by: string; state: string; standIn: boolean; tone: MonitoringView["tone"] } {
+  const by = [...new Set(s.transcribedBy.map((t) => providerLabel(t.provider)))].join(" and ");
+  const standIn = s.transcribedBy.some((t) => isStandIn(t.model));
+  const finished = s.status === "ending" || s.status === "ended";
+  const [state, tone] = !s.monitored ? ["None: a private call", "quiet"] as const
+    : finished ? [by ? "Finished" : "Not transcribed", "quiet"] as const
+      : s.transcription === "ok" ? ["Working", "good"] as const
+        : s.transcription === "degraded" ? ["Interrupted, trying again", "wait"] as const
+          : s.transcription === "down" ? ["Not working: words are missing", "bad"] as const
+            : by ? ["Connecting", "wait"] as const : ["Not started", "quiet"] as const;
+  return { by, state, standIn, tone };
+}
+
+/** One line of a call's log, or null for what is shown elsewhere. */
+export function eventLabel(e: LiveEvent): string | null {
+  switch (e.type) {
+    case "session.started": return "Call created";
+    case "session.participant_joined": return `${sideLabel(e.side)} connected`;
+    case "session.participant_left": return `${sideLabel(e.side)} disconnected`;
+    case "session.error": return `Error: ${reasonLabel(e.code ?? "unknown").toLowerCase()}`;
+    case "session.ended": return `Call ended: ${reasonLabel(e.reason ?? "no reason recorded").toLowerCase()}`;
+    case "transcript.gap": return `Not transcribed from ${position(e.startMs)}${e.channel ? `, ${sideLabel(e.channel).toLowerCase()}` : ""}${e.reason ? ` (${words(e.reason).toLowerCase()})` : ""}`;
+    case "session.status_changed":
+      if (e.transcription) return `Transcription: ${({ ok: "working", degraded: "interrupted", down: "not working" })[e.transcription] ?? e.transcription}`;
+      if (e.missingAudio?.length) return `No audio from: ${e.missingAudio.map(sideLabel).join(", ")}`;
+      return ({ ready: "Both sides heard the notice", active: e.missingAudio ? "Capture confirmed for both sides" : "Capture started", ending: "Ending" })[e.status ?? ""] ?? null;
+    default: return null;
   }
 }
 

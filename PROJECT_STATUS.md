@@ -201,6 +201,49 @@ environment.** Earlier results with the real providers, without SIP, are in
 One bridge carries all lines, so if it dies, all its calls end. The SIP Call-ID is in the bridge's log, not in the
 database.
 
+## Option 2, Phase 4: the officer dashboard
+
+On the branch `feature/sip-dashboard-mvp`, from `feature/sip-ai-multi-call`. The existing dashboard now shows the SIP
+calls of Phase 3 from the phone to the officer's decision
+([how to run it](deploy/asterisk/README.md#two-calls-on-the-officer-dashboard)).
+
+| Part | State |
+|---|---|
+| Open calls, several at once | A card for each: prisoner, contact, call ID, start, running time, state, newest lines, alerts to review |
+| States | Not monitored yet, monitored, not monitored, disconnected, failed, completed, with the reason |
+| Transcript | Prisoner and outside party apart, interim and final lines, state of the provider. Missed lines are fetched after a lost connection |
+| Alerts | Severity, reason and the exact words, on the call they belong to |
+| Review | The existing acknowledge, review and decision, with history and audit log. **Nothing follows from a finding or a decision by itself** |
+| Ending a call | The officer ends one call; the others go on |
+| Test stand-ins | Named as such on every page, alert and transcript, so that they cannot pass for real AI findings |
+
+**A fault found and fixed in the SIP bridge.** When four phones dialled at once just after the bridge started, LiveKit
+sometimes never listed one phone's sound, and that call ended with `no_audio`: 2 of 6 starts. Phones now join
+one after the other: 0 of 14 starts.
+
+**Real and stand-in (30 Dec 2026).** Real: Asterisk, the bridge, LiveKit, both kinds of worker with the Gemini adapter,
+PostgreSQL, the API, sign-in, the dashboard and a Chrome browser. Synthetic: the phones, which sent tones. **Stand-in: the
+AI.** No real Gemini or Sarvam result was tested in this phase.
+
+| Tests run for this phase | Result |
+|---|---|
+| `dashboard_demo.py --check`: two SIP calls in a real browser | 14 of 14 checks. Two earlier runs failed on the bridge fault above, one on a mistake in the check itself |
+| `demo.py --check` (Phase 2) | 10 of 10 checks |
+| `test_sip_ai.py`, `test_sip_bridge.py`, `test_sip_pbx.py` | 2, 6 and 9 passed |
+| `test_live.py`, `test_dashboard.py` | 80 passed |
+| `test_alerts.py`, `test_call_page.py` | 68 passed |
+| Dashboard: type check, ESLint, vitest, production build | Clean, clean, 25 passed, built (13 pages) |
+| `mypy --strict` on `vigilvoice` and the changed tests | No issues in 68 files |
+| The full backend suite | **Not run for this phase** |
+
+**Limits**
+
+- Real Gemini or Sarvam on telephone sound, human voices, and two real phones are untested.
+- No more than two calls at once were tried. One bridge carries all lines: if it dies, all its calls end.
+- The database does not mark a call as SIP. The dashboard shows every live call, and the SIP Call-ID is only in the bridge's log.
+- The notice is still read out by a person and recorded by an officer; no notice is played.
+- Officers sign in with a password only, and phones on the exchange are not tied to a person.
+
 ## Test status
 
 **The merged code has its own results in its pull request.** The table below is for `main` before

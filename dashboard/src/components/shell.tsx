@@ -9,7 +9,7 @@ import { useEffect, useState } from "react";
 import { Empty } from "@/components/bits";
 import { Emblem } from "@/components/emblem";
 import { Button } from "@/components/ui/button";
-import { categoryLabel, position, severityLabel, words } from "@/lib/format";
+import { categoryLabel, position, severityLabel, shortId, words } from "@/lib/format";
 import { LiveProvider, useLive } from "@/lib/live";
 import type { Notice } from "@/lib/live-core";
 import { mayOpen, reviews } from "@/lib/rules";
@@ -135,7 +135,7 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
   );
 }
 
-const what = (n: Notice) => `${severityLabel(n.severity)}: ${categoryLabel(n.category)}${n.startMs === null ? "" : ` at ${position(n.startMs)} in the call`}`;
+const what = (n: Notice) => `${severityLabel(n.severity)}: ${categoryLabel(n.category)}${n.startMs === null ? "" : `, at ${position(n.startMs)}`} in call ${shortId(n.callId)}`;
 
 function Banners() {
   const { notices, hideNotice, health, healthError, connection } = useLive();
@@ -146,6 +146,7 @@ function Banners() {
       {healthError
         ? <Strip>System health cannot be read, so live capture is not confirmed. {healthError.message}</Strip>
         : health && !health.captureAvailable && <Strip>Live capture is not running. Calls are not being monitored or transcribed.</Strip>}
+      {health?.standIns && <p role="note" className="bg-navy px-4 py-2 text-sm font-medium text-white sm:px-6">TEST STAND-INS: transcripts and alerts here come from local test programs, not from Google Gemini or Sarvam AI. They say nothing about real AI results.</p>}
       {connection === "refused" && <Strip>Live alerts are not arriving. The backend refused the connection; open the alert list to check by hand.</Strip>}
       <div role="alert" className="sr-only">{critical[0] ? what(critical[0]) : ""}</div>
       <div role="status" className="sr-only">{high[0] ? what(high[0]) : ""}</div>
@@ -153,7 +154,7 @@ function Banners() {
         <div className="flex flex-wrap items-center gap-3 bg-destructive px-4 py-3 text-white sm:px-6">
           <Siren className="size-5 shrink-0" aria-hidden />
           <p className="min-w-0 flex-1 font-semibold">{what(critical[0])}
-            <span className="block text-sm font-normal">{critical[0].source === "help_button" ? "Pressed on a live call. Check on the person now." : "AI finding, not verified. An officer needs to look at the evidence."}{critical.length > 1 && ` ${critical.length - 1} more critical waiting.`}</span></p>
+            <span className="block text-sm font-normal">{critical[0].source === "help_button" ? "Pressed on a live call. Check on the person now." : health?.standIns ? "From a test stand-in, not a real AI. An officer needs to look at the evidence." : "AI finding, not verified. An officer needs to look at the evidence."}{critical.length > 1 && ` ${critical.length - 1} more critical waiting.`}</span></p>
           <Button asChild variant="secondary"><Link href={`/alerts?id=${critical[0].alertId}`}>Open alert</Link></Button>
         </div>
       )}

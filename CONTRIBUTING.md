@@ -15,6 +15,8 @@ For a 36-hour hackathon team. Getting set up: [TEAM_SETUP.md](TEAM_SETUP.md).
 | `feature/mobile-app` | Calling app |
 | `feature/sip-pbx-setup` | Option 2, Phase 1: a test telephone exchange (`deploy/asterisk`) |
 | `feature/sip-live-audio` | Option 2, Phase 2: phones on that exchange in a live call (`sip_bridge.py`) |
+| `feature/sip-ai-multi-call` | Option 2, Phase 3: several calls at once, with transcription and alerts |
+| `feature/sip-dashboard-mvp` | Option 2, Phase 4: those calls on the officer dashboard |
 
 - Work on the branch for your module. For a larger task, branch from it
   (`feature/module-04-alerts-escalation`) and merge back.

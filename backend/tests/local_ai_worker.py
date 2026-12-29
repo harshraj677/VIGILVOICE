@@ -38,4 +38,7 @@ if __name__ == "__main__":
     setattr(genai_live, "ws_connect", without_tls)
     setattr(providers, "SarvamLiveTranscriber",
             partial(SarvamLiveTranscriber, url=os.environ["FAKE_SARVAM"]))
-    raise SystemExit(asyncio.run(run(kind, Settings())))
+    # Whatever these servers answer is stored as a stand-in's, never as a real model's.
+    raise SystemExit(asyncio.run(run(kind, Settings(
+        gemini_live_model="stand-in-speech", sarvam_stt_model="stand-in-speech",
+        detection_model="stand-in-judge", sarvam_llm_model="stand-in-judge"))))

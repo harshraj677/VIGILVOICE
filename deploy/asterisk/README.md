@@ -281,6 +281,44 @@ it sends the sound to that provider**, as in any monitored call: use acted speec
 To check all of this with software phones and without a key, against local stand-ins for Google and Sarvam:
 `.\.venv\Scripts\python -m pytest tests\test_sip_ai.py`.
 
+## Two calls on the officer dashboard
+
+Two calls at once, from four software phones to an officer's decision:
+
+```text
+4 phones -> Asterisk -> sip_bridge -> LiveKit -> 2 live workers -> lines -> detection worker -> alerts -> dashboard -> officer
+```
+
+The program starts its own copy of everything and removes it at the end, with what was stored. All ports are on this
+computer only. It needs no key, no `.env` and no real phone, but the same things installed as
+[the demo above](#start-it-all-without-a-phone). The first start also builds the exchange's image.
+
+**The AI is a local stand-in.** The phones send tones, and local programs in the place of Google's models know a
+sentence for each tone. Every page says so. It shows that calls, lines, alerts and decisions stay together, **not how
+well Gemini or Sarvam hears or judges**.
+
+```powershell
+cd dashboard; npm ci; npm run build; cd ..\backend     # the build is needed once
+.\.venv\Scripts\python tools\sip_demo\dashboard_demo.py
+```
+
+1. Open `http://localhost:3020` and sign in with the staff number and password that the program prints.
+2. Type `call`. In **Live monitoring** there are two calls, `DEMO-A` and `DEMO-B`, each with its own contact, call ID,
+   start and running time. Neither is monitored yet.
+3. Type `notice`, or press **Record notice** for each side of each call. Both become **Monitored**.
+4. Type `speak`. Each call shows its own lines, under **Prisoner** and **Outside party**. A few seconds later the
+   alerts appear: planned violence in call A; distress and a code word in call B.
+5. Open an alert. Press **Acknowledge and take it**, start the review, open the evidence and record a decision with a reason. Every step is in
+   its **History** and in the audit log. The other alerts do not change, and nothing else follows from the decision.
+6. Type `hangup a`. Only call A shows **Disconnected**. `redial a` brings the phone back; otherwise the call ends
+   with its reason. Call B goes on.
+7. Press **End call** on call B. Only its two phones are hung up.
+8. For a failure: `end a` if call A is still open, and once it has ended `call a`, `notice a`, then `crash`. The live workers are killed, and the call is shown as **Failed**.
+9. Type `quit`.
+
+`dashboard_demo.py --check` does the same in a real Chrome or Edge and checks each step, in about 90 seconds.
+`--shots FOLDER` also saves pictures of the screens. [Results](../../PROJECT_STATUS.md#option-2-phase-4-the-officer-dashboard).
+
 ## If it does not work
 
 | Problem | Try |

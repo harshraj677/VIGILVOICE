@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { toError, withQuery } from "@/lib/api/client";
-import type { Alert, LiveEvent, Line, Monitoring } from "@/lib/api/types";
-import { failureText, indicatorLabel, innocentView, istDay, monitoringView, position, waitingText } from "@/lib/format";
-import { EventGate, addLine, noticesAfter, retryDelay, sounds, type Notice } from "@/lib/live-core";
+import type { Alert, LiveEvent, Line, LiveSession, Monitoring } from "@/lib/api/types";
+import { callLength, callView, eventLabel, failureText, indicatorLabel, isStandIn, innocentView, istDay, monitoringView, position, statusLabel, transcriptionView, waitingText } from "@/lib/format";
+import { EventGate, addLine, heardAfter, noticesAfter, retryDelay, sounds, type Heard, type Notice } from "@/lib/live-core";
 import { alertRules, incidentRules, mayOpen } from "@/lib/rules";
 import { rowsOf } from "@/lib/stats";
 
@@ -57,6 +57,48 @@ describe("monitoring", () => {
     }
     expect(monitoringView({ monitoring: "monitored", missingAudio: [] }).tone).toBe("good");
     expect(monitoringView({ monitoring: "monitored", missingAudio: ["inmate"] }).label).toBe("Partly captured");
+  });
+});
+
+const call = (s: Partial<LiveSession>): LiveSession => ({
+  sessionId: "a", callId: "a", status: "active", monitored: true, inmateId: "i", createdAt: "2026-12-30T06:00:00Z", expiresAt: "2026-12-30T06:30:00Z",
+  notice: { inmate: null, outside: null }, captureStartedAt: "2026-12-30T06:00:10Z", endedAt: null, endReason: null, transcription: "ok", monitoring: "monitored",
+  failure: null, failedAt: null, missingAudio: [], inmate: null, contact: null, participants: [], transcribedBy: [], alerts: { total: 0, pending: 0 }, ...s });
+
+describe("several calls at once", () => {
+  it("tells monitored, disconnected, failed and completed calls apart", () => {
+    const left = [{ side: "inmate" as const, connected: false, joins: 1 }, { side: "outside" as const, connected: true, joins: 1 }];
+    expect(callView(call({})).label).toBe("Monitored");
+    expect(callView(call({ participants: left }))).toMatchObject({ label: "Disconnected", detail: expect.stringContaining("Prisoner left") });
+    expect(callView(call({ monitoring: "failed", failure: "worker_lost", participants: left }))).toMatchObject({ label: "Failed", detail: expect.stringContaining("live worker stopped") });
+    expect(callView(call({ status: "ending", monitoring: "ended", participants: left })).label).toBe("Ending");
+    expect(callView(call({ status: "ended", monitoring: "ended", endReason: "party_left", participants: left }))).toMatchObject({ label: "Completed", detail: expect.stringContaining("hung up") });
+    expect(callView(call({ status: "ended", monitoring: "ended", endReason: "ended_by_officer", captureStartedAt: null })).label).toBe("Ended, never monitored");
+    expect(callView(call({ status: "waiting", monitoring: "pending", participants: [{ side: "inmate", connected: false, joins: 0 }] })).label).toBe("Not monitored yet");
+  });
+  it("never lets the words of one call reach another", () => {
+    const say = (callId: string, channel: string, text: string, type = "transcript.final"): LiveEvent => ({ type, callId, channel, text });
+    let all: Record<string, Heard[]> = {};
+    for (const e of [say("a", "inmate", "hel", "transcript.partial"), say("b", "inmate", "other"), say("a", "inmate", "hello"), say("a", "outside", "yes"), { type: "alert.created", callId: "b" }, { type: "transcript.final", callId: "b" }]) all = heardAfter(all, e);
+    expect(all).toEqual({ a: [{ side: "inmate", text: "hello", interim: false }, { side: "outside", text: "yes", interim: false }], b: [{ side: "inmate", text: "other", interim: false }] });
+  });
+  it("counts a call from its start to its end", () => {
+    expect(callLength(call({}), Date.parse("2026-12-30T06:01:05Z"))).toBe("1:05");
+    expect(callLength(call({ endedAt: "2026-12-30T06:00:30Z" }), Date.now())).toBe("0:30");
+    expect(callLength(call({}), 0)).toBe("0:00"); // this computer's clock may be behind
+  });
+  it("names the provider and marks a stand-in", () => {
+    const by = (model: string) => [{ side: "inmate" as const, provider: "google", model, state: "open", error: null }];
+    expect(transcriptionView(call({ transcribedBy: by("gemini-transcribe-live-1") }))).toMatchObject({ by: "Google Gemini", state: "Working", standIn: false });
+    expect(transcriptionView(call({ transcribedBy: by("stand-in-speech"), transcription: "down" }))).toMatchObject({ standIn: true, tone: "bad" });
+    expect(transcriptionView(call({ transcription: "off" })).state).toBe("Not started");
+    expect([isStandIn("stand-in-judge"), isStandIn("gemini-3.5-flash-lite"), isStandIn(undefined)]).toEqual([true, false, false]);
+  });
+  it("says why a call broke or ended", () => {
+    expect(eventLabel({ type: "session.error", code: "no_audio" })).toBe("Error: no audio arrived from one side");
+    expect(eventLabel({ type: "session.participant_left", side: "outside" })).toBe("Outside party disconnected");
+    expect(eventLabel({ type: "transcript.final" })).toBeNull();
+    expect(["open", "acknowledged", "resolved"].map(statusLabel)).toEqual(["Pending review", "Acknowledged", "Reviewed"]);
   });
 });
 

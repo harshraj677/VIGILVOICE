@@ -40,14 +40,14 @@ be missed, while most calls are ordinary family conversations.
 |---|---|---|
 | Calling app | Prisoner calls an approved contact from a department-owned fixed device | Not built. A browser page stands in for it |
 | Backend | Python FastAPI API, workers, PostgreSQL, LiveKit, Gemini or Sarvam AI | **Partly built** (this repository) |
-| Officer dashboard | Next.js screens for live calls, transcripts, alerts and reports | Not built |
+| Officer dashboard | Next.js screens for live calls, transcripts, alerts and reports | Built in `dashboard/`, tested with synthetic data |
 
 ## Five modules
 
 | Module | Scope | State |
 |---|---|---|
 | 1. Recorded audio analysis | Upload, checks, conversion, transcript storage and reading | Built and tested with synthetic audio: Gemini transcription, playback, reprocessing. **Not complete**: no search or encryption |
-| 2. Live monitoring and transcription | LiveKit calls, each side captured separately, Gemini live transcription, events | Calls between two browsers, live transcript and two-channel recording, tested with synthetic speech. **Not complete**: no phone line, no spoken notice |
+| 2. Live monitoring and transcription | LiveKit calls, each side captured separately, Gemini live transcription, events | Calls between two browsers, live transcript and two-channel recording, tested with synthetic speech. **Not complete**: phones only through a test exchange, no spoken notice |
 | 3. AI threat detection | Analysis of transcripts into evidence-backed findings for review | Backend built and tested on invented text. Not real-world accuracy |
 | 4. Alerts and incidents | Alert queue, assignment, review, escalation, incidents | Backend built and tested with a fake model. No timed escalation; no real sign-in |
 | 5. Officer dashboard | Screens, reports, analytics | Built in `dashboard/` and tested with synthetic data. The audit viewer needs a proposed migration |
@@ -75,8 +75,10 @@ More: [ARCHITECTURE.md](ARCHITECTURE.md). Interfaces between modules:
 | Database | PostgreSQL 16 (Docker), SQLAlchemy 2.1 async with asyncpg, Alembic |
 | Live audio | LiveKit server 1.14.1 (Docker), `livekit` Python SDK 1.4 |
 | AI | Google Gemini through `google-genai` 3.12: `gemini-transcribe-live-1` (live speech), `gemini-3.5-flash-lite` (detection), `gemini-3.8-flash-tts` (test speech only). Optional: Sarvam AI `saaras:v4` (speech) and `sarvam-105b` (detection) |
-| Checks | pytest, mypy `--strict` |
-| Planned | Next.js dashboard, calling app |
+| Dashboard | Next.js 16 (static export), React 19, Tailwind CSS |
+| Test phones | Asterisk 22 (Docker), software SIP phones |
+| Checks | pytest, mypy `--strict`, vitest, ESLint |
+| Planned | Calling app |
 
 ## Installation
 
@@ -161,6 +163,16 @@ For a live call, open `http://127.0.0.1:8000/call` (needs a password:
 `python -m vigilvoice.officers set-password TEST-001`). Scripts may send
 `x-dev-officer: TEST-001` in development. Worked examples for uploads, live calls and
 detections: [backend/README.md](backend/README.md).
+
+**The whole chain on the dashboard**, on this computer only: two SIP calls at once, their transcripts and alerts, and an
+officer's review. No key or phone is needed. **The AI in it is a local stand-in**, not Gemini or Sarvam:
+
+```powershell
+cd dashboard; npm ci; npm run build; cd ..\backend            # from the main folder; needed once
+.\.venv\Scripts\python tools\sip_demo\dashboard_demo.py     # then: call, notice, speak
+```
+
+[Every step](deploy/asterisk/README.md#two-calls-on-the-officer-dashboard).
 
 **Phones (SIP):** two software phones with synthetic voices, through Asterisk and LiveKit to the live worker, on this
 computer only: [start-up](deploy/asterisk/README.md#start-it-all-without-a-phone). Two calls at once with

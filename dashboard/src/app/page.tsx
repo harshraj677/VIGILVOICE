@@ -1,7 +1,7 @@
 "use client";
 import { ActivityList } from "@/components/activity";
 import { AlertTable } from "@/components/alert-table";
-import { Empty, ErrorNote, Loading, MonitoringTag, PageHeader, Panel, TextLink } from "@/components/bits";
+import { CallTag, Empty, ErrorNote, Loading, PageHeader, Panel, TextLink } from "@/components/bits";
 import { Bars, Tile } from "@/components/charts";
 import { ServiceHealth } from "@/components/health";
 import { alerts, dashboard, live } from "@/lib/api/endpoints";
@@ -58,7 +58,7 @@ export default function Overview() {
         <div className="space-y-4">
           {reviewer && <Panel title="Live calls" flush actions={<TextLink href="/live">All calls</TextLink>}>
             {calls.error ? <div className="p-4"><ErrorNote error={calls.error} retry={calls.reload} /></div> : calls.loading ? <Loading rows={2} /> : !now?.length ? <p className="p-4 text-sm text-muted-foreground">No call is in progress.</p>
-              : <ul className="divide-y">{now.slice(0, 6).map((s) => <li key={s.sessionId} className="flex items-center justify-between gap-2 px-4 py-2.5"><span><TextLink href={`/live?id=${s.sessionId}`}><span className="font-mono text-sm">{shortId(s.sessionId)}</span></TextLink> <span className="text-sm text-muted-foreground">from {timeOfDay(s.createdAt)}</span></span><MonitoringTag session={s} /></li>)}</ul>}
+              : <ul className="divide-y">{now.slice(0, 6).map((s) => <li key={s.sessionId} className="flex items-center justify-between gap-2 px-4 py-2.5"><span><TextLink href={`/live?id=${s.sessionId}`}>{s.inmate ? `${s.inmate.prisonerNo} ${s.inmate.name}` : `Call ${shortId(s.sessionId)}`}</TextLink> <span className="block text-sm text-muted-foreground">Call {shortId(s.sessionId)}, from {timeOfDay(s.createdAt)}</span></span><CallTag session={s} /></li>)}</ul>}
           </Panel>}
           {!totals.error && <Panel title="Today by severity">{!t ? <Loading rows={2} /> : t.alerts.today ? <Bars head="Severity" rows={rowsOf(t.alerts.todayBySeverity, (s) => severityLabel(s as "low"), SEVERITIES)} /> : <p className="text-sm text-muted-foreground">No alerts today.</p>}</Panel>}
           {t && t.alerts.today > 0 && <Panel title="Today by category"><Bars head="Category" rows={byCategory(t.alerts.todayByCategory)} /></Panel>}

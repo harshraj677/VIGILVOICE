@@ -102,6 +102,9 @@ class Bridge:
     def __init__(self, exchange: Exchange, place: Callable[[str], Awaitable[Place]]) -> None:
         self.exchange, self.place = exchange, place
         self._announced: dict[UUID, asyncio.Future[Stream]] = {}
+        # One phone joins at a time. When four joined at once just after the start, LiveKit
+        # sometimes never got the sound of one of them, and its call ended with no_audio.
+        self._joining = asyncio.Lock()
 
     def _stream(self, audio_id: UUID) -> "asyncio.Future[Stream]":
         # The announcement and the stream come over two connections, in either order.
@@ -228,10 +231,11 @@ class Bridge:
         tasks = [asyncio.create_task(c) for c in (from_phone(), to_phone(), until_closed())]
         why = "the connection failed"
         try:
-            await asyncio.wait_for(room.connect(place.url, place.token), 15)
-            track = await room.local_participant.publish_track(
-                rtc.LocalAudioTrack.create_audio_track("microphone", source),
-                rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE))
+            async with self._joining:
+                await asyncio.wait_for(room.connect(place.url, place.token), 15)
+                track = await asyncio.wait_for(room.local_participant.publish_track(
+                    rtc.LocalAudioTrack.create_audio_track("microphone", source),
+                    rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE)), 15)
             published = True
             # live_tracks has the same track ID, which ties the stored audio to the SIP call.
             log.info("joined: call=%s side=%s track=%s extension=%s sip_call_id=%s", room.name,

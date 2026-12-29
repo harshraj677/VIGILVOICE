@@ -3,7 +3,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Ask, type Field } from "@/components/ask";
 import { AudioPlayer, usePlayback } from "@/components/audio-player";
-import { Busy, ErrorNote, Facts, Loading, Panel, SeverityTag, SourceTag, StatusTag, TextLink, Timeline } from "@/components/bits";
+import { Busy, ErrorNote, Facts, Loading, Panel, SeverityTag, SourceTag, StandInTag, StatusTag, TextLink, Timeline } from "@/components/bits";
 import { NewIncident } from "@/components/new-incident";
 import { LineTime } from "@/components/transcript";
 import { Button } from "@/components/ui/button";
@@ -85,7 +85,7 @@ export function AlertView({ alertId, onChanged }: { alertId: string; onChanged: 
     <div className="space-y-4">
       {open && dialogs[open]}
       <Panel>
-        <div className="flex flex-wrap items-center gap-2"><SeverityTag severity={a.severity} /><StatusTag status={a.status} />{a.source === "ai" && !a.closure && <SourceTag kind="machine" />}{a.closure && <SourceTag kind="officer" />}</div>
+        <div className="flex flex-wrap items-center gap-2"><SeverityTag severity={a.severity} /><StatusTag status={a.status} />{a.source === "ai" && !a.closure && <SourceTag kind="machine" />}{a.closure && <SourceTag kind="officer" />}<StandInTag model={f?.model.name} /></div>
         <h2 className="mt-2 text-xl font-semibold">{categoryLabel(a.category)}</h2>
         <p className="mt-1 text-muted-foreground">
           {a.source === "help_button" ? <>Someone on a live call pressed the help button at {when(a.sourceAt)}. Check on the person.</>
