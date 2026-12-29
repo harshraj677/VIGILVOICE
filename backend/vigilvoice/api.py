@@ -20,6 +20,7 @@ from .alert_api import router as alert_router
 from .auth import Officer, require_uploader
 from .body_limit import BodyLimit
 from .config import Settings
+from .dashboard_api import router as dashboard_router
 from .db import API_ROLE, make_app_engine, make_sessions, transaction, verify
 from .errors import FAILED, UNAVAILABLE, ApiError
 from .detection_api import calls_router as detection_calls_router
@@ -131,6 +132,7 @@ def create_app(settings: Settings | None = None, queue: JobQueue | None = None,
     app.include_router(alert_router)
     app.include_router(help_router)
     app.include_router(incident_router)
+    app.include_router(dashboard_router)
 
     @app.middleware("http")
     async def no_store(request: Request, call_next: RequestResponseEndpoint) -> Response:
