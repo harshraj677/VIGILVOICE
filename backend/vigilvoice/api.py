@@ -112,6 +112,7 @@ def create_app(settings: Settings | None = None, queue: JobQueue | None = None,
         app.state.uploads = UploadService(
             store, ApiCalls(app.state.sessions),
             queue or make_queue(cfg.redis_url, cfg.state_path), cfg.max_upload_bytes)
+        app.state.file_names = {}  # of recordings, once read
         app.state.rooms = rooms or LiveKitRooms(cfg)
         app.state.hashing = asyncio.Semaphore(2)  # integrity checks at one time
         watchdog = asyncio.create_task(
@@ -207,7 +208,7 @@ def create_app(settings: Settings | None = None, queue: JobQueue | None = None,
                 officer, file.file,
                 str(form.get("authorityRef") or ""), str(form.get("notLegalCall") or ""),
                 str(recorded_at) if recorded_at else None, key,
-                form.get("confirmSeparate") == "true")
+                form.get("confirmSeparate") == "true", file.filename)
         return Accepted(callId=str(record.id), status=record.status)
 
     return app

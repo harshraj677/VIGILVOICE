@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CallReport, ReportFinding, ReportQuote, Severity } from "@/lib/api/types";
-import { lanes, marksOf, pieces, worst, type Mark } from "@/lib/marks";
+import { lanes, marksOf, pieces, quoteEnd, worst, type Mark } from "@/lib/marks";
 
 const mark = (start: number, end: number, severity: Severity = "high", findingId = "f"): Mark => ({ start, end, severity, findingId, category: "threat", ms: 0 });
 const quote = (q: Partial<ReportQuote>): ReportQuote => ({ segment_id: "1", evidence_text: "x", language: "en", translated_evidence: null, translation_uncertain: false, speaker_id: null, start_time: 2, end_time: 3, timing: "word", mark: { start: 0, end: 1 }, ...q });
@@ -47,5 +47,18 @@ describe("a report on the page", () => {
     const r = report([finding({ evidence: [quote({ start_time: 8, end_time: 9 }), quote({ start_time: 2, end_time: 4 })] })], [{ category: "threat", findings: 1, highest_severity: "high" }]);
     expect(lanes(r, 10_000)).toMatchObject([{ category: "threat", spots: [{ left: 20, width: 20, ms: 2000 }, { left: 80, width: 10 }] }]);
     expect(lanes(r, 5_000)[0]!.spots[1]).toMatchObject({ left: 100, width: 0 }); // never outside the track
+  });
+});
+
+describe("where a search and a quote end", () => {
+  it("marks what the server found, in any script", () => {
+    const text = "😀 ರವಿಗೆ ಹೇಳು";
+    const cut = pieces(text, [], "", [{ start: 3, end: 8 }]);
+    expect(cut.filter((p) => p.found).map((p) => p.text)).toEqual(["ರವಿಗೆ"]);
+    expect(cut.map((p) => p.text).join("")).toBe(text);
+  });
+  it("stops the sound at the end of a quote only when that time is known", () => {
+    expect(quoteEnd({ end_time: 4.2, timing: "word" })).toBe(4200);
+    expect(quoteEnd({ end_time: 4.2, timing: "estimated" })).toBeUndefined();
   });
 });

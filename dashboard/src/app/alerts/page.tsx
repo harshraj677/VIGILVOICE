@@ -92,6 +92,7 @@ export default function Alerts() {
                   <span className="mt-1.5 block font-medium">{categoryLabel(a.category)}</span>
                   {a.preview?.words.map((w, i) => <QuoteWords key={i} className="mt-1 text-sm" at={timeSpan(w)} quote={w.quote} translation={w.translation} unsure={w.translationUnsure} language={w.language} />)}
                   {a.preview && <span className="mt-1 line-clamp-2 text-sm text-muted-foreground">Why: {a.preview.explanation}</span>}
+                  {a.preview?.notFoundAgain && <span className="mt-1 block text-sm text-gold-ink">Not found again by the newest analysis</span>}
                   <span className="mt-1 block text-sm text-muted-foreground">{a.source === "help_button" ? "Help button, live call" : `Call ${shortId(a.callId)} at ${a.preview?.timing === "estimated" ? "about " : ""}${position(a.preview?.startMs ?? a.startMs)}`}{a.preview && a.preview.quotes > 1 && `, ${a.preview.quotes} quotes`}. {a.assignedTo ? nameOf(a.assignedTo) : "Nobody has it yet"}</span>
                 </Link>
               ))}

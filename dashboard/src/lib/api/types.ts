@@ -37,7 +37,7 @@ export interface QuotedWords {
 }
 /** The first quote, and every quote of the finding in `words`. */
 export interface AlertPreview extends QuotedWords {
-  quotes: number; words: QuotedWords[]; target: string | null; explanation: string; severityReason: string;
+  quotes: number; words: QuotedWords[]; target: string | null; explanation: string; severityReason: string; notFoundAgain?: boolean;
 }
 export interface Finding {
   detectionId: string; callId: string; category: AlertCategory; severity: Severity;
@@ -124,7 +124,7 @@ export interface ReportLine { segment_id: string; speaker_id: string | null; sta
 export interface ReportFinding {
   finding_id: string; alert_id: string | null; review_status: string; assigned_officer: string | null;
   verdict: "not_verified" | "officer_confirmed" | "officer_unclear" | "officer_false_alarm";
-  threat_category: AlertCategory; risk_severity: Severity; severity_reason: string;
+  not_found_again?: boolean; also_flagged_as?: AlertCategory[]; threat_category: AlertCategory; risk_severity: Severity; severity_reason: string;
   explicitness: "explicit" | "implied" | "unclear" | null; specificity: "none" | "some" | "high"; immediacy: "none" | "days" | "now"; certainty: "low" | "medium" | "high";
   mentioned_target: string | null; time_reference: string | null;
   evidence: ReportQuote[]; context_before: ReportLine[]; context_after: ReportLine[];
@@ -160,14 +160,15 @@ export interface Summary {
   incidents: Tally; /** null for a role that sees totals only */ activity: Act[] | null;
 }
 export interface StoredCall {
-  callId: string; source: "live" | "upload"; status: string; monitored: boolean; startedAt: string; endedAt: string | null;
+  callId: string; /** As it was uploaded. Recordings from before it was kept have none. */ fileName?: string | null; source: "live" | "upload"; status: string; monitored: boolean; startedAt: string; endedAt: string | null;
   failure: string | null; failedAt: string | null; authorityRef: string | null; hasAudio: boolean;
   transcript: { status: string; version: number; languages: string[]; durationMs: number | null; gaps: number; completedAt: string | null } | null;
   durationMs: number | null; alerts: number; pendingAlerts: number;
 }
 export interface StoredCallDetail extends StoredCall { noticePlayedAt: string | null; timing: "provider" | "estimated" | null }
 export interface Hit {
-  callId: string; source: "live" | "upload"; startedAt: string; segmentId: string; startMs: number;
+  callId: string; fileName?: string | null; /** Whether the letters themselves were found, or a name that sounds like them. */ match?: "letters" | "sound"; marks?: { start: number; end: number }[];
+  source: "live" | "upload"; startedAt: string; segmentId: string; startMs: number;
   timing: "provider" | "estimated"; channel: string | null; speaker: string | null; language: string | null; text: string;
 }
 export type GroupBy = "day" | "week" | "month";

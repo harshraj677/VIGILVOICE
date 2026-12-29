@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import BinaryIO, Literal
 from uuid import UUID, uuid4
 
+from . import file_names
 from .auth import Officer
 from .errors import (KEY_REUSED, NO_AUTHORITY, NO_DECLARATION, NO_KEY, NOT_AUDIO, SAME_AUDIO,
                      ApiError)
@@ -86,7 +87,7 @@ class UploadService:
 
     async def accept(self, officer: Officer, file: BinaryIO, authority_ref: str,
                      not_legal_call: str, recorded_at: str | None, upload_key: UUID,
-                     confirm_separate: bool) -> CallRecord:
+                     confirm_separate: bool, file_name: str | None = None) -> CallRecord:
         authority = check_declarations(authority_ref, not_legal_call)
         started_at = parse_recorded_at(recorded_at, datetime.now(UTC))
         try:
@@ -117,6 +118,7 @@ class UploadService:
             await self._discard_if_unrecorded(officer.prison_id, call_id, key)
             raise ApiError(503, SAVE_FAILED) from None
         if used is None:
+            await asyncio.to_thread(file_names.save, self.store, call_id, file_name)
             await self.enqueue(record, officer)
             return record
         return await self._again(officer, used, record)

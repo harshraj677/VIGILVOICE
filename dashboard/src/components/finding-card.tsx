@@ -9,6 +9,7 @@ import { alerts } from "@/lib/api/endpoints";
 import type { Alert, ReportFinding, ReportLine, ReportQuote, Severity, Timing } from "@/lib/api/types";
 import { categoryLabel, languageLabel, position, speakerLabel, words } from "@/lib/format";
 import { useLive } from "@/lib/live";
+import { quoteEnd } from "@/lib/marks";
 import { useAction } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
 
@@ -33,6 +34,8 @@ export function QuoteWords({ quote, translation, unsure, language, at, className
   );
 }
 
+export const NotAgain = () => <p className="rounded-md bg-gold-soft px-3 py-2 text-sm text-gold-ink">Not found again by the newest analysis of the whole call. It stays open until an officer decides.</p>;
+
 function Around({ lines }: { lines: ReportLine[] }) {
   return lines.map((l) => (
     <p key={l.segment_id} className="text-sm text-muted-foreground"><span className="tabular-nums">{position(l.start_time * 1000)}</span> {speakerLabel(l.speaker_id)}: <span lang={l.language ?? undefined}>{l.text}</span></p>
@@ -41,7 +44,7 @@ function Around({ lines }: { lines: ReportLine[] }) {
 
 /** One finding of the report: what was said, where, why it was flagged, how serious, and what else it may mean. */
 export function FindingCard({ finding: f, alert, picked, onPlay, onLine, changed }: {
-  finding: ReportFinding; alert: Alert | null; picked: boolean; onPlay?: (ms: number, findingId: string) => void; onLine: (segmentId: string) => void; changed: () => void;
+  finding: ReportFinding; alert: Alert | null; picked: boolean; onPlay?: (ms: number, findingId: string, endMs?: number) => void; onLine: (segmentId: string) => void; changed: () => void;
 }) {
   const { nameOf } = useLive();
   const [read, setRead] = useState(false);
@@ -56,18 +59,20 @@ export function FindingCard({ finding: f, alert, picked, onPlay, onLine, changed
         <span className="ml-auto flex flex-wrap items-center gap-2"><SourceTag kind={done ? "officer" : "machine"} /><StatusTag status={f.review_status} /></span>
       </header>
       <div className="space-y-4 p-4">
+        {f.not_found_again && <NotAgain />}
+        {Boolean(f.also_flagged_as?.length) && <p className="text-sm text-muted-foreground">The same words were also flagged as: {f.also_flagged_as!.map(categoryLabel).join(", ")}. Each has its own alert and decision.</p>}
         <div className="space-y-2">
           <Around lines={f.context_before} />
           {f.evidence.map((q: ReportQuote, i) => (
             <div key={`${q.segment_id}:${i}`} className="flex flex-wrap items-start gap-x-3 gap-y-2 rounded-md bg-muted/60 p-3">
               <div className="min-w-60 flex-1">
                 <p className="text-sm text-muted-foreground"><span className="font-semibold text-foreground tabular-nums">{position(q.start_time * 1000)} to {position(q.end_time * 1000)}</span> ({PRECISION[q.timing]}) {speakerLabel(q.speaker_id)}</p>
-                <p className="mt-1 text-lg leading-snug" lang={q.language ?? undefined}><MarkedLine text={q.evidence_text} marks={[{ start: 0, end: q.evidence_text.length, severity: f.risk_severity, findingId: f.finding_id, category: f.threat_category, ms: q.start_time * 1000 }]} onPlay={onPlay} /></p>
+                <p className="mt-1 text-lg leading-snug" lang={q.language ?? undefined}><MarkedLine text={q.evidence_text} marks={[{ start: 0, end: q.evidence_text.length, severity: f.risk_severity, findingId: f.finding_id, category: f.threat_category, ms: q.start_time * 1000, endMs: quoteEnd(q) }]} onPlay={onPlay} /></p>
                 {q.translated_evidence ? <p className="mt-1">{q.translated_evidence} <span className="text-sm text-muted-foreground">({languageLabel(q.language)}, machine translation{q.translation_uncertain && ", uncertain"})</span></p>
                   : !isEnglish(q.language) && <p className="mt-1 text-sm text-muted-foreground">{languageLabel(q.language)}. There is no translation yet.</p>}
               </div>
               <div className="flex gap-2 print:hidden">
-                {onPlay && <Button size="sm" onClick={() => onPlay(q.start_time * 1000, f.finding_id)}><Play />Play evidence</Button>}
+                {onPlay && <Button size="sm" onClick={() => onPlay(q.start_time * 1000, f.finding_id, quoteEnd(q))}><Play />Play evidence</Button>}
                 <Button size="sm" variant="outline" onClick={() => onLine(q.segment_id)}><FileText />In transcript</Button>
               </div>
             </div>

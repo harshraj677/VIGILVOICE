@@ -31,7 +31,7 @@ from uuid import UUID
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import audit
+from . import audit, file_names
 from .config import Settings
 from .db import make_engine, make_sessions, transaction
 from .models import Officer
@@ -184,6 +184,7 @@ async def delete_audio(cfg: Settings, prison_id: str, proposed_by: str, approved
                 await audit.append(s, "operator", "retention_delete_approved", about,
                                    {**who, "sha256": row.audio_sha256})
             await asyncio.to_thread(store.delete, key)  # its own key is in the file's header
+            await asyncio.to_thread(store.delete, file_names.key_of(call_id))
             async with transaction(sessions) as s:
                 await audit.append(s, "operator", "retention_audio_deleted", about, who)
             done.append(call_id)

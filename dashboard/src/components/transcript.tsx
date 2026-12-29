@@ -9,7 +9,7 @@ import { ApiError } from "@/lib/api/client";
 import type { CallReport, Gap, Line } from "@/lib/api/types";
 import { categoryLabel, languageLabel, plural, position, sideLabel, when, words } from "@/lib/format";
 import { useLiveEvent } from "@/lib/live";
-import { marksOf, worst, type Mark } from "@/lib/marks";
+import { marksOf, pieces, worst, type Mark } from "@/lib/marks";
 import { useLoad } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
 
@@ -17,7 +17,8 @@ export const MachineNote = ({ estimated }: { estimated?: boolean }) => (
   <p className="text-sm text-muted-foreground">Machine transcript. It can mishear words, names and languages; check the audio before relying on it.{estimated && " Times marked ≈ are estimates: the speech service gave none."}</p>
 );
 
-export function Marked({ text, find }: { text: string; find: string }) {
+export function Marked({ text, find, marks }: { text: string; find: string; /** Where the server found the words, or a name that sounds like them. */ marks?: { start: number; end: number }[] }) {
+  if (marks?.length) return pieces(text, [], "", marks).map((p, i) => (p.found ? <mark key={i} className="rounded-xs bg-gold/40">{p.text}</mark> : <span key={i}>{p.text}</span>));
   if (!find) return text;
   const parts: React.ReactNode[] = [];
   const low = text.toLowerCase();
@@ -43,7 +44,7 @@ type Row = { at: number; line: Line } | { at: number; gap: Gap };
 const EDGE = { critical: "shadow-[inset_4px_0_0_var(--risk-critical)]", high: "shadow-[inset_4px_0_0_var(--risk-high)]", medium: "shadow-[inset_4px_0_0_var(--risk-medium)]", low: "shadow-[inset_4px_0_0_var(--risk-low)]" };
 export function Lines({ lines, gaps = [], marks, find = "", onTime, onQuote, approximate }: {
   lines: Line[]; gaps?: Gap[];
-  marks?: Map<string, Mark[]>; find?: string; onTime?: (ms: number) => void; onQuote?: (ms: number, findingId: string) => void; approximate?: boolean;
+  marks?: Map<string, Mark[]>; find?: string; onTime?: (ms: number) => void; onQuote?: (ms: number, findingId: string, endMs?: number) => void; approximate?: boolean;
 }) {
   const rows = useMemo<Row[]>(() => [
     ...lines.map((line) => ({ at: line.startMs, line })), ...gaps.map((gap) => ({ at: gap.startMs, gap })),
@@ -83,7 +84,7 @@ export const PENDING = ["queued", "transcribing", "analysing", "running", "pendi
 
 /** A finished or running transcript of any call, with its search and the quotes of its report. */
 export function TranscriptView({ callId, report, onTime, onQuote, onChanged }: {
-  callId: string; report: CallReport | null; onTime?: (ms: number) => void; onQuote?: (ms: number, findingId: string) => void; /** The call moved on, so its report may have too. */ onChanged?: () => void;
+  callId: string; report: CallReport | null; onTime?: (ms: number) => void; onQuote?: (ms: number, findingId: string, endMs?: number) => void; /** The call moved on, so its report may have too. */ onChanged?: () => void;
 }) {
   const [find, setFind] = useState("");
   const [side, setSide] = useState("");

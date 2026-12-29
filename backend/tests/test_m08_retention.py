@@ -10,7 +10,7 @@ import pytest
 from conftest import Database, query
 from test_dashboard import alert, recording
 
-from vigilvoice import audit
+from vigilvoice import audit, file_names
 from vigilvoice.config import Settings
 from vigilvoice.db import make_engine, make_sessions, transaction
 from vigilvoice.models import AuditLog
@@ -118,6 +118,15 @@ def test_deletion_needs_every_approval(owner: Settings, db: Database,
     with pytest.raises(NotAllowed):
         erase(owner.model_copy(update={**APPROVED, **missing}))
     assert len(files(owner)) == 1
+
+
+def test_the_file_name_goes_with_the_audio(owner: Settings, db: Database) -> None:
+    due, young = UUID(old_call(owner, db)), UUID(old_call(owner, db, at=NEW))
+    store = LocalAudioStore(owner.audio_storage_path)
+    for call in (due, young):
+        file_names.save(store, call, "ravi.wav")
+    assert erase(owner.model_copy(update=APPROVED)) == [due]
+    assert file_names.read(store, [due, young]) == {young: "ravi.wav"}
 
 
 @pytest.mark.parametrize(("by", "ok"), [("ADM-A", "ADM-A"), ("SUP-A", "SUP-A"),

@@ -8,14 +8,15 @@ import { recordings } from "@/lib/api/endpoints";
 import { position } from "@/lib/format";
 import { useLoad } from "@/lib/use-load";
 
-export interface Seek { ms: number; n: number; play: boolean }
+export interface Seek { ms: number; n: number; play: boolean; /** Stop here: the end of the words chosen. */ endMs?: number }
+const AFTER_MS = 600; // PROPOSED: the last word is heard whole, though its time may be a little early
 /** Whether a call can be played, and playing it from a line in the transcript.
  *  `playFrom` is missing when there is no audio, so no line offers it. */
 export function usePlayback(callId: string | null) {
   const [seek, setSeek] = useState<Seek | null>(null); // `n` makes a second click on one line count
   const check = useLoad(callId && `audio:${callId}`, async (signal) => { await recordings.checkAudio(callId!, signal); return true; });
-  const go = useCallback((ms: number, play: boolean) => setSeek((s) => ({ ms, play, n: (s?.n ?? 0) + 1 })), []);
-  const from = useCallback((ms: number) => go(ms, true), [go]);
+  const go = useCallback((ms: number, play: boolean, endMs?: number) => setSeek((s) => ({ ms, play, endMs, n: (s?.n ?? 0) + 1 })), []);
+  const from = useCallback((ms: number, endMs?: number) => go(ms, true, endMs), [go]);
   /** Ready at a position, silent until someone presses Play. */
   const cue = useCallback((ms: number) => go(ms, false), [go]);
   return { check, seek, cue, playFrom: check.data ? from : undefined };
@@ -39,6 +40,7 @@ function missing(error: ApiError, retry: () => void) {
 
 function Player({ src, seek, track }: { src: string; seek?: Seek | null; track?: Track }) {
   const audio = useRef<HTMLAudioElement>(null);
+  const stop = useRef<number | null>(null); // where the chosen words end. Any other use of the controls plays on
   const [playing, setPlaying] = useState(false);
   const [now, setNow] = useState(0);
   const [length, setLength] = useState(0);
@@ -52,24 +54,28 @@ function Player({ src, seek, track }: { src: string; seek?: Seek | null; track?:
   }, []);
   useEffect(() => {
     if (!seek || !audio.current) return;
+    stop.current = seek.play && seek.endMs !== undefined ? (seek.endMs + AFTER_MS) / 1000 : null;
     audio.current.currentTime = Math.max(0, seek.ms / 1000 - 1); // a second of lead-in
     if (seek.play) start();
   }, [seek, start]);
-  const jump = (by: number) => { if (audio.current) audio.current.currentTime = Math.min(length, Math.max(0, audio.current.currentTime + by)); };
+  const jump = (by: number) => { stop.current = null; if (audio.current) audio.current.currentTime = Math.min(length, Math.max(0, audio.current.currentTime + by)); };
   return (
     <div className="space-y-2">
       <audio ref={audio} src={src} preload="metadata" onPlay={() => { setPlaying(true); setError(null); }} onPause={() => setPlaying(false)} onWaiting={() => setWaiting(true)} onPlaying={() => setWaiting(false)} onCanPlay={() => setWaiting(false)}
         onVolumeChange={(e) => { setVolume(e.currentTarget.volume); setMuted(e.currentTarget.muted); }}
-        onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)} onSeeked={(e) => setNow(e.currentTarget.currentTime)}
+        onTimeUpdate={(e) => {
+          setNow(e.currentTarget.currentTime);
+          if (stop.current !== null && e.currentTarget.currentTime >= stop.current) { stop.current = null; e.currentTarget.pause(); }
+        }} onSeeked={(e) => setNow(e.currentTarget.currentTime)}
         onDurationChange={(e) => setLength(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}
         onError={() => setError(new ApiError(0, "The recording stopped loading. Try again."))} />
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="icon-lg" onClick={() => (playing ? audio.current?.pause() : start())} aria-label={playing ? "Pause" : "Play"}>{playing ? <Pause /> : <Play />}</Button>
+        <Button size="icon-lg" onClick={() => { stop.current = null; if (playing) audio.current?.pause(); else start(); }} aria-label={playing ? "Pause" : "Play"}>{playing ? <Pause /> : <Play />}</Button>
         <Button variant="outline" size="icon" onClick={() => jump(-5)} aria-label="Back 5 seconds"><RotateCcw /></Button>
         <Button variant="outline" size="icon" onClick={() => jump(5)} aria-label="Forward 5 seconds"><RotateCw /></Button>
         <span className="text-sm tabular-nums">{position(now * 1000)} / {position(length * 1000)}</span>
         <input type="range" aria-label="Position in the recording" aria-valuetext={`${position(now * 1000)} of ${position(length * 1000)}`} className="h-2 min-w-40 flex-1 accent-(--primary)" min={0} max={length || 1} step={0.1} value={Math.min(now, length || 1)}
-          onChange={(e) => { const at = Number(e.target.value); setNow(at); if (audio.current) audio.current.currentTime = at; }} />
+          onChange={(e) => { const at = Number(e.target.value); stop.current = null; setNow(at); if (audio.current) audio.current.currentTime = at; }} />
         <Select hideLabel label="Speed" value={rate} onChange={(v) => { setRate(v); if (audio.current) audio.current.playbackRate = Number(v); }} options={[["0.75", "0.75×"], ["1", "1×"], ["1.25", "1.25×"], ["1.5", "1.5×"], ["2", "2×"]]} />
         <span className="flex items-center gap-1">
           <Button variant="ghost" size="icon" aria-pressed={muted} aria-label={muted ? "Unmute" : "Mute"} onClick={() => { if (audio.current) audio.current.muted = !muted; }}>{muted || !volume ? <VolumeX /> : <Volume2 />}</Button>

@@ -33,7 +33,7 @@ export function CallView({ callId }: { callId: string }) {
     setPicked(findingId);
     document.getElementById(`finding-${findingId}`)?.scrollIntoView({ block: "start", behavior: "smooth" });
   };
-  const pick = (ms: number, findingId: string) => { play?.(ms); show(findingId); };
+  const pick = (ms: number, findingId: string, endMs?: number) => { play?.(ms, endMs); show(findingId); };
   const toLine = (segmentId: string) => page.current?.querySelector(`[data-line="${segmentId}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
   // From an alert: the finding is on screen and the sound is ready at its words, but silent.
   const arrive = useEffectEvent(() => {
@@ -55,7 +55,7 @@ export function CallView({ callId }: { callId: string }) {
       {r && r.findings.length > 0 && (
         <section aria-labelledby="findings" className="space-y-3">
           <h2 id="findings" className="text-lg font-semibold">Evidence <span className="font-normal text-muted-foreground">({plural(r.findings.length, "finding")}, most severe first)</span></h2>
-          {r.findings.map((f) => <FindingCard key={f.finding_id} finding={f} alert={own.data?.alerts.find((a) => a.alertId === f.alert_id) ?? null} picked={picked === f.finding_id} onPlay={play ? (ms, id) => { play(ms); setPicked(id); } : undefined} onLine={toLine} changed={refresh} />)}
+          {r.findings.map((f) => <FindingCard key={f.finding_id} finding={f} alert={own.data?.alerts.find((a) => a.alertId === f.alert_id) ?? null} picked={picked === f.finding_id} onPlay={play ? (ms, id, endMs) => { play(ms, endMs); setPicked(id); } : undefined} onLine={toLine} changed={refresh} />)}
         </section>
       )}
       {others.length > 0 && <Panel title="Other alerts from this call" flush><AlertTable alerts={others} compact /></Panel>}

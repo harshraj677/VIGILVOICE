@@ -9,7 +9,7 @@ const ICON = { critical: OctagonAlert, high: AlertTriangle, medium: CircleAlert,
 
 /** When each quote was said: one lane for each category. Selecting a mark plays the call from there. */
 export function EvidenceTimeline({ report, now, length, onPick }: {
-  report: CallReport; now: number | null; length: number | null; onPick: (ms: number, findingId: string) => void;
+  report: CallReport; now: number | null; length: number | null; onPick: (ms: number, findingId: string, endMs?: number) => void;
 }) {
   const total = length ?? (report.duration ?? 0) * 1000;
   const rows = lanes(report, total).filter((r) => r.spots.length);
@@ -25,7 +25,7 @@ export function EvidenceTimeline({ report, now, length, onPick }: {
               <span aria-hidden className="absolute inset-x-0 top-1/2 h-px bg-border" />
               {now !== null && <span aria-hidden className="absolute inset-y-0 w-0.5 bg-primary" style={{ left: `${Math.min(100, (now / total) * 100)}%` }} />}
               {row.spots.map((s, i) => (
-                <button key={i} type="button" onClick={() => onPick(s.ms, s.findingId)} title={`${severityLabel(s.severity)} at ${position(s.ms)}: “${s.quote}”${s.translation ? ` (${s.translation})` : ""}`}
+                <button key={i} type="button" onClick={() => onPick(s.ms, s.findingId, s.endMs)} title={`${severityLabel(s.severity)} at ${position(s.ms)}: “${s.quote}”${s.translation ? ` (${s.translation})` : ""}`}
                   aria-label={`${severityLabel(s.severity)}, ${categoryShort(row.category)}, at ${position(s.ms)}: ${s.quote}`}
                   className="group absolute inset-y-0 min-w-6" style={{ left: `min(${s.left}%, calc(100% - 1.5rem))`, width: `${s.width}%` }}>
                   <span className={cn("absolute inset-x-0 top-1/2 h-3 -translate-y-1/2 rounded-sm ring-2 ring-card group-hover:h-4", FILL[s.severity])} />

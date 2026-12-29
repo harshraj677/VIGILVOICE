@@ -8,7 +8,7 @@ const INK: Record<Severity, string> = {
   medium: "bg-risk-medium/25 decoration-risk-medium", low: "bg-risk-low/20 decoration-risk-low",
 };
 /** A line of the transcript with the AI's exact quotes marked. A quote plays from its own words. */
-export function MarkedLine({ text, marks = [], find = "", onPlay }: { text: string; marks?: Mark[]; find?: string; onPlay?: (ms: number, findingId: string) => void }) {
+export function MarkedLine({ text, marks = [], find = "", onPlay }: { text: string; marks?: Mark[]; find?: string; onPlay?: (ms: number, findingId: string, endMs?: number) => void }) {
   return (
     <>
       {pieces(text, marks, find).map((p, i) => {
@@ -19,8 +19,8 @@ export function MarkedLine({ text, marks = [], find = "", onPlay }: { text: stri
         const style = cn("rounded-xs px-0.5 font-medium underline decoration-2 underline-offset-4 box-decoration-clone", INK[mark.severity]);
         return onPlay
           // Not a <button>: browsers lay one out as a block, which breaks a sentence that wraps.
-          ? <span key={i} role="button" tabIndex={0} title={`${about}. Select to hear it.`} className={cn(style, "cursor-pointer hover:brightness-95")} onClick={() => onPlay(mark.ms, mark.findingId)}
-              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPlay(mark.ms, mark.findingId); } }}>{inner}<span className="sr-only"> (AI finding, {about}. Play)</span></span>
+          ? <span key={i} role="button" tabIndex={0} title={`${about}. Select to hear it.`} className={cn(style, "cursor-pointer hover:brightness-95")} onClick={() => onPlay(mark.ms, mark.findingId, mark.endMs)}
+              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPlay(mark.ms, mark.findingId, mark.endMs); } }}>{inner}<span className="sr-only"> (AI finding, {about}. Play)</span></span>
           : <mark key={i} title={about} className={cn(style, "text-inherit")}>{inner}<span className="sr-only"> (AI finding, {about})</span></mark>;
       })}
     </>

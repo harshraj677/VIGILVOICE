@@ -16,6 +16,9 @@ from dataclasses import dataclass
 
 from .detection import locate, norm
 
+EXTRA_WORDS = 4  # this many words that nobody has judged are a statement of their own ...
+JUDGED_SHARE = 0.5  # ... unless at least this share of the quote was judged. PROPOSED
+
 # They name nobody, so they never show that two findings mean different people.
 PRONOUNS = frozenset(norm("""
     i me my mine we us our you your yours he him his she her hers they them their theirs it its
@@ -110,3 +113,24 @@ def same_statement(new: Statement, old: Statement, near_ms: int, one_reply: bool
         n.words == o.words and n.channel == o.channel
         and n.start_ms <= o.end_ms + near_ms and n.end_ms >= o.start_ms - near_ms
         for o in old.quotes) for n in new.quotes)
+
+
+def already_judged(new: Statement, judged: Sequence[Statement]) -> bool:
+    """Every quote is made of words that an officer has decided on, for the same target. A
+    quote that goes on for a statement's length beyond them says something new."""
+    fit = [q for j in judged if not different_targets(new.target, j.target) for q in j.quotes]
+
+    def covered(q: Said) -> bool:
+        if q.span is None:
+            return False
+        known = [(max(q.span[0], j.span[0]), min(q.span[1], j.span[1])) for j in fit
+                 if j.span is not None and shares_words(q, j)]
+        if not known:
+            return False
+        letters = q.span[1] - q.span[0]
+        seen = {i for a, b in known for i in range(a, b)}
+        share = len(seen) / letters
+        extra = round((1 - share) * len(q.words.split()))
+        return share >= JUDGED_SHARE or extra < EXTRA_WORDS
+
+    return bool(new.quotes) and all(covered(q) for q in new.quotes)

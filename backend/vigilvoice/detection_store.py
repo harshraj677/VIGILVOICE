@@ -26,7 +26,8 @@ from .detection import (SEVERITIES, Analysis, Checked, Classifier, Gap, Line, Pr
 from .models import (Alert, Call, Detection, DetectionEvidence, DetectionJob, LiveEvent, Transcript,
                      TranscriptSegment)
 from .records import lock
-from .same_threat import Said, Statement, different_targets, overlap, said, same_statement
+from .same_threat import (Said, Statement, already_judged, different_targets, overlap, said,
+                          same_statement)
 
 ACTOR = "system:detection-worker"
 LOCK = 8  # with the call ID: one writer of a call's findings at a time
@@ -325,7 +326,7 @@ class WorkerDetections:
         about = Statement(f.target, tuple(
             said(p.line.segment_id, p.line.channel, p.quote, p.line.text, p.start_ms, p.end_ms)
             for p in f.proofs))
-        if await self._judged(s, job, f):
+        if await self._judged(s, job, f, about):
             return 0
         near = int(self.cfg.detection_merge_s * 1000)
         held = [(d, old) for d, old in await self._held(s, job, f.category, closed=False)
@@ -388,21 +389,19 @@ class WorkerDetections:
         await s.flush()
         return 0
 
-    async def _judged(self, s: AsyncSession, job: DetectionJob, f: Checked) -> bool:
-        """An officer has already decided on these very words, so nothing new is raised.
-        A finding that also quotes other words is new. A recording may be one long line,
-        so the time within the line counts too."""
-        seen = (await s.execute(
-            select(DetectionEvidence.segment_id, DetectionEvidence.start_ms,
-                   DetectionEvidence.end_ms)
-            .join(Detection, Detection.id == DetectionEvidence.detection_id)
-            .where(Detection.call_id == job.call_id, Detection.category == f.category,
-                   DetectionEvidence.segment_id.in_({p.line.segment_id for p in f.proofs}),
-                   or_(Detection.status == "reviewed",
-                       exists().where(Alert.detection_id == Detection.id,
-                                      Alert.status.in_(CLOSED)))))).all()
-        return all(any(line == p.line.segment_id and start < p.end_ms and end > p.start_ms
-                       for line, start, end in seen) for p in f.proofs)
+    async def _judged(self, s: AsyncSession, job: DetectionJob, f: Checked,
+                      about: Statement) -> bool:
+        """An officer has already decided on these very words about the same target, so
+        nothing new is raised. Other words of the same line, or another target, are new. The
+        audit log says what was not raised, so that nothing is held back in silence."""
+        decided = await self._held(s, job, f.category, closed=True)
+        if not already_judged(about, [old for _, old in decided]):
+            return False
+        lines = {q.segment_id for q in about.quotes}
+        await audit.append(s, ACTOR, "detection_not_raised_again", f"call:{job.call_id}", {
+            "jobId": job.id, "category": f.category, "decided": sorted(
+                str(d.id) for d, old in decided if lines & {q.segment_id for q in old.quotes})})
+        return True
 
     async def _evidence(self, s: AsyncSession, job: DetectionJob, found: Detection,
                         proofs: Sequence[Proof]) -> int:
@@ -548,3 +547,24 @@ class ApiDetections:
                                {"callId": str(found.call_id), "outcome": outcome,
                                 "category": found.category, "severity": found.severity})
             return "ok", found
+
+
+async def not_found_again(s: AsyncSession, found: Sequence[Detection]) -> set[uuid.UUID]:
+    """Open findings that the newest finished analysis of the whole call did not make again.
+    They stay open: only an officer closes a finding, and the analysis can miss things."""
+    waiting = [d for d in found if d.status == "pending_review"]
+    if not waiting:
+        return set()
+    runs: dict[uuid.UUID, dict[int, list[DetectionJob]]] = {}
+    for j in await s.scalars(select(DetectionJob).where(
+            DetectionJob.transcript_id.in_({d.transcript_id for d in waiting}),
+            DetectionJob.kind == FULL)):
+        runs.setdefault(j.transcript_id, {}).setdefault(j.run, []).append(j)
+    gone = set()
+    for d in waiting:
+        if of := runs.get(d.transcript_id):
+            newest = of[max(of)]
+            if all(j.status == "done" for j in newest) and d.last_job_id not in {
+                    j.id for j in newest}:
+                gone.add(d.id)
+    return gone

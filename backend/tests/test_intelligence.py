@@ -19,8 +19,9 @@ from test_detection_flow import (KN_COERCION, OTHER_PRISON, SUP, THREAT, Scripte
                                  call_with, detections, jobs, quoting, run)
 from test_live import CATALOG
 from vigilvoice.config import Settings
-from vigilvoice.detection import (FullOutput, Line, ProviderFailure, Reply, Window, asked, assess,
-                                  check, inline, locate, place, spoken)
+from vigilvoice.detection import (LONGEST_WORD_MS, FullOutput, Line, ProviderFailure, Reply,
+                                  Window, asked, assess, check, inline, language_of, locate,
+                                  place, spoken)
 
 SAID = "my friends will break his legs"
 LONG = f"Listen to me. Tell Ravi that {SAID}. They know where he lives."
@@ -73,10 +74,36 @@ def test_word_times_are_used_only_when_they_can_be_trusted() -> None:
     assert (start, end, timing) == (6 * 500, 11 * 500 + 450, "word")  # the 7th to the 12th word
     whole = (good.start_ms, good.end_ms, "provider")
     assert spoken(one_line(LONG, times=False), span) == whole
-    for bad in (good.words[:-1],  # a word is missing
-                (*good.words[:3], ("Tell", 90_000, 90_100), *good.words[4:]),  # outside the line
-                (*good.words[:3], ("Tell", 100, 200), *good.words[4:])):  # runs backwards
-        assert spoken(Line(1, "unknown", 0, good.end_ms, LONG, "en", words=bad), span) == whole
+
+    def with_words(words_: Any) -> Any:
+        return spoken(Line(1, "unknown", 0, good.end_ms, LONG, "en", words=words_), span)
+
+    w = good.words
+    for bad in (w[:-1],  # a word is missing
+                (*w[:7], (w[7][0], 90_000, 90_100), *w[8:]),  # a quoted word outside the line
+                (*w[:7], (w[7][0], 100, 200), *w[8:]),  # the quote runs backwards
+                (*w[:5], (w[5][0], 5000, 5100), *w[6:])):  # the word before it comes after it
+        assert with_words(bad) == whole
+    # A wrong time far from the quote says nothing about the quote.
+    assert with_words((*w[:1], (w[1][0], 90_000, 90_100), *w[2:])) == (start, end, "word")
+
+
+def test_the_end_of_a_quote_is_the_end_of_its_last_word() -> None:
+    text = "I will hurt him. Tomorrow."
+    said = (("I", 0, 200), ("will", 200, 400), ("hurt", 400, 700), ("him.", 700, 9000),
+            ("Tomorrow.", 9000, 9500))  # a long silence, counted to the last word
+    for given in (said, tuple((w.strip("."), a, b) for w, a, b in said)):  # or without signs
+        one = Line(1, "unknown", 0, 9500, text, "en", words=given)
+        assert spoken(one, (2, 15)) == (200, 700 + LONGEST_WORD_MS, "word")
+        assert spoken(one, (17, 25)) == (9000, 9500, "word")
+
+
+def test_the_language_of_a_quote_follows_its_letters() -> None:
+    assert language_of("सुरेश को मार देंगे", "en") == "hi"
+    assert language_of("ಕೈ ಮುರಿಯುತ್ತೇನೆ", "hi-IN") == "kn"
+    assert language_of("ಕೈ ಮುರಿಯುತ್ತೇನೆ", "kn-IN") == "kn-IN"
+    assert language_of("धमकी", "mr") == "mr"  # the letters are those of Marathi too
+    assert language_of("usko maar denge", "hi") == "hi" and language_of("100", None) is None
 
 
 # What the model may and may not say
@@ -375,6 +402,84 @@ def test_what_an_officer_has_judged_is_not_raised_again(cfg: Settings, db: Datab
     assert again(client, call).status_code == 202
     run(cfg, Scripted(quoting("the phone inside the rice", "prohibited_activity")))
     assert sorted(d[0] for d in detections(db)) == ["prohibited_activity", "threat"]
+
+
+def about(*said: tuple[str, str], category: str = "threat", specificity: str = "some"
+          ) -> Callable[[Window], str]:
+    """A finding for each (target, quote) that a line says."""
+    def answer(w: Window) -> str:
+        return json.dumps({"findings": [
+            finding((f"s{x.segment_id}", quote), category=category, target=target,
+                    specificity=specificity)
+            for target, quote in said for x in w.lines if quote in x.text], "summary": "Talk."})
+    return answer
+
+
+BOTH = ("I will break Ravi's legs, and tell Suresh that he will not wake up tomorrow.")
+ONE = ("Ravi", "I will break Ravi's legs")
+TWO = ("Suresh", "he will not wake up tomorrow")
+
+
+def test_a_new_threat_in_a_line_that_was_judged_is_raised(cfg: Settings, db: Database,
+                                                          client: TestClient) -> None:
+    """The line has no word times, so both threats have the time of the whole line. Before,
+    the decision on the first one kept the second one from ever being raised."""
+    call, _ = call_with(db, [("unknown", BOTH, "en")])
+    run(cfg, Scripted(about(ONE)))
+    decide(client, report(client, call).json()["findings"][0]["alert_id"])
+    assert again(client, call).status_code == 202
+    run(cfg, Scripted(about(ONE, TWO)))
+    r = report(client, call).json()
+    assert {(f["mentioned_target"], f["verdict"]) for f in r["findings"]} == {
+        ("Ravi", "officer_false_alarm"), ("Suresh", "not_verified")}
+    assert query(db.owner, "SELECT count(*) FROM alerts") == [(2,)]
+    # The one that was held back is in the audit log, and the decision is as it was.
+    [(detail,)] = query(db.owner, "SELECT detail FROM audit_log "
+                        "WHERE action='detection_not_raised_again'")
+    assert detail["category"] == "threat" and len(detail["decided"]) == 1
+    assert query(db.owner, "SELECT closure_reason FROM alerts WHERE status='dismissed'") == [
+        ("Advice about his case.",)]
+
+
+def test_a_finding_that_is_not_made_again_stays_open_and_says_so(
+        cfg: Settings, db: Database, client: TestClient) -> None:
+    call, _ = call_with(db, [("inmate", ONE[1], "en"),
+                               ("inmate", f"Tell Suresh {TWO[1]}.", "en")])
+    run(cfg, Scripted(about(ONE, TWO)))
+    assert not any(f["not_found_again"] for f in report(client, call).json()["findings"])
+    history = query(db.owner, "SELECT * FROM alert_history ORDER BY id")
+    assert again(client, call).status_code == 202
+    assert not any(f["not_found_again"] for f in report(client, call).json()["findings"])
+    run(cfg, Scripted(about(ONE)))
+    found = {f["mentioned_target"]: f for f in report(client, call).json()["findings"]}
+    assert found["Ravi"]["not_found_again"] is False
+    gone = found["Suresh"]
+    assert gone["not_found_again"] and gone["verdict"] == "not_verified"
+    assert gone["review_status"] == "open" and "stays open" in gone["uncertainty_notes"][0]
+    listed = {a["preview"]["target"]: a["preview"]["notFoundAgain"] for a in
+              client.get("/v1/alerts?quotes=true", headers=DEV).json()["alerts"]}
+    assert listed == {"Ravi": False, "Suresh": True}
+    assert query(db.owner, "SELECT * FROM alert_history ORDER BY id") == history
+    decide(client, gone["alert_id"])  # then it is no longer in question
+    found = {f["mentioned_target"]: f for f in report(client, call).json()["findings"]}
+    assert not found["Suresh"]["not_found_again"]
+
+
+def test_the_same_words_in_two_categories_name_each_other(cfg: Settings, db: Database,
+                                                          client: TestClient) -> None:
+    call, _ = call_with(db, THREAT)
+
+    def answer(w: Window) -> str:
+        said = f"s{w.lines[1].segment_id}"
+        return json.dumps({"findings": [
+            finding((said, "I will break his legs"), category="threat"),
+            finding((said, "break his legs when I get out"), category="planned_violence")]})
+
+    run(cfg, Scripted(answer))
+    found = report(client, call).json()["findings"]
+    assert {(f["threat_category"], *f["also_flagged_as"]) for f in found} == {
+        ("threat", "planned_violence"), ("planned_violence", "threat")}
+    assert query(db.owner, "SELECT count(*) FROM alerts") == [(2,)]  # neither is hidden
 
 
 def test_a_failed_analysis_can_be_asked_for_again_and_finishes_the_call(

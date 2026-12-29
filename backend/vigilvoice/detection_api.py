@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from .auth import Officer, require_reader
-from .detection import CATEGORIES, SEVERITIES, assess, place
+from .detection import CATEGORIES, SEVERITIES, assess, language_of, place
 from .detection_store import ApiDetections, line_of
 from .errors import ApiError
 from .models import Call, Detection, DetectionEvidence, DetectionJob, TranscriptSegment
@@ -90,7 +90,8 @@ def placed(e: DetectionEvidence, around: Sequence[TranscriptSegment]) -> dict[st
     if found is None:
         return {**evidence(e), "mark": None}
     return {**evidence(e), "startMs": found.start_ms, "endMs": found.end_ms,
-            "timing": found.timing, "mark": {"start": found.start, "end": found.end}}
+            "timing": found.timing, "language": language_of(found.text, e.lang),
+            "mark": {"start": found.start, "end": found.end}}
 
 
 def line(s: TranscriptSegment) -> dict[str, Any]:

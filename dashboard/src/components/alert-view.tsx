@@ -47,7 +47,7 @@ export function AlertView({ alertId, onChanged }: { alertId: string; onChanged: 
   // The exact words, by line. The first of them is where Play begins.
   const marks = new Map<string, Mark[]>();
   for (const q of evidence?.evidence ?? []) {
-    if (q.mark) marks.set(q.segmentId, [...(marks.get(q.segmentId) ?? []), { ...q.mark, severity: a.severity, findingId: a.detectionId!, category: a.category, ms: q.startMs }]);
+    if (q.mark) marks.set(q.segmentId, [...(marks.get(q.segmentId) ?? []), { ...q.mark, severity: a.severity, findingId: a.detectionId!, category: a.category, ms: q.startMs, endMs: q.timing === "estimated" ? undefined : q.endMs }]);
   }
   const translated = evidence?.evidence.filter((q) => q.translation) ?? [];
 
@@ -92,7 +92,7 @@ export function AlertView({ alertId, onChanged }: { alertId: string; onChanged: 
 
       {a.detectionId && (
         <Panel title="Evidence" note="The exact words from the machine transcript, with the lines around them. Opening it is recorded." flush
-          actions={evidence && <span className="flex gap-2">{playback.playFrom && evidence.evidence[0] && <Button size="sm" onClick={() => playback.playFrom!(evidence.evidence[0]!.startMs)}><Play />Play evidence</Button>}<Button size="sm" variant="outline" disabled={reading.busy} onClick={readEvidence}>Read again</Button></span>}>
+          actions={evidence && <span className="flex gap-2">{playback.playFrom && evidence.evidence[0] && <Button size="sm" onClick={() => { const q = evidence.evidence[0]!; playback.playFrom!(q.startMs, q.timing === "estimated" ? undefined : q.endMs); }}><Play />Play evidence</Button>}<Button size="sm" variant="outline" disabled={reading.busy} onClick={readEvidence}>Read again</Button></span>}>
           {reading.error && <div className="p-4"><ErrorNote error={reading.error} retry={readEvidence} /></div>}
           {stale && evidence && <p role="status" className="bg-gold-soft px-4 py-2 text-sm text-gold-ink">This finding has grown since you opened it. Read the evidence again.</p>}
           {evidence ? (
@@ -101,7 +101,7 @@ export function AlertView({ alertId, onChanged }: { alertId: string; onChanged: 
                 <li key={l.segmentId} className={cn("grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 px-4 py-2 sm:grid-cols-[4.5rem_8rem_minmax(0,1fr)]", l.quoted && "bg-gold-soft shadow-[inset_4px_0_0_var(--gold)]")}>
                   <LineTime ms={l.startMs} approximate={l.timing === "estimated"} onTime={playback.playFrom} />
                   <span className="text-sm font-semibold">{sideLabel(l.channel)}</span>
-                  <p lang={l.language ?? undefined} className={cn("break-words max-sm:col-start-2", l.quoted && !marks.has(l.segmentId) && "font-medium")}><MarkedLine text={l.text} marks={marks.get(l.segmentId)} onPlay={playback.playFrom} />{l.quoted && <span className="sr-only"> (quoted by the AI)</span>}</p>
+                  <p lang={l.language ?? undefined} className={cn("break-words max-sm:col-start-2", l.quoted && !marks.has(l.segmentId) && "font-medium")}><MarkedLine text={l.text} marks={marks.get(l.segmentId)} onPlay={playback.playFrom && ((ms, _, endMs) => playback.playFrom!(ms, endMs))} />{l.quoted && <span className="sr-only"> (quoted by the AI)</span>}</p>
                 </li>
               ))}
               {evidence.context.some((l) => l.timing === "estimated") && <li className="px-4 pt-2 text-sm text-muted-foreground">≈ marks an estimated time.</li>}

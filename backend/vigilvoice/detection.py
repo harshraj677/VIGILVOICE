@@ -306,6 +306,9 @@ class Classifier(Protocol):
     async def classify(self, window: Window) -> Reply: ...
 
 
+LONGEST_WORD_MS = 2000  # PROPOSED: a longer one has a pause in it
+
+
 def norm(s: str) -> str:
     """Letters, digits and vowel signs, case-folded. Python's \\w would drop
     Kannada and Hindi vowel signs and make different words look alike."""
@@ -350,23 +353,40 @@ def quoted(quote: str, line: str) -> bool:
 
 
 def spoken(line: Line, span: tuple[int, int]) -> tuple[int, int, str]:
-    """When these characters of the line were said. Word times are used only if the words
-    give exactly this line and their times run forward inside it; if not, the line's own
-    time and timing are kept, which the dashboard shows as such."""
+    """When these characters of the line were said. Word times are used only if the words are
+    those of the line, and the times of the quoted words run forward inside it, in order with
+    the words beside them. If not, the line's own time and timing are kept, which the
+    dashboard shows as such. A wrong time elsewhere in the line does not matter."""
     whole = (line.start_ms, line.end_ms, line.timing)
-    if not line.words or " ".join(w for w, _, _ in line.words) != line.text:
+    given = [(w, start, end) for text, start, end in line.words for w, _, _ in tokens(text)]
+    have = tokens(line.text)
+    if not given or [w for w, _, _ in given] != [w for w, _, _ in have]:
         return whole
-    last = line.start_ms
-    for _, start, end in line.words:
-        if not last <= start <= end <= line.end_ms:
-            return whole
-        last = start
-    at, hit = 0, []
-    for word, start, end in line.words:
-        if at < span[1] and at + len(word) > span[0]:
-            hit.append((start, end))
-        at += len(word) + 1
-    return (hit[0][0], max(e for _, e in hit), "word") if hit else whole
+    hit = [i for i, (_, a, b) in enumerate(have) if a < span[1] and b > span[0]]
+    if not hit:
+        return whole
+    first, last = hit[0], hit[-1]
+    beside = [given[i][1] for i in range(max(0, first - 1), min(len(given), last + 2))]
+    if beside != sorted(beside) or any(
+            not line.start_ms <= start <= end <= line.end_ms
+            for _, start, end in given[first:last + 1]):
+        return whole
+    _, begins, ends = given[last]  # some services count the silence after a word to it
+    return given[first][1], min(ends, begins + LONGEST_WORD_MS), "word"
+
+
+def language_of(quote: str, line_language: str | None) -> str | None:
+    """The language of a quote by its letters, when they contradict that of the line: people
+    change language within a sentence. Latin letters prove nothing, as Hindi and Kannada are
+    often written with them."""
+    kannada = sum("\u0c80" <= c <= "\u0cff" for c in quote)
+    hindi = sum("\u0900" <= c <= "\u097f" for c in quote)
+    if max(kannada, hindi) * 2 <= sum(unicodedata.category(c)[0] in "LM" for c in quote):
+        return line_language
+    spoken_in = (line_language or "")[:2].lower()
+    if kannada > hindi:
+        return line_language if spoken_in == "kn" else "kn"
+    return line_language if spoken_in in ("hi", "mr", "ne", "sa") else "hi"
 
 
 @dataclass(frozen=True)

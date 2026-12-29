@@ -7,7 +7,8 @@ from __future__ import annotations
 import pytest
 
 from vigilvoice.provider import REFUSAL_WAITS_S, Refusals, explain, retry_after, setup_fault
-from vigilvoice.same_threat import Statement, different_targets, said, same_statement
+from vigilvoice.same_threat import (Statement, already_judged, different_targets, said,
+                                    same_statement)
 
 NEAR = 60_000
 LINE = "I will break Ravi's legs, and Suresh will not wake up tomorrow."
@@ -52,6 +53,16 @@ def test_near_in_time_is_not_enough_but_the_same_words_again_are() -> None:
                               NEAR, False)
     assert not same_statement(about(None, "you will pay", "You will pay.", 2, 5000, "outside"),
                               first, NEAR, False)
+
+
+def test_a_decision_covers_its_own_words_and_target_only() -> None:
+    assert already_judged(RAVI, [RAVI]) and already_judged(about("Ravi", "break Ravi's legs"),
+                                                           [RAVI])
+    assert not already_judged(SURESH, [RAVI]) and not already_judged(RAVI, [])
+    # The same words about somebody else, and much more than was judged.
+    assert not already_judged(about("Suresh", "I will break Ravi's legs"), [RAVI])
+    short = about("Ravi", "Ravi's legs")
+    assert not already_judged(about("Ravi", LINE), [short])
 
 
 @pytest.mark.parametrize(("status", "words", "code"), [

@@ -27,9 +27,9 @@ from . import audit
 from .auth import Officer, require_reader
 from .db import Sessions, transaction
 from .detection import (CATEGORIES, SEVERITIES, Category, Certainty, Explicitness,
-                        Immediacy, Level, Severity, place)
+                        Immediacy, Level, Severity, language_of, place)
 from .detection_api import NOT_FOUND, NOTICE, database, overall, repo, why
-from .detection_store import latest_jobs, line_of
+from .detection_store import latest_jobs, line_of, not_found_again
 from .errors import ApiError
 from .models import Alert, Call, Detection, DetectionEvidence, Transcript, TranscriptSegment
 
@@ -85,6 +85,8 @@ class Found(Part):
     review_status: str  # of its alert; pending_review or reviewed when it has none
     assigned_officer: str | None
     verdict: Verdict
+    not_found_again: bool  # by the newest analysis of the whole call. It stays open
+    also_flagged_as: list[Category]  # the same words, in another finding
     threat_category: Category
     risk_severity: Severity
     severity_reason: str
@@ -140,7 +142,7 @@ def quote_of(e: DetectionEvidence, s: TranscriptSegment) -> Quoted | None:
     if found is None:
         return None
     return Quoted(
-        segment_id=str(s.id), evidence_text=found.text, language=s.lang,
+        segment_id=str(s.id), evidence_text=found.text, language=language_of(found.text, s.lang),
         translated_evidence=e.translation, translation_uncertain=e.translation_unsure,
         speaker_id=speaker(s), start_time=found.start_ms / 1000, end_time=found.end_ms / 1000,
         timing=found.timing,  # type: ignore[arg-type]
@@ -182,6 +184,15 @@ def steps_for(d: Detection, quotes: list[Quoted]) -> list[str]:
     if any(not (q.language or "").startswith("en") for q in quotes):
         steps.append("Have someone who speaks the language confirm the translation.")
     return [*steps, *(x for x in d.review_steps if x not in steps)]
+
+
+NOT_AGAIN = ("The newest analysis of the whole call did not find this again. It stays open until "
+             "an officer decides.")
+
+
+def same_words(a: Found, b: Found) -> bool:
+    return any(x.segment_id == y.segment_id and x.mark.start < y.mark.end
+               and y.mark.start < x.mark.end for x in a.evidence for y in b.evidence)
 
 
 def top(levels: list[str]) -> Any:
@@ -238,6 +249,7 @@ async def build(s: AsyncSession, call: Call) -> Report:
                 DetectionEvidence.detection_id.in_([d.id for d, _ in rows]))
                 .order_by(DetectionEvidence.start_ms, DetectionEvidence.id)):
             proof.setdefault(e.detection_id, []).append(e)
+        gone = await not_found_again(s, [d for d, _ in rows])
         for d, a in rows:
             quotes = []
             for e in proof.get(d.id, []):
@@ -262,7 +274,8 @@ async def build(s: AsyncSession, call: Call) -> Report:
                 finding_id=str(d.id), alert_id=str(a.id) if a else None,
                 review_status=a.status if a else d.status,
                 assigned_officer=str(a.assigned_to) if a and a.assigned_to else None,
-                verdict=verdict(d, a), threat_category=d.category,  # type: ignore[arg-type]
+                verdict=verdict(d, a), also_flagged_as=[],
+                not_found_again=d.id in gone and verdict(d, a) == "not_verified", threat_category=d.category,  # type: ignore[arg-type]
                 risk_severity=d.severity, severity_reason=why(d),  # type: ignore[arg-type]
                 explicitness=d.explicitness, specificity=d.specificity,  # type: ignore[arg-type]
                 immediacy=d.immediacy, certainty=d.certainty,  # type: ignore[arg-type]
@@ -273,6 +286,12 @@ async def build(s: AsyncSession, call: Call) -> Report:
                 alternative_interpretation=d.innocent_reading,
                 uncertainty_notes=notes_on(d, quotes),
                 recommended_review_actions=steps_for(d, quotes)))
+    for f in findings:
+        if f.not_found_again:
+            f.uncertainty_notes.insert(0, NOT_AGAIN)
+        f.also_flagged_as = sorted({
+            g.threat_category for g in findings if g.threat_category != f.threat_category
+            and g.verdict != "officer_false_alarm" and same_words(f, g)})
     findings.sort(key=lambda f: (-SEVERITIES.index(f.risk_severity), f.evidence[0].start_time))
     level, reason = risk(state, findings)
     if run is None:
@@ -379,6 +398,8 @@ async def previews(sessions: Sessions, officer: Officer, alerts: list[Alert]
             .join(TranscriptSegment, TranscriptSegment.id == DetectionEvidence.segment_id)
             .where(Detection.id.in_(wanted))
             .order_by(DetectionEvidence.start_ms, DetectionEvidence.id))).all()
+        gone = await not_found_again(s, list({d.id: d for d, _, _ in rows}.values()))
+        closed = {a.detection_id for a in alerts if a.assessment}
         for d, e, line in rows:
             quote = quote_of(e, line)
             if quote is None:
@@ -391,7 +412,8 @@ async def previews(sessions: Sessions, officer: Officer, alerts: list[Alert]
                 "endMs": round(quote.end_time * 1000), "timing": quote.timing}
             if d.id not in shown:
                 shown[d.id] = {**part, "quotes": 0, "words": [], "target": d.target,
-                               "explanation": d.explanation, "severityReason": why(d)}
+                               "explanation": d.explanation, "severityReason": why(d),
+                               "notFoundAgain": d.id in gone and d.id not in closed}
             shown[d.id]["quotes"] += 1
             shown[d.id]["words"].append(part)
         await audit.append(s, officer.id, "alert_quotes_shown", f"prison:{officer.prison_id}",

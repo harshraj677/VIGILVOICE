@@ -17,7 +17,11 @@ from vigilvoice.storage import LocalAudioStore
 from vigilvoice.upload import sniff
 
 def stored(cfg: Settings) -> list[Path]:
-    return [p for p in cfg.audio_storage_path.rglob("*") if p.is_file()]
+    """The recordings. Each has at most its own file name beside it (test_names.py)."""
+    files = [p for p in cfg.audio_storage_path.rglob("*") if p.is_file()]
+    found = [p for p in files if p.parent.name != "names"]
+    assert {p.name for p in files if p.parent.name == "names"} <= {p.name for p in found}
+    return found
 
 
 def calls(db: Database) -> list[Any]:
