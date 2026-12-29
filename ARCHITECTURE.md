@@ -8,7 +8,7 @@ specification's full design is in
 
 | Component | Purpose | State |
 |---|---|---|
-| **Calling app** | A prisoner calls an approved contact from a fixed device owned by the department | Not built. A development tool (`vigilvoice.dev_publish`) plays a tone or a WAV file as either side |
+| **Calling app** | A prisoner calls an approved contact from a fixed device owned by the department | Not built. A browser page (`/call`) stands in for it, with a link the officer hands out |
 | **Backend** | FastAPI API, background workers, PostgreSQL, LiveKit, Gemini | Partly built: Modules 1 to 3 |
 | **Officer dashboard** | Next.js screens for live calls, transcripts, alerts and reports | Not built |
 
@@ -21,8 +21,8 @@ specification's full design is in
                       |                                        |
                       v                                        v
               upload_worker                             live_worker
-       (checks, converts; no Gemini)          (one audio track per side, after
-                      |                          the notice; gaps when audio is lost)
+   (checks, converts, transcribes with          (one audio track per side, after
+       gemini-transcribe-1)                  the notice; records both as one stereo WAV)
                       |                                        |
                       |                          Gemini Live API, one session per side
                       |                            (gemini-transcribe-live-1)
@@ -47,9 +47,9 @@ specification's full design is in
 
 | Process | Command (from `backend/`) | Does |
 |---|---|---|
-| API | `python -m vigilvoice.serve` | REST and WebSocket on `127.0.0.1:8000` |
-| Upload worker | `python -m vigilvoice.upload_worker` | Checks and converts uploaded recordings |
-| Live worker | `python -m vigilvoice.live_worker` | Joins live rooms, captures each side, transcribes with Gemini, records gaps, sends heartbeats |
+| API | `python -m vigilvoice.serve` | REST, WebSocket and the call page `/call` on `127.0.0.1:8000` |
+| Upload worker | `python -m vigilvoice.upload_worker` | Checks, converts and transcribes uploaded recordings |
+| Live worker | `python -m vigilvoice.live_worker` | Joins live rooms, captures and records each side, transcribes with Gemini, records gaps, sends heartbeats |
 | Detection worker | `python -m vigilvoice.detection_worker` | Analyses transcripts of monitored calls into findings for review |
 
 The live and detection workers coordinate through PostgreSQL: leases on job rows,
@@ -72,6 +72,7 @@ Migrations in `backend/migrations/versions/`. `0008` (alerts) is on Module 4's b
 | `0007` | `detection_jobs`, `detections`, `detection_evidence`; jobs only for monitored calls |
 | `0009` | `officer_credentials` (scrypt hashes, lockout) and `officer_sessions` (token hashes); the API cannot set a password |
 | `0010` | `calls.reprocess_requested_at`: a supervisor's request to transcribe a failed recording again |
+| `0011` | The live worker may store a call's recording and its SHA-256, once; nobody can change them |
 
 Two database roles: `vigilvoice_api` (sees only the signed-in officer's prison) and
 `vigilvoice_worker` (all prisons, narrow write rights). Migrations run as the owner.
@@ -96,8 +97,7 @@ Two database roles: `vigilvoice_api` (sees only the signed-in officer's prison) 
 |---|---|
 | Module 4: alerts and incidents | Reads `detections`; adds alert tables and events on `/v1/live/events`. See [API_CONTRACTS.md](API_CONTRACTS.md#4-planned-contracts-not-built) |
 | Module 5: dashboard | Reads the REST endpoints and WebSocket events |
-| Calling app or browser call page | Joins the LiveKit room with a device token (needs device sign-in, G7) |
-| Real sign-in | Replaces the `x-dev-officer` development stand-in |
-| Gemini for recorded files | Writes into the same `transcripts` tables the live path uses |
+| Calling app | Joins the LiveKit room as the browser page does (needs device sign-in, G7) |
+| Phone line | A SIP trunk joins the outside party's phone to the room. Blocked: [what it needs](backend/docs/LIVE_MONITORING.md#the-phone-line-sip-not-built-and-what-it-needs) |
 
 Interfaces between modules: [API_CONTRACTS.md](API_CONTRACTS.md).

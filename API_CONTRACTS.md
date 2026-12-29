@@ -112,7 +112,8 @@ Base URL in development: `http://127.0.0.1:8000`. FastAPI also serves
 | `GET /v1/recordings/{callId}/transcript/status` | | `{ callId, callStatus, currentVersion, transcription: { status, version, errorCode, waitingToRetry } \| null }` |
 | `GET /v1/recordings/{callId}/transcript` | | `{ callId, transcriptId, version, status, machineTranscript, provider, modelName, detectedLanguages, durationMs, segmentCount, gaps, text, completedAt }` |
 | `GET /v1/recordings/{callId}/transcript/segments?limit=&cursor=&fromMs=&toMs=&version=` | Send `cursor` or `version`, not both | `{ transcriptId, version, segments: [{ id, index, startMs, endMs, speaker, channel, language, text, words }], … }` with a cursor for the next page |
-| `GET /v1/recordings/{callId}/audio` | Optional `Range: bytes=…` | The original as uploaded: `200`, or `206` for a range. `Accept-Ranges: bytes`, `Repr-Digest: sha-256=:…:` (the stored hash of the whole file), `Cache-Control: no-store`. Each request is audited before any byte is sent. `404 no_audio` or `audio_missing` |
+| `GET /v1/recordings/{callId}/audio` | Optional `Range: bytes=…` | The original as uploaded, or the recording of an ended live call (stereo WAV, inmate left): `200`, or `206` for a range. `Accept-Ranges: bytes`, `Repr-Digest: sha-256=:…:` (the stored hash of the whole file), `Cache-Control: no-store`. Each request is audited before any byte is sent. `404 no_audio` or `audio_missing` |
+| `GET /v1/recordings/{callId}/integrity` | | Hashes the stored file again: `{ callId, intact, problem: null \| "changed" \| "missing", storedSha256, computedSha256, checkedAt }`. Audited |
 | `POST /v1/recordings/{callId}/reprocess` | | **Supervisors only.** `202 { callId, status: "queued" }`. Only for an upload whose transcription failed (`failureReason` `transcription_failed` or `queue_unavailable`). `409 not_failed`, `not_upload`, or `cannot_retry` (an unreadable or damaged file: upload it again). The worker makes the next transcript version; earlier versions are kept |
 
 With `GEMINI_FILE_ENABLED=true` and `GEMINI_API_KEY`, the worker sends recordings to
@@ -123,16 +124,31 @@ converted, and wait as `queued`.
 
 | Method and path | Request | Response |
 |---|---|---|
-| `POST /v1/live-sessions` | `{ inmateId, contactId, authorityRef }` | `201` session summary (below). Refusals: `unknown_inmate` 404, `not_a_contact` 422, `contact_not_verified` 422, `no_authority` 422, `no_worker` 503, `already_in_call` 409 |
+| `POST /v1/live-sessions` | `{ inmateId, contactId, authorityRef }` | `201` session summary (below). Refusals: `unknown_inmate` 404, `not_a_contact` 422, `contact_not_verified` 422, `no_authority` 422, `no_worker` 503, `storage_full` 503, `already_in_call` 409 |
 | `GET /v1/live-sessions?limit=&cursor=` | | `{ sessions: [summary], nextCursor }` |
-| `GET /v1/live-sessions/{callId}` | | Summary plus `participants: [{ side, connected, joins }]`, `tracks: [{ side, startedMs, endedMs, audioMs, invalidFrames }]` |
-| `POST /v1/live-sessions/{callId}/tokens` | `{ role: "inmate" \| "outside" \| "listener" }` | `{ token, url, room, identity, expiresInSeconds }`. Device roles work only in development (G7) |
+| `GET /v1/live-sessions/{callId}` | | Summary plus `recorded` (then `/v1/recordings/{callId}/audio` plays it), `participants: [{ side, connected, joins }]`, `tracks: [{ side, startedMs, endedMs, audioMs, invalidFrames }]` |
+| `POST /v1/live-sessions/{callId}/tokens` | `{ role: "inmate" \| "outside" \| "listener" }` | `{ token, url, room, identity, expiresInSeconds }`. The officer hands a party's token to that person, normally as the link `/call#<token>`. 2 minutes, one call, one side |
 | `POST /v1/live-sessions/{callId}/notice` | `{ side: "inmate" \| "outside" }` | Summary. The officer states that this side heard the notice. It does not prove it |
 | `POST /v1/live-sessions/{callId}/end` | | Summary. Safe to repeat |
 | `GET /v1/live-sessions/{callId}/events?after=&limit=` | | `{ events: [event] }`, the stored events of one call |
 | `GET /v1/live-sessions/{callId}/transcript?afterIndex=&limit=` | | `{ callId, machineTranscript, status, segments: [{ id, index, startMs, endMs, channel, language, text }], gaps, nextAfterIndex }`. `404` for a private call |
+| `GET /v1/live/contacts` | | `{ contacts: [{ inmateId, prisonerNo, inmateName, contactId, relation, phoneEnd, private }] }`, verified contacts of this prison only. Audited |
 | `POST /v1/live/ws-tickets` | | `201 { ticket, expiresInSeconds }`, one use |
-| `GET /v1/live/health` | | `{ captureAvailable, workers, lastHeartbeatAt }` |
+| `GET /v1/live/health` | | `{ captureAvailable, workers, lastHeartbeatAt, storageFull }` |
+
+**A party's device.** `Authorization: Bearer <the party's token>`; an officer's cookie is
+ignored. `401` when the token is not valid or older than 2 minutes, `409` when the call is over.
+
+| Method and path | Request | Response |
+|---|---|---|
+| `GET /v1/device/call` | | `{ callId, side, monitored, url, recorder, secondsLeft }`. `recorder` is the LiveKit participant that must be in the room before the parties may hear each other, or `null` |
+| `POST /v1/device/notice-ack` | | `204`. Records the notice for this device's own side |
+
+The specification's `/v1/device/calls/:id/…` paths need a device sign-in (G7), which does
+not exist. These two take the call and side from the token instead.
+
+`GET /call` is the browser page that uses all of this. `endReason` is one of
+`ended_by_officer`, `party_left`, `expired`, `room_closed` or a failure code.
 
 Session summary:
 
@@ -210,7 +226,8 @@ WS /v1/live/events?after=<eventId>
 1. Get a ticket: `POST /v1/live/ws-tickets`. Nothing secret goes in the URL.
 2. Connect, and send `{"type": "auth", "ticket": "…"}` as the first message within
    5 seconds.
-3. A browser's `Origin` must equal `DASHBOARD_ORIGIN`. Refusals close with `1008`.
+3. A browser's `Origin` must be this service's own or equal `DASHBOARD_ORIGIN` (set it
+   also when a proxy ends TLS). Refusals close with `1008`.
    After `WS_MAX_MINUTES` the server closes with `4001`: get a new ticket.
 
 Every stored event has `type`, `eventId`, `callId` and `at`, plus the fields below.
@@ -222,8 +239,9 @@ receive what was missed.
 | `hello` | `eventId`, the point the feed resumes from | Sent once |
 | `session.started` | `monitored` | Yes |
 | `session.status_changed` | `status`, and `monitoring` or `transcription` | Yes |
+| `session.participant_joined`, `session.participant_left` | `side` | Yes |
 | `session.error` | `code` | Yes |
-| `session.ended` | `reason`, `callStatus` | Yes |
+| `session.ended` | `reason`, `callStatus`, `recorded` | Yes |
 | `transcript.final` | `segmentId`, `channel`, `startMs`, `endMs`; on the WebSocket also `text`, `language` | Yes |
 | `transcript.gap` | `channel`, `startMs`, `endMs`, `reason` | Yes |
 | `transcript.partial` | `callId`, `channel`, `startMs`, `text`. No `eventId`; may still change | No |
@@ -273,15 +291,16 @@ An `incidentId` should not be introduced without a team decision.
 ### Module 5: dashboard (displays)
 
 The dashboard reads the endpoints and events above. It does not exist yet. Planned
-endpoints in the specification and not built: `POST /v1/auth/login`,
-`GET /v1/dashboard/summary`, `GET /v1/calls?status=live`, `GET /v1/calls/{id}/audio`,
+endpoints in the specification and not built:
+`GET /v1/dashboard/summary`, `GET /v1/calls?status=live`,
 `GET /v1/search`, `GET /v1/reports`, `GET /v1/audit`, `/v1/admin/*`.
 
 ### Mobile app (device API)
 
 Not built. Planned in `VIGILVOICE_DOCS/06_SHARED_BACKEND/REST_API_CONTRACTS.md`
-(`/v1/device/*`). Device sign-in does not exist (G7). Today, device tokens are issued
-only in development through `POST /v1/live-sessions/{id}/tokens`.
+(`/v1/device/*`). Device sign-in does not exist (G7). Until it does, a signed-in officer
+hands each party a 2-minute link, and `/v1/device/call` and `/v1/device/notice-ack` work
+with it (section 2).
 
 ---
 

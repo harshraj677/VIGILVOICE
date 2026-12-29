@@ -38,6 +38,29 @@ stopped with nothing changed. Downgrade refuses when confirmed separate calls
 share audio and authority reference, and discards idempotency keys. The
 development database matched a fresh migration.
 
+## Live calls and sign-in (added 29 December 2026)
+
+Tested in production mode, with real password sign-in (`tests/test_call_page.py`).
+
+| Checked | Result |
+|---|---|
+| Every live request without a session, as an auditor or administrator, and for another prison's call | Refused. Another prison's call looks like one that does not exist |
+| A party's link | Made only by a signed-in monitor or supervisor of that prison, for an open call. Forged, expired, listener and worker tokens are refused by `/v1/device` |
+| A party's device with an officer's cookie | The cookie is ignored on `/v1/device` |
+| A signed-out or switched-off officer | Refused at once; the event feed closes within 30 seconds |
+| A stored recording's key and hash | No role can change them (trigger, `0011`). The owner can drop the trigger |
+
+| Open | Risk |
+|---|---|
+| No second factor, no limit by network address | A stolen password is enough. Anyone who knows a staff number can lock that account for 15 minutes |
+| A party's link works for whoever has it, for 2 minutes, more than once | Someone else could take part as that person. Needs a device sign-in (G7) |
+| Nothing checks who is speaking | The officer has to |
+| Recordings are not encrypted (M1-02) | Whoever reads the disk hears them |
+| No `https://` or `wss://` here | Everything runs on one computer. Both are needed before anything else |
+| Free-tier Gemini may use what it is sent | Synthetic or acted audio only |
+
+**This is not ready for real calls.**
+
 ## Other open items
 
 - The API does not check the schema version. Run `alembic upgrade head` first.

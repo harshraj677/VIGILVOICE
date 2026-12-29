@@ -13,7 +13,7 @@
 | T7 | Kannada, English and mixed versions of one script | Same category for all three | 3 | Not run |
 | T8 | Close an alert without playing it | Refused | 4 | Not run |
 | T9 | Open all ten screens in each role | Only permitted data shown | 1, 6 | Not run |
-| T10 | Call a privileged contact | No recording, no segments, no request to Gemini | 7 | Not run |
+| T10 | Call a privileged contact | No recording, no segments, no request to Gemini | 7 | Passed in stage 5 with two browsers and synthetic sound. Not run with the app |
 | T11 | Read another prison's call by changing the ID | Not found, and logged | 1 | Not run |
 | T12 | Mark alerts and complete a blind sample | False alarm and miss estimates update | 6 | Not run |
 

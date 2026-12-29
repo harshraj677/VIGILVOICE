@@ -137,7 +137,12 @@ $env:APP_ENV = "development"; $env:DEV_AUTH = "true"
 .\.venv\Scripts\python -m vigilvoice.serve
 ```
 
-Then make a call (replace the two IDs):
+**The easy way is the browser page.** Set a password once (see [Sign in](#sign-in)), open
+`http://127.0.0.1:8000/call`, sign in, choose the contact and start the call. Open one
+link in Chrome and the other in Edge or a private window, with headphones. How it works
+and its limits: [calling from a browser](docs/LIVE_MONITORING.md#calling-from-a-browser).
+
+Or make a call from the command line (replace the two IDs):
 
 ```powershell
 $h = @{ "x-dev-officer" = "TEST-001" }
@@ -156,7 +161,8 @@ Speak into it with one tone for each side, in two more terminals (or add
 .\.venv\Scripts\python -m vigilvoice.dev_publish --officer TEST-001 --session SESSION_ID --side outside
 ```
 
-Look and end. `monitoring` says whether audio is being captured now:
+Look and end. `monitoring` says whether audio is being captured now. An ended call has its
+recording at `/v1/recordings/CALL_ID/audio`, and `/integrity` checks it against its hash:
 
 ```powershell
 Invoke-RestMethod "http://127.0.0.1:8000/v1/live/health" -Headers $h
@@ -166,7 +172,7 @@ Invoke-RestMethod "$api/$id/end" -Method Post -Headers $h
 ```
 
 To follow events, get a ticket and send it as the first WebSocket message. A
-browser dashboard also needs `DASHBOARD_ORIGIN` set to its exact origin:
+dashboard on another address also needs `DASHBOARD_ORIGIN` set to its exact origin:
 
 ```powershell
 $ticket = (Invoke-RestMethod "http://127.0.0.1:8000/v1/live/ws-tickets" -Method Post -Headers $h).ticket
@@ -206,7 +212,8 @@ Real-model tests: `$env:VIGILVOICE_REAL_GEMINI = "1"; .\.venv\Scripts\python -m 
 .\.venv\Scripts\python -m alembic upgrade head
 ```
 
-Migration `0007` adds `detection_jobs`, `detections` and `detection_evidence`, and
+Migrations `0009` (sign-in), `0010` (reprocessing) and `0011` (the recording of a live call,
+stored once) change no rows. `0008` belongs to Module 4 and is on its branch. Migration `0007` adds `detection_jobs`, `detections` and `detection_evidence`, and
 two keys on existing tables; it changes no rows, and its downgrade refuses once a
 call has been analysed. Migration `0006` adds `transcription_streams` and three columns on
 `transcript_segments`; it changes no rows, and its downgrade refuses once audio
@@ -288,4 +295,5 @@ Some tests create temporary roles, so use them only against a development server
 | Two-sided stereo | Mixed to mono | M1-05 |
 | Transcription | `gemini-transcribe-1`, real tests passed with synthetic hi/en/kn speech and a 4.7-minute file in 2 parts | A real 12-minute recording with human speakers (M1-18) |
 | Playback, reprocess, cleanup | Built and tested | — |
+| Live calls | Browser page, two-channel recording, live transcription | A spoken notice, a phone line (SIP), device sign-in |
 | Search | Not built | M1-08 |

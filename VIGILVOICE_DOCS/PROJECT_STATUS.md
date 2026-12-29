@@ -2,7 +2,7 @@
 
 *As of 29 December 2026. Specification: Sections 1 and 13.*
 
-Parts of the backend for Modules 1, 2 and 3 are built, on the branch `feature/recorded-audio`. Nothing is committed yet. Live calls are transcribed by Gemini, tested on 29 December with **synthetic** English, Hindi and Kannada speech. Module 3 analyses transcripts into findings for a person to review, tested with the real model on 25 invented conversations. No dashboard or app work exists, and recordings are not sent to Gemini.
+Parts of the backend for Modules 1, 2 and 3 are built. Module 1 is on `feature/recorded-audio` and Module 2 on `feature/live-audio`, which contains it. Live calls can be made between two browsers. They are transcribed by Gemini, tested on 29 December with **synthetic** English, Hindi and Kannada speech. Module 3 analyses transcripts into findings for a person to review, tested with the real model on 25 invented conversations. Recordings are transcribed by Gemini as well. No dashboard or app work exists.
 
 **The event runs on 29 and 30 December 2026, for 36 hours.**
 
@@ -24,7 +24,9 @@ Labels: `CONFIRMED` was decided by the team. `PROPOSED` needs team approval. `PE
 
 ## Latest verification (29 December 2026, stabilization checkpoint)
 
-Run on this laptop; nothing is committed.
+**An older record.** The latest results are in the root
+[PROJECT_STATUS.md](../PROJECT_STATUS.md#test-status). The three failures below have since been
+explained and fixed, and a very likely cause of the failed end-to-end run as well.
 
 | Check | Result |
 |---|---|
@@ -45,11 +47,11 @@ Stages are defined in [Development roadmap](10_TEAM_PROJECT_MANAGEMENT/DEVELOPME
 | Stage | Work | Status |
 |---|---|---|
 | 0 | Foundation documents | Written |
-| 1 | FastAPI, database, login, roles, audit log | Partly built. See below. No login |
-| 2 | Upload, transcription, transcript viewer, player | Upload, preparation, transcript storage and reading built. No Gemini, search, playback or screens |
+| 1 | FastAPI, database, login, roles, audit log | Built, with password sign-in. No second factor |
+| 2 | Upload, transcription, transcript viewer, player | Upload, Gemini transcription, storage, reading, playback and reprocessing built. No search or screens |
 | 3 | Detection | Backend built: jobs, findings, evidence, review, API. Tested with the real model on invented text. M3-10 to M3-13 (scripted calls with people) not done |
 | 4 | Alerts | Not started |
-| 5 | Live calls | Backend built and tested with real speech-to-text. No recording, notice audio, phone line, browser client or call page. T4 to T6 not run |
+| 5 | Live calls | Backend built and tested with real speech-to-text. Browser page and recording built. No spoken notice or phone line. T4 to T6 not run |
 | 6, 7 | Dashboard, app | Not started |
 
 ## Backend milestone: database (29 December 2026)
@@ -141,19 +143,20 @@ limits are in `backend/docs/LIVE_MONITORING.md`.
   Google's limit with no audio lost; an invalid key stops with `auth:1007`; a
   private call made no request. 0.26 to 1.13 s from end of audio to the final line
 - The LiveKit-to-Gemini end-to-end test (real LiveKit, worker, Gemini and
-  PostgreSQL) passed **4 of 5 runs**. The failed run stored no line within 30 s;
-  the cause was not found
+  PostgreSQL) passed 4 of the first 5 runs. A likely cause was found and fixed: speech in
+  the first second could stop a side's transcription for the whole call
+- Added later that day: the call page `/call`, 2-minute links, a two-channel recording
+  with SHA-256 (`0011`), and ending a call when someone leaves
 - Timeouts, rate limits and recovery were tested with a fake Google server only
 - Up to about 15 seconds of a call can go uncaptured before it is ended
 
 **Module 2 is not complete.** What remains (task list:
 [Live monitoring tasks](02_MODULE_2_LIVE_MONITORING/DEVELOPMENT_TASKS.md)):
 
-- Browser call page (M2-04) and a test with two browsers (M2-01)
-- SIP trunk to an ordinary phone (M2-06)
-- Two-channel recording with SHA-256 (M2-08)
-- Playing the notice audio (M2-05); today an officer only records that it was heard
-- Real sign-in (G7); the development sign-in is not authentication
+- SIP trunk to an ordinary phone (M2-06): **blocked**, see `backend/docs/LIVE_MONITORING.md`
+- Speaking the notice (M2-05); today it is shown on the page
+- A second factor for officers, and a sign-in for devices (G7)
+- A test between two separate computers
 - Transcribing again after the call (M2-12), after the G11 decision
 - `system.health` event (M2-11)
 - T4, T5 and T6 with human speakers on browsers or phones (M2-14)
@@ -161,7 +164,6 @@ limits are in `backend/docs/LIVE_MONITORING.md`.
 - Backup demo video (M2-18)
 - Call gate: a test where the check itself fails, and time-of-day and weekly limits (M2-02)
 - A test for G1 (connection drops while ending) (M2-09)
-- The unexplained end-to-end failure, and the three timing tests that fail intermittently
 
 ## Threat detection backend (29 December 2026)
 
@@ -234,7 +236,7 @@ These change the database. **Do not write the first migration until the team has
 | G3 | How to record automatic actions | Nullable `officer_id`, plus an `actor` column | PENDING |
 | G4 | How to keep the first decision | `outcome` column on `alert_actions` | PENDING |
 | G6 | How to store help-button alerts | `source` column. AI fields required only when the source is `ai` | PENDING |
-| G7 | Sign-in fields | Password hash, one-time code secret, failed attempts, lock time and PIN hash. `last_seen_at` on sessions | PENDING |
+| G7 | Sign-in fields | Password hash, one-time code secret, failed attempts, lock time and PIN hash. `last_seen_at` on sessions | Built in `0009`, except the one-time code and the PIN |
 | G8 | Which settings need tables now | `authority_orders`, needed for uploads and calls. Contacts already have a table. Keep retention and proposals for later | APPROVED in part, 29 Dec: `authority_ref` stays free text. No `authority_orders` table yet |
 | G9 | Blind samples and invalid output | `review_items` table with a `kind` column | PENDING |
 | G10 | What survives when a call is deleted | Remove audio, transcript and quotes, and keep the call and alert rows. Real retention periods need counsel | PENDING |

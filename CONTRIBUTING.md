@@ -8,6 +8,7 @@ For a 36-hour hackathon team. Getting set up: [TEAM_SETUP.md](TEAM_SETUP.md).
 |---|---|
 | `main` | The stable default branch. It must always run and be demonstrable. **No direct commits** |
 | `feature/recorded-audio` | The original backend work (Modules 1 to 3). Kept for history |
+| `feature/live-audio` | Module 2: live calls. Contains all of `feature/recorded-audio`, so merge that one first |
 | `feature/module-03-ai-detection` | Module 3 changes and fixes |
 | `feature/module-04-alerts` | Module 4: alerts and incidents |
 | `feature/module-05-dashboard` | Module 5: officer dashboard (Next.js) |
@@ -39,9 +40,8 @@ Run from `backend/`:
 
 - Say in the pull request which tests you ran and their result, including failures
   and skips. Do not report a test as passing unless you ran it.
-- The three known intermittent failures are listed in
-  [PROJECT_STATUS.md](PROJECT_STATUS.md#known-test-failures). Any other failure is yours
-  to explain.
+- There are no known failures ([PROJECT_STATUS.md](PROJECT_STATUS.md#test-status)). Any
+  failure is yours to explain.
 - Update the documents that describe what you changed.
 - Check that no key, password, recording or personal data is included
   (`git diff --staged`).
@@ -58,11 +58,12 @@ row-level security, the audit log, database migrations, and the severity rules.
   | `0008` | Module 4, alerts and incidents | `feature/module-04-alerts` |
   | `0009` | Officer sign-in | `feature/recorded-audio` |
   | `0010` | Module 1, reprocessing | `feature/recorded-audio` |
+  | `0011` | Module 2, the recording of a live call | `feature/live-audio` |
 
 - **Claim the next number with the team before writing one**, by adding it here.
-- Both branches continue from `0007`, so the second to merge joins the chain: it sets
+- `0008` and `0009` both continue from `0007`, so the second to merge joins the chain: it sets
   `down_revision` in its first migration to the last one already on `main` (`"0008"` in
-  `0009`, or `"0010"` in `0008`). `alembic heads` must then print one line.
+  `0009`, or `"0011"` in `0008`). `alembic heads` must then print one line.
 - `0009` and `0010` were pushed as `0008` and `0009` for a few hours on 29 December. If
   you ran them on a local database then, correct its version once: `alembic stamp 0009`
   if it says `0008`, or `alembic stamp 0010` if it says `0009`.

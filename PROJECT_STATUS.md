@@ -34,23 +34,26 @@ encryption, search, two-sided files, the screens and tests with human speakers r
 
 | Built and tested | Remaining |
 |---|---|
-| LiveKit 1.14.1 in Docker; one room per call; 2-minute join tokens | Browser call page (M2-04) and a test with two browsers (M2-01) |
-| Call gate: unknown inmate, non-contact, unverified contact, other prison, privileged call, missing authority, one open call per inmate, no live worker | SIP trunk to an ordinary phone (M2-06) |
-| Audio worker subscribes to **each side's track separately**, only after both notices | Two-channel recording with SHA-256 (M2-08) |
-| Worker heartbeats, `GET /v1/live/health`; a monitored call is ended if capture is lost | Playing the notice audio (M2-05); today an officer only records that it was heard |
-| One-use WebSocket tickets, origin check, events stored in PostgreSQL and resumable | Real sign-in for officers and devices (G7) |
-| Gemini live transcription (`gemini-transcribe-live-1`), one session per side, gaps for anything lost, daily audio budget | Re-transcription after the call (M2-12), `system.health` event (M2-11) |
-| A private call never reaches Gemini (tested with the real transcriber attached) | T4 to T6 with human speakers (M2-14); a real network block (M2-16, M2-17); demo video (M2-18) |
+| **Calls between two browsers** on the page `/call`: officer sign-in, contact choice, 2-minute links, notice in three languages, timer, end button | **Phone line through SIP (M2-06): blocked.** No trunk or PBX, credentials, number, Redis or public address ([the exact list](backend/docs/LIVE_MONITORING.md#the-phone-line-sip-not-built-and-what-it-needs)) |
+| Links only from a signed-in, authorised officer of the same prison; one call, one side, audited | A spoken notice (M2-05, needed for T4). It is shown as text, with sample wording |
+| Call gate: unknown inmate, non-contact, unverified contact, other prison, privileged call, missing authority, one open call per inmate, no live worker, disk full | Device sign-in (G7), a second factor for officers |
+| Each side captured separately, only after both notices | Two separate computers: needs a certificate and a reachable LiveKit |
+| **Two-channel recording with SHA-256**, stored once, with playback and an integrity check | Encryption at rest (M1-02) |
+| Gemini live transcription, one session per side, gaps for anything lost, daily audio budget | T5 with 12 minutes of human speech (M2-14); a real network block (M2-16, M2-17) |
+| A call ends, and its room is removed, when the officer or a party ends it, a party is gone for 20 s, capture or recording fails, or time runs out | An alert within 10 s (T6): Module 4 |
+| Worker heartbeats, one-use WebSocket tickets, events that resume after a break | `system.health` event (M2-11), re-transcription after the call (M2-12), demo video (M2-18) |
+| A private call is not recorded, not transcribed and not joined, also between two browsers (T10) | |
 
-**Real Google results, synthetic speech (Gemini TTS and a Windows voice):** word
-similarity to the script **English 0.985, Hindi 0.967, Kannada 0.976**; the two sides
-stayed separate; a session was replaced before Google's limit with no audio lost; an
-invalid key stopped with `auth:1007`. **0.26 to 1.13 s** from the end of audio to the
-final line. Times of lines are estimated, as the live model gives none. The full path
-(LiveKit, worker, Gemini, PostgreSQL) passed **4 of 5 runs**; the failed run's cause
-was not found.
+**Real Google results, synthetic speech:** word similarity to the script **English 0.985,
+Hindi 0.967, Kannada 0.976**, and 0.26 to 1.13 s from the end of a sentence to its final
+line. Two real browsers with real Google: English and Hindi lines reached the officer's
+page on the right side.
 
-**Module 02 is not complete.**
+**Worth knowing:** Google finishes a line only when the speaker pauses, so someone who
+talks without pausing is shown as interim text, and threat detection waits for the pause.
+
+**Module 02 is not complete.** The phone line and the spoken notice are missing, and T4 to
+T6 have not been run as written.
 
 ## Module 03: AI threat detection
 
@@ -84,27 +87,23 @@ Not started. Planned interfaces: [API_CONTRACTS.md](API_CONTRACTS.md#4-planned-c
 
 ## Test status
 
-29 December 2026, on the original developer's laptop, after the Module 01 work.
+29 December 2026, on the original developer's laptop, on `feature/live-audio`.
 
-| Check | Result |
+| Kind of test | Result |
 |---|---|
-| Full suite (438 tests) | **422 passed, 0 failed, 16 skipped** |
-| Skipped | The 16 real-Google tests, which run only with `VIGILVOICE_REAL_GEMINI=1` |
-| Real Google, Module 1 recordings (`test_gemini_file_real.py`, run separately) | 5 of 5 passed |
-| Real Google, Module 2 (run separately, earlier) | 8 of 8 passed |
-| Real Google, Module 3 (run separately, earlier) | 1 of 3 passed; the other 2 failed because Google returned `503` and a timeout |
-| `mypy --strict` on the whole backend | No issues in 72 files |
+| Full suite (494 tests) | **477 passed, 0 failed, 17 skipped** |
+| Skipped | The 17 real-Google tests, which run only with `VIGILVOICE_REAL_GEMINI=1` |
+| `mypy --strict` on the whole backend | No issues in 80 files |
+| **Mocked parts**, in the suite | Google is a local fake speaking its protocol. In the browser and LiveKit tests the browsers, LiveKit, sign-in and PostgreSQL are real; the voices are tones |
+| **Real Google, synthetic speech**: Module 2 (`test_gemini_real.py`) | 8 of 8 passed |
+| **Real Google, synthetic speech, two real browsers** (`test_browser_call.py`) | 1 of 1 passed |
+| Real Google, Module 1 recordings (`test_gemini_file_real.py`), run earlier that day | 5 of 5 passed |
+| Real Google, Module 3, run earlier that day | 1 of 3 passed; the other 2 failed because Google returned `503` and a timeout |
+| Human speakers, phones, two separate computers | **Not tested** |
 
-### Known test failures
-
-Three Module 2 tests time audio against the clock and have failed intermittently. All
-three passed in the two latest full runs.
-
-| Test | What failed | Finding |
-|---|---|---|
-| `tests/test_gemini_live.py::test_two_sides_stay_separate_and_in_order` | An estimated line end was 3000 to 3500 ms instead of about 1500 ms | **Cause found:** when the provider's answer arrives after the next sound was sent, the estimated end runs into it. Reproduced on demand with a fake answer 0.15 s late. A 0.3 s delay also **lost a line** at the end of a session. Being fixed on `feature/live-audio` |
-| `tests/test_gemini_live.py::test_a_dropped_session_is_resumed_without_losing_or_repeating` | No line was stored before the stream timed out | Not yet investigated |
-| `tests/test_livekit_integration.py::test_separate_audio_from_both_sides_reaches_the_pipeline` | One pitch reading on one side was close to the other side's tone | Not yet investigated |
+There are no known failures. In the last checks one LiveKit test failed in 1 of 490 because
+of how it measured sound at the edge of a dropout. Its check was replaced by a stricter one,
+which then passed 24 of 24 times under load.
 
 ## Security and privacy
 
