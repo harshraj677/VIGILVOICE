@@ -230,9 +230,8 @@ async def token(call_id: UUID, body: TokenRequest, request: Request,
             raise ApiError(409, "Record the notice to both sides first.")
         identity = f"officer-{officer.id}"
     else:
-        # PENDING (gap G7): the calling devices have no sign-in of their own yet.
-        if cfg.app_env != "development":
-            raise ApiError(503, "Device sign-in is not built yet.")
+        # The devices have no sign-in of their own (gap G7). The signed-in officer who
+        # asks for this token vouches for whoever is given it, for this call and side.
         identity = body.role
     listener = body.role == "listener"
     value = room_token(cfg, str(call_id), identity, publish=not listener, hidden=listener)
@@ -341,6 +340,18 @@ async def ws_ticket(request: Request,
                 token_hash=ticket_hash(ticket), officer_id=UUID(officer.id),
                 expires_at=func.clock_timestamp() + timedelta(seconds=seconds)))
     return {"ticket": ticket, "expiresInSeconds": seconds}
+
+
+@general.get("/contacts")
+async def contacts(request: Request,
+                   officer: Officer = Depends(require_monitor)) -> dict[str, Any]:
+    """Whom an officer may start a call to. Numbers are cut to their last four digits."""
+    async with database():
+        rows = await repo_of(request).contacts(officer.prison_id, officer.id)
+    return {"contacts": [{"inmateId": str(inmate.id), "prisonerNo": inmate.prisoner_no,
+                          "inmateName": inmate.name, "contactId": str(contact.id),
+                          "relation": contact.relation, "phoneEnd": contact.phone_e164[-4:],
+                          "private": contact.privileged} for inmate, contact in rows]}
 
 
 @general.get("/health")

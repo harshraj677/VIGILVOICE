@@ -268,6 +268,28 @@ class ApiLive:
                 await audit.append(s, actor, action, f"call:{call_id}")
             return live, monitored
 
+    async def of_device(self, call_id: UUID) -> tuple[LiveSession, bool] | None:
+        """A device's token names its call but not the prison. Only prisons with a call
+        that has not ended are asked."""
+        for prison_id in await self.open_prisons():
+            found = await self.get(prison_id, call_id)
+            if found:
+                return found
+        return None
+
+    async def contacts(self, prison_id: str, officer_id: str
+                       ) -> list[tuple[Inmate, ApprovedContact]]:
+        """Whom this prison's inmates may call: verified contacts only. Audited."""
+        async with transaction(self.sessions, prison_id) as s:
+            rows = await s.execute(
+                select(Inmate, ApprovedContact)
+                .join(ApprovedContact, ApprovedContact.inmate_id == Inmate.id)
+                .where(ApprovedContact.verified_at.is_not(None))
+                .order_by(Inmate.prisoner_no, ApprovedContact.relation, ApprovedContact.id))
+            found = [(row[0], row[1]) for row in rows.all()]
+            await audit.append(s, officer_id, "live_contacts_viewed", f"prison:{prison_id}")
+            return found
+
     async def detail(self, prison_id: str, call_id: UUID
                      ) -> tuple[list[LiveParticipant], list[LiveTrack], bool]:
         """Who took part, their tracks, and whether a recording is stored."""
@@ -290,9 +312,10 @@ class ApiLive:
         async with transaction(self.sessions, prison_id) as s:
             return [(row[0], row[1]) for row in (await s.execute(query)).all()]
 
-    async def notice(self, prison_id: str, call_id: UUID, side: str, officer_id: str
+    async def notice(self, prison_id: str, call_id: UUID, side: str, actor: str
                      ) -> LiveSession | None:
-        """An officer states that this side heard the notice. None: not allowed now."""
+        """An officer states that this side heard the notice, or its own device says it
+        was accepted. None: not allowed now."""
         async with transaction(self.sessions, prison_id) as s:
             await lock(s, 3, str(call_id))
             live = await s.get(LiveSession, call_id)
@@ -306,7 +329,7 @@ class ApiLive:
                     await s.execute(update(Call).where(Call.id == call_id)
                                     .values(notice_played_at=await now(s)))
                     await set_status(s, live, "ready")
-                await audit.append(s, officer_id, "live_notice_recorded", f"call:{call_id}",
+                await audit.append(s, actor, "live_notice_recorded", f"call:{call_id}",
                                    {"side": side})
             return live
 
@@ -341,13 +364,14 @@ class WorkerLive:
                                    .order_by(LiveSession.created_at))
             return [(row[0], row[1]) for row in rows.all()]
 
-    async def presence(self, call_id: UUID, present: set[str]) -> None:
-        """Record who joined or left since the last look."""
+    async def presence(self, call_id: UUID, present: set[str]) -> float:
+        """Record who joined or left since the last look. Returns for how many seconds
+        a party who was here has been gone; 0 if none has."""
         async with transaction(self.sessions) as s:
             await lock(s, 3, str(call_id))
             live = await s.get(LiveSession, call_id)
             if live is None or live.status == "ended":
-                return
+                return 0
             for side in ("inmate", "outside"):
                 row = await s.get(LiveParticipant, (call_id, side))
                 here = side in present
@@ -366,6 +390,10 @@ class WorkerLive:
                 await s.flush()
                 kind = "participant_joined" if here else "participant_left"
                 await emit(s, live, f"session.{kind}", side=side)
+            gone = await s.scalar(select(func.extract("epoch", func.max(
+                func.clock_timestamp() - LiveParticipant.last_left_at))).where(
+                LiveParticipant.call_id == call_id, LiveParticipant.connected.is_(False)))
+            return float(gone or 0)
 
     async def beat(self, owner: str, lease_s: float, call_ids: list[UUID]) -> None:
         """Say this worker is alive and keep the calls it is capturing."""
@@ -591,7 +619,8 @@ class WorkerLive:
                 return
             row = upsert(LivePartial).values(
                 call_id=call_id, channel=channel, prison_id=live.prison_id,
-                start_ms=start_ms, text=content[:1000], updated_at=func.clock_timestamp())
+                start_ms=start_ms, text=content[-1000:],  # the newest words
+                updated_at=func.clock_timestamp())
             await s.execute(row.on_conflict_do_update(
                 index_elements=["call_id", "channel"], set_={
                     "start_ms": row.excluded.start_ms, "text": row.excluded.text,

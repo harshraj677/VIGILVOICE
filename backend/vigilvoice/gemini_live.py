@@ -193,7 +193,8 @@ class GeminiLiveStream:
         self._sounds: list[list[int]] = []
         self._answered_ms = start_ms  # sound before this is answered for
         self._unsure = 0  # how many of the oldest sounds the last line may have covered too
-        self._mid_line = False  # partials have come since the last line
+        self._partial = ""  # the line being spoken, as far as it has come
+        self._languages: dict[str, str | None] = {}  # of each line given, by its text
         self._last_lines: list[types.Transcription] | None = None  # a list once audio ended
         self._last_message = monotonic()
         self._unheard_since: float | None = None  # when speech was sent, if none came since
@@ -228,33 +229,44 @@ class GeminiLiveStream:
         if message.go_away:
             self.expired = True  # Google is about to end this session
         content = message.server_content
-        if content is None:
-            return
-        if content.interim_input_transcription and content.interim_input_transcription.text:
+        interim = content and content.interim_input_transcription
+        if interim and interim.text:
             if 0 < self._unsure < len(self._sounds):
                 # The first partial since a line, and there is newer sound: it is about
                 # that, and the line did cover the sounds we were unsure of.
                 self._answered_ms = self._sounds[self._unsure - 1][1]
                 del self._sounds[:self._unsure]
-            self._unsure, self._mid_line, self._unheard_since = 0, True, None
+            self._unsure, self._partial, self._unheard_since = 0, interim.text, None
             start = self._sounds[0][0] if self._sounds else max(self.sent_until, 0)
             self._results.append(LiveResult(
-                content.interim_input_transcription.text, False, start,
-                max(self.sent_until, start), timing="estimated", stream_id=self.stream_id))
-        final = content.input_transcription
+                interim.text, False, start, max(self.sent_until, start), timing="estimated",
+                stream_id=self.stream_id))
+        final = content and content.input_transcription
         if final and final.text and final.text.strip():
-            self._mid_line, self._unheard_since = False, None
-            self.owner.patience.pop(self.key, None)
-            start_ms = self._to_call(seconds(final.start_offset))
-            end_ms = self._to_call(seconds(final.end_offset))
-            if start_ms is not None and end_ms is not None and start_ms <= end_ms:
-                self._sounds = [[max(a, end_ms), b] for a, b in self._sounds if b > end_ms]
-                self._answered_ms, self._unsure = end_ms, 0
-                self._add(final, start_ms, end_ms, "provider")
-            elif self._last_lines is not None:
-                self._last_lines.append(final)  # placed together, in finish()
-            else:
-                self._add(final, *self._covered(), "estimated")
+            self._line(final)
+        activity = message.voice_activity
+        said = self._partial.strip()
+        if said and activity \
+                and activity.voice_activity_type is types.VoiceActivityType.ACTIVITY_END:
+            # The speech has ended, and the line, which comes before this, did not come. So
+            # it is with Hindi and Kannada words already given in this session (measured on
+            # 29 Dec 2026). The last partial held all of them each time.
+            self._line(types.Transcription(text=said, language_code=self._languages.get(said)))
+
+    def _line(self, final: types.Transcription) -> None:
+        self._partial, self._unheard_since = "", None
+        self._languages[(final.text or "").strip()] = final.language_code
+        self.owner.patience.pop(self.key, None)
+        start_ms = self._to_call(seconds(final.start_offset))
+        end_ms = self._to_call(seconds(final.end_offset))
+        if start_ms is not None and end_ms is not None and start_ms <= end_ms:
+            self._sounds = [[max(a, end_ms), b] for a, b in self._sounds if b > end_ms]
+            self._answered_ms, self._unsure = end_ms, 0
+            self._add(final, start_ms, end_ms, "provider")
+        elif self._last_lines is not None:
+            self._last_lines.append(final)  # placed together, in finish()
+        else:
+            self._add(final, *self._covered(), "estimated")
 
     def _covered(self) -> tuple[int, int]:
         """The sound a line may cover. Google ends a line with a pause, so it is none
@@ -299,7 +311,7 @@ class GeminiLiveStream:
             if isinstance(error, Exception):
                 self.owner.raise_for(error)
             raise error
-        since = self._last_message if self._mid_line else self._unheard_since
+        since = self._last_message if self._partial else self._unheard_since
         patience = self.owner.patience.get(self.key, self.cfg.live_stall_s)
         if since is not None and monotonic() - since > patience:
             self.owner.patience[self.key] = patience * 2
@@ -369,13 +381,13 @@ class GeminiLiveStream:
     async def _settled(self, lines: list[types.Transcription]) -> bool:
         """Wait until Google has had all the audio and has no more to say about it.
         False: a line may be missing."""
-        if not self._sounds and not self._mid_line:
+        if not self._sounds and not self._partial:
             return True  # all of it was answered before the end
         deadline = monotonic() + FINISH_WAIT_S
         arrived = asyncio.create_task(self._arrived())
         try:
             while True:
-                known = arrived.done() and not arrived.exception() and not self._mid_line
+                known = arrived.done() and not arrived.exception() and not self._partial
                 if known and monotonic() - max(self._last_message,
                                                arrived.result()) > QUIET_AFTER_S:
                     return True

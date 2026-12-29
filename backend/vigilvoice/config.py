@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     capture_start_s: float = Field(default=15, gt=0)  # from the notice to audio being received
     audio_warn_s: float = Field(default=3, gt=0)  # a party without audio: unmonitored
     audio_timeout_s: float = Field(default=15, gt=0)  # then the call is ended
+    party_left_s: float = Field(default=20, gt=0)  # to come back; then the call is ended
     ws_ticket_s: float = Field(default=30, gt=0, le=60)
     ws_max_minutes: float = Field(default=15, gt=0, le=60)  # then sign in again
     # Live speech-to-text. Off unless both are set. A free-tier key lets Google use

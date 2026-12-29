@@ -25,12 +25,12 @@ from .live import WorkerLive
 from .live_pipeline import (RATE, Health, LiveResult, LiveTranscriber, PendingLiveTranscriber,
                             SidePipeline)
 from .live_recording import LiveRecorder, complete
-from .livekit_service import SIDES, LiveKitRooms, Rooms, check_url, configured, room_token
+from .livekit_service import (AGENT, SIDES, LiveKitRooms, Rooms, check_url, configured,
+                              room_token)
 from .models import LiveSession
 from .storage import LocalAudioStore
 
 log = logging.getLogger("vigilvoice.live_worker")
-AGENT = "vigilvoice-ingest"
 LEASE_S = 20
 TICK_S = 1.0
 ROOM_GRACE = timedelta(seconds=15)
@@ -182,14 +182,20 @@ class Ingest:
         await self.recorder.open()  # nothing is heard that cannot be kept
         self._wire()
         recording = asyncio.create_task(self.recorder.run())
-        pipelines = [asyncio.create_task(p.run()) for p in self.pipelines.values()]
-        for task in (recording, *pipelines):
-            task.add_done_callback(self._ended)
+        recording.add_done_callback(self._ended)
+        pipelines: list[asyncio.Task[None]] = []
         try:
             token = room_token(self.cfg, str(self.call_id), AGENT, publish=False)
             await asyncio.wait_for(self.room.connect(
                 self.cfg.livekit_url, token, rtc.RoomOptions(auto_subscribe=False)), 15)
+            # The database lets no audio out to a provider until capture is confirmed, and
+            # a refusal lasts for the call. So confirm it first; what arrives meanwhile waits.
+            await self.repo.capture_state(self.call_id, [])
             self.joined = True
+            for pipeline in self.pipelines.values():
+                task = asyncio.create_task(pipeline.run())
+                task.add_done_callback(self._ended)
+                pipelines.append(task)
             for participant in self.room.remote_participants.values():
                 for publication in participant.track_publications.values():
                     if participant.identity in SIDES \
@@ -303,7 +309,11 @@ class Supervisor:
                 await self.repo.begin_end(call_id, "room_closed")
                 await self._stop_ingest(call_id)
             return
-        await self.repo.presence(call_id, present)
+        if await self.repo.presence(call_id, present) > self.cfg.party_left_s:
+            # Hung up, or did not come back: nobody is left to talk to.
+            await self.rooms.delete(room)
+            await self.repo.begin_end(call_id, "party_left")
+            return
         if not monitored:
             return
 

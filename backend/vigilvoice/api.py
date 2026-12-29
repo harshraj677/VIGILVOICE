@@ -14,11 +14,13 @@ from starlette.middleware.base import RequestResponseEndpoint
 from .auth import Officer, require_uploader
 from .auth_api import router as auth_router
 from .body_limit import BodyLimit
+from .call_page import router as call_page_router
 from .config import Settings
 from .db import API_ROLE, make_app_engine, make_sessions, verify
 from .errors import ApiError
 from .detection_api import calls_router as detection_calls_router
 from .detection_api import router as detection_router
+from .device_api import router as device_router
 from .live import ApiLive
 from .live_api import general as live_general_router
 from .live_api import router as live_router
@@ -105,6 +107,8 @@ def create_app(settings: Settings | None = None, queue: JobQueue | None = None,
     app.include_router(live_ws_router)
     app.include_router(live_router)
     app.include_router(live_general_router)
+    app.include_router(device_router)
+    app.include_router(call_page_router)
     app.include_router(detection_router)
     app.include_router(detection_calls_router)
 
@@ -112,7 +116,8 @@ def create_app(settings: Settings | None = None, queue: JobQueue | None = None,
     async def no_store(request: Request, call_next: RequestResponseEndpoint) -> Response:
         response = await call_next(request)
         path = request.url.path  # evidence and sign-in answers are never cached
-        if "/transcript" in path or path.startswith(("/v1/live", "/v1/auth", "/v1/recordings")):
+        if "/transcript" in path or path.startswith(
+                ("/v1/live", "/v1/auth", "/v1/recordings", "/v1/device")):
             response.headers["Cache-Control"] = "no-store"
         return response
 

@@ -71,11 +71,14 @@ def pitch(pcm: bytes) -> int:
 class FakeGoogle:
     """Answers as the real service was measured to on 29 Dec 2026: a line for each sound
     once a second of quiet follows it, or at the end of the audio; partials meanwhile;
-    nothing for noise. A slow upload delays everything, also the answer to a ping."""
+    nothing for noise. A slow upload delays everything, also the answer to a ping. With
+    drops_repeats, as for Hindi and Kannada: words it has already given in the session
+    come only as a partial, and then it says that the speech has ended."""
 
     def __init__(self) -> None:
         self.mode = "ok"
         self.offsets = False
+        self.drops_repeats = False
         self.drop_after: int | None = None  # pieces, in the first session only
         self.answer_after_ms = 1000  # of audio since the sound: not time, so that a
         self.upload_delay_s = 0.0    # busy machine changes nothing. This one is time.
@@ -113,13 +116,14 @@ class FakeGoogle:
         self.pieces.append([])
         await ws.send(json.dumps({"setupComplete": {"sessionId": f"fake-{number}"}}))
         sounds: list[list[int]] = []  # not answered: session ms of each piece with sound
+        said: set[str] = set()
         position = 0
         async for raw in ws:
             message = json.loads(raw)
             realtime = message.get("realtime_input") or message.get("realtimeInput") or {}
             if realtime.get("audio_stream_end") or realtime.get("audioStreamEnd"):
                 for heard in sounds:
-                    await self.answer(ws, heard, self.pieces[number])
+                    await self.answer(ws, heard, self.pieces[number], said)
                 sounds = []
                 await ws.send(json.dumps({"serverContent": {"turnComplete": True}}))
                 continue
@@ -143,20 +147,27 @@ class FakeGoogle:
                     await ws.send(PARTIAL)
             position += len(pcm) // 32
             while sounds and position - sounds[0][-1] - 100 >= self.answer_after_ms:
-                await self.answer(ws, sounds.pop(0), self.pieces[number])
+                await self.answer(ws, sounds.pop(0), self.pieces[number], said)
                 if sounds:  # one line at a time: partials of the next only now
                     await ws.send(PARTIAL)
 
     async def answer(self, ws: ServerConnection, heard: list[int],
-                     pieces: list[bytes]) -> None:
+                     pieces: list[bytes], said: set[str]) -> None:
         if self.mode == "no_last_line" and len(heard) < 5:
             return
         sound = b"".join(pieces[ms // 100] for ms in heard)
         line: dict[str, Any] = {"text": f"tone {pitch(sound)}", "languageCode": "en-IN"}
+        end = f"{(heard[-1] + 100) / 1000:.3f}s"
         if self.offsets:
-            line |= {"startOffset": f"{heard[0] / 1000:.3f}s",
-                     "endOffset": f"{(heard[-1] + 100) / 1000:.3f}s"}
-        await ws.send(json.dumps({"serverContent": {"inputTranscription": line}}))
+            line |= {"startOffset": f"{heard[0] / 1000:.3f}s", "endOffset": end}
+        if self.drops_repeats and line["text"] in said:
+            content: dict[str, Any] = {"interimInputTranscription": {"text": f" {line['text']}"}}
+        else:
+            content = {"inputTranscription": line}
+        said.add(line["text"])
+        await ws.send(json.dumps({"serverContent": content}))
+        await ws.send(json.dumps({"voiceActivity": {
+            "type": "ACTIVITY_END", "audioOffset": end}}))
 
     @contextlib.asynccontextmanager
     async def serving(self) -> AsyncIterator[int]:
@@ -419,6 +430,24 @@ def test_a_last_line_that_never_comes_is_a_gap(
     assert [(a, b) for _, a, b, _, _ in lines(db)] == [(0, 1000)]
     assert ("inmate", "partial") in sink.partials
     assert sink.gaps == [("inmate", 3000, 3400, "not_transcribed")]
+
+
+def test_words_said_again_are_kept_though_google_sends_no_line_for_them(
+        api: TestClient, db: Database, rooms: FakeRooms, live_cfg: Settings,  # noqa: F811
+        worker: Worker, google: FakeGoogle) -> None:  # noqa: F811
+    """Before, each repeat was a gap in the transcript, and after live_stall_s the session
+    was taken for dead and replaced."""
+    sid = capturing(api, db, rooms, worker)
+    google.drops_repeats = True
+    talk = {"inmate": tone(440, 1000) + silence(1500) + tone(440, 900) + silence(16_600)
+            + tone(660, 1000) + silence(1500) + tone(440, 800) + silence(500)}
+    sink, _ = call_through_google(worker, google, gemini_cfg(live_cfg), sid, talk)
+    assert [row[1:] for row in lines(db)] == [
+        (0, 1000, "tone 440", "estimated"), (2500, 3400, "tone 440", "estimated"),
+        (20000, 21000, "tone 660", "estimated"), (22500, 23300, "tone 440", "estimated")]
+    assert not sink.gaps
+    assert [r[1:3] for r in streams(db)] == [("closed", None)]
+    assert query(db.owner, "SELECT DISTINCT lang FROM transcript_segments") == [("en-IN",)]
 
 
 def test_an_upload_too_slow_to_wait_for_is_a_gap(

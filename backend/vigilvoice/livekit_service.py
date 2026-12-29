@@ -3,12 +3,14 @@
 from datetime import timedelta
 from typing import Protocol
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from livekit import api
 
 from .config import Settings
 
 SIDES = ("inmate", "outside")  # identities in a room; the side comes from these
+AGENT = "vigilvoice-ingest"  # the server-side participant that captures a monitored call
 TOKEN_TTL = timedelta(minutes=2)  # to join. LiveKit keeps a joined client connected
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 
@@ -55,6 +57,24 @@ def room_token(cfg: Settings, room: str, identity: str, *, publish: bool,
         can_publish_sources=["microphone"] if publish else [])
     return (api.AccessToken(cfg.livekit_api_key, cfg.livekit_api_secret.get_secret_value())
             .with_identity(identity).with_ttl(TOKEN_TTL).with_grants(grants).to_jwt())
+
+
+def party(cfg: Settings, token: str) -> tuple[UUID, str] | None:
+    """The call and side a party's room token was issued for. None if it is not one:
+    forged, expired, or issued to a listener or the worker."""
+    if not configured(cfg):
+        return None
+    try:
+        claims = api.TokenVerifier(cfg.livekit_api_key,
+                                   cfg.livekit_api_secret.get_secret_value(),
+                                   leeway=timedelta(0)).verify(token)
+        grants = claims.video
+        if claims.identity not in SIDES or not grants or not grants.room_join \
+                or not grants.can_publish:
+            return None
+        return UUID(grants.room), claims.identity
+    except Exception:  # whatever is wrong with it, the answer is the same
+        return None
 
 
 class Rooms(Protocol):

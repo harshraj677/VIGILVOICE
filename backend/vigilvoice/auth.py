@@ -55,13 +55,17 @@ def token_hash(token: str) -> str:
 
 
 def same_origin(request: HTTPConnection) -> bool:
-    """Browsers send Origin with every request that changes something."""
-    if request.headers.get("sec-fetch-site") == "cross-site":
-        return False
+    return request.headers.get("sec-fetch-site") != "cross-site" and known_origin(request)
+
+
+def known_origin(request: HTTPConnection) -> bool:
+    """This service's own pages or DASHBOARD_ORIGIN. Browsers send Origin with every
+    request that changes something and with every WebSocket."""
     origin = request.headers.get("origin")
     if origin is None:
         return True  # not a browser, so not a forged browser request
-    own = f"{request.url.scheme}://{request.url.netloc}"
+    scheme = {"ws": "http", "wss": "https"}.get(request.url.scheme, request.url.scheme)
+    own = f"{scheme}://{request.url.netloc}"
     allowed = request.app.state.settings.dashboard_origin
     return origin == own or bool(allowed and origin == allowed)
 
