@@ -37,8 +37,9 @@ compliance or readiness for production.
 > without the Module 02 fixes. The merged copy results and browser flows in section 10 are from before
 > that change.
 
-> **Later still:** the proposal was made again for `feature/live-audio`. The dashboard's migration is now
-> `0012`, because `0011` is the recording of a live call; read `0011` below as `0012`. Patch 3 is no longer needed.
+> **Later still:** recorded and live audio are now on `main`. The order is now `0007`, `0009`, `0010`, `0011`, `0008`, and the
+> dashboard's migration is `0012`; read `0011` below as `0012`. Patch 3 and the adoption step are no longer needed.
+> The [proposal](../../backend/proposals/integration/README.md) is current; where this report differs, the proposal is right.
 
 ### Audit of each part, on this branch
 

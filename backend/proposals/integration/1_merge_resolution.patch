@@ -278,7 +278,7 @@ index 2a8f612..962ba23 100644
  `GET /v1/search`, `GET /v1/reports`, `GET /v1/audit`, `/v1/admin/*`.
  
 diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
-index 5bf9902..b7ebfb5 100644
+index 3ff93c8..226f83a 100644
 --- a/ARCHITECTURE.md
 +++ b/ARCHITECTURE.md
 @@ -8,9 +8,9 @@ specification's full design is in
@@ -316,16 +316,18 @@ index 5bf9902..b7ebfb5 100644
  
  The live and detection workers coordinate through PostgreSQL: leases on job rows,
  `FOR UPDATE SKIP LOCKED`, and heartbeats in `live_workers`. Upload jobs use a file
-@@ -59,7 +59,7 @@ real server.
+@@ -59,7 +59,9 @@ real server.
  
  ### Database
  
--Migrations in `backend/migrations/versions/`. `0008` (alerts) is on Module 4's branch:
-+Migrations `0001` to `0011`, in `backend/migrations/versions/`:
+-Migrations in `backend/migrations/versions/`. `0008` (alerts) is on Module 4's branch, not yet on `main`:
++Migrations in `backend/migrations/versions/`. They run in the order `0001` to `0007`, `0009` to `0011`, then `0008`,
++because Module 4 joined after the others:
++
  
  | Migration | Adds |
  |---|---|
-@@ -70,6 +70,7 @@ Migrations in `backend/migrations/versions/`. `0008` (alerts) is on Module 4's b
+@@ -70,6 +72,7 @@ Migrations in `backend/migrations/versions/`. `0008` (alerts) is on Module 4's b
  | `0005` | `live_workers` (heartbeats), `live_partials` and `ws_tickets` behind row-level security |
  | `0006` | `transcription_streams`; provider sessions refused for calls that may not be transcribed |
  | `0007` | `detection_jobs`, `detections`, `detection_evidence`; jobs only for monitored calls |
@@ -333,7 +335,7 @@ index 5bf9902..b7ebfb5 100644
  | `0009` | `officer_credentials` (scrypt hashes, lockout) and `officer_sessions` (token hashes); the API cannot set a password |
  | `0010` | `calls.reprocess_requested_at`: a supervisor's request to transcribe a failed recording again |
  | `0011` | The live worker may store a call's recording and its SHA-256, once; nobody can change them |
-@@ -91,11 +92,14 @@ Two database roles: `vigilvoice_api` (sees only the signed-in officer's prison)
+@@ -91,11 +94,14 @@ Two database roles: `vigilvoice_api` (sees only the signed-in officer's prison)
  - Each read of transcript content is written to the audit log in the same
    transaction.
  
@@ -350,24 +352,27 @@ index 5bf9902..b7ebfb5 100644
  | Calling app | Joins the LiveKit room as the browser page does (needs device sign-in, G7) |
  | Phone line | A SIP trunk joins the outside party's phone to the room. Blocked: [what it needs](backend/docs/LIVE_MONITORING.md#the-phone-line-sip-not-built-and-what-it-needs) |
 diff --git a/CONTRIBUTING.md b/CONTRIBUTING.md
-index 0218cbb..823d530 100644
+index 5b4beb4..d7657d1 100644
 --- a/CONTRIBUTING.md
 +++ b/CONTRIBUTING.md
-@@ -59,17 +59,18 @@ row-level security, the audit log, database migrations, and the severity rules.
-   | `0009` | Officer sign-in | `feature/recorded-audio` |
-   | `0010` | Module 1, reprocessing | `feature/recorded-audio` |
-   | `0011` | Module 2, the recording of a live call | `feature/live-audio` |
+@@ -59,13 +59,14 @@ row-level security, the audit log, database migrations, and the severity rules.
+   | `0009` | Officer sign-in | `main` |
+   | `0010` | Module 1, reprocessing | `main` |
+   | `0011` | Module 2, the recording of a live call | `main` |
 +  | `0012` | Proposed, not approved: dashboard audit viewer and closing accounts | `backend/proposals/` |
  
  - **Claim the next number with the team before writing one**, by adding it here.
--- `0008` and `0009` both continue from `0007`, so the second to merge joins the chain: it sets
--  `down_revision` in its first migration to the last one already on `main` (`"0008"` in
--  `0009`, or `"0011"` in `0008`). `alembic heads` must then print one line.
-+- `0008` and `0009` were written side by side. In the merged code `0009` follows `0008`, so
-+  `alembic heads` prints one line. A database that ran `feature/recorded-audio` or
-+  `feature/live-audio` alone lacks alerts: see `backend/proposals/integration/README.md`.
+-- `0009` to `0011` reached `main` first, so Module 4 joins the chain: in `0008_alerts.py` set
++- `0009` to `0011` reached `main` first, so Module 4 joined the chain: `0008_alerts.py` has
+   `down_revision = "0011"`. `alembic heads` must then print one line. Chained this way, `0008`
+   upgraded and downgraded cleanly on an empty test database.
+ - **If your database is already at `0008`**, back it up and run `alembic downgrade 0007`
+-  *before* that edit, then `alembic upgrade head` after it. Otherwise Alembic would treat
++  *before* you pull that change, then `alembic upgrade head` after it. Otherwise Alembic would treat
+   `0009` to `0011` as applied and never run them. The downgrade refuses once an alert exists;
+   in that case use a fresh development database.
  - `0009` and `0010` were pushed as `0008` and `0009` for a few hours on 29 December. If
-   you ran them on a local database then, correct its version once: `alembic stamp 0009`
+@@ -73,7 +74,7 @@ row-level security, the audit log, database migrations, and the severity rules.
    if it says `0008`, or `alembic stamp 0010` if it says `0009`.
  - Never edit a migration that is already on `main`. Add a new one.
  - Each migration needs an upgrade, a downgrade (or a downgrade that refuses safely,
@@ -377,7 +382,7 @@ index 0218cbb..823d530 100644
    roles only what they need.
  
 diff --git a/PROJECT_STATUS.md b/PROJECT_STATUS.md
-index a7f0c9f..3e80453 100644
+index 7ea1e5c..7968e57 100644
 --- a/PROJECT_STATUS.md
 +++ b/PROJECT_STATUS.md
 @@ -59,13 +59,13 @@ T6 have not been run as written.
@@ -396,13 +401,14 @@ index a7f0c9f..3e80453 100644
  
  **Synthetic evaluation, not real-world accuracy:** 25 invented, typed conversations
  (15 concerning, 9 harmless, 1 with missing words). First run: 24 of 25 matched their
-@@ -81,13 +81,35 @@ a Hindi-English threat to a witness's family that the model called coercion. Res
- Migration `0007` was reviewed, and applied to the original developer's development
- database after a verified backup. It changed no existing rows.
+@@ -101,19 +101,35 @@ holds the audio.
  
--## Modules 04 and 05, calling app
-+## Module 04: alerts and incidents
-+
+ ## Module 04: alerts and incidents
+ 
+-Built by a teammate on `feature/module-04-alerts` and open as
+-[pull request 1](https://github.com/harshraj677/VIGILVOICE/pull/1). **It is not on `main`** and was
+-not tested here. Before it can merge it has to take in the current `main`: see
+-[CONTRIBUTING.md](CONTRIBUTING.md#database-migrations).
 +| Built and tested | Remaining |
 +|---|---|
 +| **One alert for each new finding**, in the transaction that stores it; a repeat never makes a second | A run with real Gemini findings: tests use the real worker with a fake model |
@@ -421,36 +427,63 @@ index a7f0c9f..3e80453 100644
 +once an alert on the old one is closed; `live_events.call_id` may be null; and the live worker
 +takes the event lock before the audit lock when it starts a transcript, as the rest of the code does, to
 +avoid a deadlock.
-+
+ 
+-## Module 05 and the calling app
 +## Module 05, calling app
  
- Not started. Planned interfaces: [API_CONTRACTS.md](API_CONTRACTS.md#4-planned-contracts-not-built).
+-Not started. Planned interfaces: [API_CONTRACTS.md](API_CONTRACTS.md#4-planned-contracts-not-built).
++The dashboard is in `dashboard/` and two apps are in `mobile/`, tested in a browser only. See the reports for
++[Module 05](VIGILVOICE_DOCS/05_MODULE_5_OFFICER_DASHBOARD/MODULE_05_FINAL_REPORT.md) and
++[Module 07](VIGILVOICE_DOCS/07_MOBILE_APPLICATION/MODULE_07_FINAL_REPORT.md).
  
  ## Test status
  
--29 December 2026, on the original developer's laptop, on `feature/live-audio`.
-+**The merged code has its own results in the pull request.** The table below is for
-+`feature/live-audio` alone, 29 December 2026, on the original developer's laptop.
+-29 December 2026, on the original developer's laptop, on `main` after Modules 1 and 2 were merged in.
+-Run as three groups in parallel.
++**The merged code has its own results in its pull request.** The table below is for `main` before
++Modules 4 to 8, 29 December 2026, on the original developer's laptop, run as three groups in parallel.
  
  | Kind of test | Result |
  |---|---|
 diff --git a/README.md b/README.md
-index 60672f2..e28acf4 100644
+index d3437d1..7aa70ea 100644
 --- a/README.md
 +++ b/README.md
-@@ -49,7 +49,7 @@ be missed, while most calls are ordinary family conversations.
+@@ -49,8 +49,8 @@ be missed, while most calls are ordinary family conversations.
  | 1. Recorded audio analysis | Upload, checks, conversion, transcript storage and reading | Built and tested with synthetic audio: Gemini transcription, playback, reprocessing. **Not complete**: no search or encryption |
  | 2. Live monitoring and transcription | LiveKit calls, each side captured separately, Gemini live transcription, events | Calls between two browsers, live transcript and two-channel recording, tested with synthetic speech. **Not complete**: no phone line, no spoken notice |
  | 3. AI threat detection | Analysis of transcripts into evidence-backed findings for review | Backend built and tested on invented text. Not real-world accuracy |
 -| 4. Alerts and incidents | Alert queue, acknowledge, escalate, close | Not started |
+-| 5. Officer dashboard | Screens, reports, analytics | Not started |
 +| 4. Alerts and incidents | Alert queue, assignment, review, escalation, incidents | Backend built and tested with a fake model. No timed escalation; no real sign-in |
- | 5. Officer dashboard | Screens, reports, analytics | Not started |
++| 5. Officer dashboard | Screens, reports, analytics | Built in `dashboard/` and tested with synthetic data. The audit viewer needs a proposed migration |
  
  Details: [PROJECT_STATUS.md](PROJECT_STATUS.md).
+ 
+@@ -112,7 +112,7 @@ Copy-Item ..\deploy\.env.example ..\deploy\.env  # Docker settings
+ ```powershell
+ docker compose -f ..\deploy\compose.yaml up -d --wait   # vigilvoice-pg on 127.0.0.1:5433, vigilvoice-livekit on 7880-7882
+ .\.venv\Scripts\python -m vigilvoice.setup_db           # creates the two app roles
+-.\.venv\Scripts\python -m alembic upgrade head          # migrations 0001 to 0011
++.\.venv\Scripts\python -m alembic upgrade head          # all migrations
+ .\.venv\Scripts\python -m vigilvoice.setup_db --dev-officer TEST-001 --prison prison-a
+ ```
+ 
 diff --git a/TEAM_SETUP.md b/TEAM_SETUP.md
-index e95bdbc..1ce48d9 100644
+index e95bdbc..5cbb826 100644
 --- a/TEAM_SETUP.md
 +++ b/TEAM_SETUP.md
+@@ -77,8 +77,8 @@ This starts `vigilvoice-pg` on `127.0.0.1:5433` and `vigilvoice-livekit` on port
+ 
+ ```powershell
+ .\.venv\Scripts\python -m vigilvoice.setup_db           # creates the two app roles
+-.\.venv\Scripts\python -m alembic upgrade head          # applies 0001 to 0011
+-.\.venv\Scripts\python -m alembic current               # should print 0011 (head)
++.\.venv\Scripts\python -m alembic upgrade head          # applies all of them
++.\.venv\Scripts\python -m alembic current               # should print 0008 (head): it is the last
+ .\.venv\Scripts\python -m vigilvoice.setup_db --dev-officer TEST-001 --prison prison-a
+ ```
+ 
 @@ -120,11 +120,19 @@ machine and is **not authentication**.
  Live calls can be made in the browser at `http://127.0.0.1:8000/call`, after
  `.\.venv\Scripts\python -m vigilvoice.officers set-password TEST-001`.
@@ -484,15 +517,15 @@ index e95bdbc..1ce48d9 100644
  | Calling app | `feature/mobile-app` | [Task list](VIGILVOICE_DOCS/07_MOBILE_APPLICATION/DEVELOPMENT_TASKS.md) |
  
 diff --git a/VIGILVOICE_DOCS/PROJECT_STATUS.md b/VIGILVOICE_DOCS/PROJECT_STATUS.md
-index d5a3e11..00ad293 100644
+index 2c26b43..40dc30b 100644
 --- a/VIGILVOICE_DOCS/PROJECT_STATUS.md
 +++ b/VIGILVOICE_DOCS/PROJECT_STATUS.md
 @@ -2,7 +2,7 @@
  
  *As of 29 December 2026. Specification: Sections 1 and 13.*
  
--Parts of the backend for Modules 1, 2 and 3 are built. Module 1 is on `feature/recorded-audio` and Module 2 on `feature/live-audio`, which contains it. Live calls can be made between two browsers. They are transcribed by Gemini, tested on 29 December with **synthetic** English, Hindi and Kannada speech. Module 3 analyses transcripts into findings for a person to review, tested with the real model on 25 invented conversations. Recordings are transcribed by Gemini as well. No dashboard or app work exists.
-+Parts of the backend for Modules 1, 2 and 3 are built. Module 1 is on `feature/recorded-audio` and Module 2 on `feature/live-audio`, which contains it. Live calls can be made between two browsers. They are transcribed by Gemini, tested on 29 December with **synthetic** English, Hindi and Kannada speech. Module 3 analyses transcripts into findings for a person to review, tested with the real model on 25 invented conversations. Recordings are transcribed by Gemini as well. The dashboard is built ([report](05_MODULE_5_OFFICER_DASHBOARD/MODULE_05_FINAL_REPORT.md)). Two apps are built and were tested in a browser only ([report](07_MOBILE_APPLICATION/MODULE_07_FINAL_REPORT.md)).
+-Parts of the backend for Modules 1, 2 and 3 are built. Modules 1 to 3 are on `main`; Module 4 is in an open pull request. Live calls can be made between two browsers. They are transcribed by Gemini, tested on 29 December with **synthetic** English, Hindi and Kannada speech. Module 3 analyses transcripts into findings for a person to review, tested with the real model on 25 invented conversations. Recordings are transcribed by Gemini as well. No dashboard or app work exists.
++Parts of the backend for Modules 1, 2 and 3 are built. All three are on `main`. Live calls can be made between two browsers. They are transcribed by Gemini, tested on 29 December with **synthetic** English, Hindi and Kannada speech. Module 3 analyses transcripts into findings for a person to review, tested with the real model on 25 invented conversations. Recordings are transcribed by Gemini as well. The dashboard is built ([report](05_MODULE_5_OFFICER_DASHBOARD/MODULE_05_FINAL_REPORT.md)). Two apps are built and were tested in a browser only ([report](07_MOBILE_APPLICATION/MODULE_07_FINAL_REPORT.md)).
  
  **The event runs on 29 and 30 December 2026, for 36 hours.**
  
@@ -500,7 +533,7 @@ index d5a3e11..00ad293 100644
  | 1 | FastAPI, database, login, roles, audit log | Built, with password sign-in. No second factor |
  | 2 | Upload, transcription, transcript viewer, player | Upload, Gemini transcription, storage, reading, playback and reprocessing built. No search or screens |
  | 3 | Detection | Backend built: jobs, findings, evidence, review, API. Tested with the real model on invented text. M3-10 to M3-13 (scripted calls with people) not done |
--| 4 | Alerts | Not started |
+-| 4 | Alerts | Built on `feature/module-04-alerts`, in review. Not on `main` |
 +| 4 | Alerts | Backend built and tested with a fake model, 29 December: see [the summary](../PROJECT_STATUS.md#module-04-alerts-and-incidents). No timed escalation, playback rule or reopening |
  | 5 | Live calls | Backend built and tested with real speech-to-text. Browser page and recording built. No spoken notice or phone line. T4 to T6 not run |
 -| 6, 7 | Dashboard, app | Not started |

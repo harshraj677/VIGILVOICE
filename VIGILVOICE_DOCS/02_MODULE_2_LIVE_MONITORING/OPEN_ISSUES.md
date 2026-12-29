@@ -6,7 +6,7 @@ Checked against two versions:
 
 - **Ours**: `feature/module-05-dashboard` (`683febd` and uncommitted work). Its live-call code is the same as on
   `main`, except for small Module 04 additions in `live.py` and `live_ws.py`.
-- **Yours**: `feature/live-audio` at `2ff507e`, read and tested in a separate copy. Its own tests for live
+- **Yours**: `feature/live-audio` at `2ff507e`, now on `main`, read and tested in a separate copy. Its own tests for live
   calls, recording, the call page, sign-in and LiveKit passed there (227 tests in the files run).
 
 ## Summary
@@ -19,7 +19,7 @@ Checked against two versions:
 | 4 | Sound in the first second stops transcription for the call | Present | Fixed | Nothing |
 | 5 | Reading a call's status writes an audit entry each time | Present | Still present, from the code | Decide |
 | 6 | A side that is muted for 15 seconds ends a monitored call | Present | Still present, from the code | Confirm it is intended |
-| 7 | Migration `0011` is used twice | | Conflict | Agree the numbers |
+| 7 | Migration order | | Settled: `0008` follows `0011` | Review |
 | 8 | Two different designs under `/v1/device` | | Conflict | Agree one design |
 
 Issues 3 and 4 were confirmed fixed by your tests and by reading the code. The Module 07 crash test has not
@@ -79,23 +79,11 @@ should not write one for each request. For officers, consider one entry for each
 After 15 seconds without audio from one side (`AUDIO_TIMEOUT_S`) a monitored call ends with `no_audio`. This
 is a safe default, and the app warns about it. Please confirm that it is wanted when someone mutes on purpose.
 
-## 7. Migration numbers
+## 7. Migration order (settled by CONTRIBUTING.md on `main`)
 
-| Number | Your branch | Our proposal |
-|---|---|---|
-| `0008` | Kept free for alerts | Alerts |
-| `0009`, `0010` | Sign-in, reprocessing | The same |
-| `0011` | **Recording of a live call** | **Audit viewer and closing accounts** (not applied) |
-
-**Proposed:** you keep `0011`, because it is pushed. The dashboard proposal becomes `0012`. Sign-in (`0009`) or
-alerts (`0008`) must still change one line so that there is one chain; see CONTRIBUTING.md.
-
-A trial merge of all our work with your branch, in a separate copy, has conflicts in 11 files. Three are
-code: `api.py`, `auth.py` and `tests/conftest.py`. The rest are documents. All are settled in
-[the proposal](../../backend/proposals/integration/README.md).
-
-**Your own development database needs one extra step.** If it ran `feature/live-audio`, it says `0011` but has
-no alert tables, and `alembic upgrade head` will not tell you. Use `adopt_alerts.py` from the proposal.
+`0009` to `0011` are on `main`, so Module 04's `0008` follows `0011`: one line in our file, none in yours. The dashboard
+proposal is `0012`. A trial merge with `main` at `7ba230d` has 11 conflicts, three of them in code (`api.py`, `auth.py` and
+`tests/conftest.py`). All are settled in [the proposal](../../backend/proposals/integration/README.md).
 
 ## 8. Device sign-in
 
