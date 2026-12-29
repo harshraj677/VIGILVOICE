@@ -9,6 +9,7 @@
 // Another language: add it to Lang and LANGS in i18n.ts and as a third text here.
 export const PHRASES = {
   // Reports, evidence and labels
+  "Karnataka State Police": ["ಕರ್ನಾಟಕ ರಾಜ್ಯ ಪೊಲೀಸ್", "कर्नाटक राज्य पुलिस"],
   "Critical": ["ಅತಿ ಗಂಭೀರ", "अति गंभीर"],
   "High": ["ಹೆಚ್ಚು", "अधिक"],
   "Medium": ["ಮಧ್ಯಮ", "मध्यम"],
@@ -952,6 +953,8 @@ export const PHRASES = {
   "Only the assigned officer can close this alert.": ["ವಹಿಸಿಕೊಂಡ ಅಧಿಕಾರಿ ಮಾತ್ರ ಈ ಎಚ್ಚರಿಕೆಯನ್ನು ಮುಚ್ಚಬಹುದು.", "यह अलर्ट केवल सौंपे गए अधिकारी बंद कर सकते हैं।"],
   "This event ID was used for another call.": ["ಈ ಸೂಚನೆಯ ಸಂಖ್ಯೆಯನ್ನು ಬೇರೆ ಕರೆಗೆ ಬಳಸಲಾಗಿದೆ.", "यह सूचना संख्या किसी दूसरी कॉल के लिए इस्तेमाल हो चुकी है।"],
   "Open the evidence, including its newest lines, before deciding.": ["ನಿರ್ಧರಿಸುವ ಮೊದಲು ಇತ್ತೀಚಿನ ಸಾಲುಗಳೂ ಸೇರಿದಂತೆ ಪುರಾವೆಯನ್ನು ತೆರೆಯಿರಿ.", "निर्णय से पहले साक्ष्य खोलें, उसकी सबसे नई पंक्तियों सहित।"],
+  "Choose file": ["ಫೈಲ್ ಆರಿಸಿ", "फ़ाइल चुनें"],
+  "No file chosen": ["ಯಾವುದೇ ಫೈಲ್ ಆರಿಸಿಲ್ಲ", "कोई फ़ाइल नहीं चुनी गई"],
   "Choose a recording to upload.": ["ಅಪ್‌ಲೋಡ್ ಮಾಡಲು ಧ್ವನಿಮುದ್ರಣವನ್ನು ಆರಿಸಿ.", "अपलोड करने के लिए रिकॉर्डिंग चुनें।"],
   "Development sign-in works only on this machine.": ["ಪರೀಕ್ಷಾ ಸೈನ್-ಇನ್ ಈ ಕಂಪ್ಯೂಟರ್‌ನಲ್ಲಿ ಮಾತ್ರ ಕೆಲಸ ಮಾಡುತ್ತದೆ.", "परीक्षण साइन-इन केवल इसी कंप्यूटर पर काम करता है।"],
   "This request did not come from VIGILVOICE.": ["ಈ ಕೋರಿಕೆ VIGILVOICE ನಿಂದ ಬಂದಿಲ್ಲ.", "यह अनुरोध VIGILVOICE से नहीं आया।"],

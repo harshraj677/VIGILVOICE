@@ -75,15 +75,23 @@ function Entries() {
       </form>
       {list.error && <div className="p-4"><ErrorNote error={list.error} retry={list.reload} /></div>}
       {list.loading ? <Loading /> : list.items && (!list.items.length ? <Empty title={t("No entry matches")}>{t("The action and record must match exactly.")}</Empty> : (
-        <Table>
-          <TableHeader><TableRow><TableHead className="pl-4">{t("Number")}</TableHead><TableHead>{t("Time")}</TableHead><TableHead>{t("Actor")}</TableHead><TableHead>{t("Action")}</TableHead><TableHead>{t("About")}</TableHead><TableHead className="pr-4">{t("Detail")}</TableHead></TableRow></TableHeader>
-          <TableBody>{list.items.map((e) => (
+        <Table className="[&_td]:align-top [&_td]:whitespace-normal [&_th]:whitespace-normal">
+          <TableHeader><TableRow><TableHead className="pl-4">{t("Number")}</TableHead><TableHead>{t("Time")}</TableHead><TableHead className="max-md:hidden">{t("Actor")}</TableHead><TableHead>{t("Action")}</TableHead><TableHead className="max-lg:hidden">{t("About")}</TableHead><TableHead className="pr-4 max-lg:hidden">{t("Detail")}</TableHead></TableRow></TableHeader>
+          <TableBody>{list.items.map((e) => {
+            const actor = e.actorName ? `${e.actorName} (${e.staffNo})` : l(words(e.actor.replace(":", ": ")));
+            const detail = Object.entries(e.detail).filter(([, v]) => v !== null && v !== "" && !(Array.isArray(v) && !v.length)).map(([k, v]) => `${k}: ${said(v)}`).join("; ") || "–";
+            return (
             <TableRow key={e.seq}>
-              <TableCell className="pl-4 tabular-nums">{e.seq}</TableCell><TableCell>{when(e.at, lang)}</TableCell>
-              <TableCell title={e.actor}>{e.actorName ? `${e.actorName} (${e.staffNo})` : l(words(e.actor.replace(":", ": ")))}</TableCell>
-              <TableCell className="font-mono text-sm">{e.action}</TableCell><TableCell>{about(e, l)}</TableCell>
-              <TableCell className="min-w-56 pr-4 text-sm break-words whitespace-normal text-muted-foreground">{Object.entries(e.detail).filter(([, v]) => v !== null && v !== "" && !(Array.isArray(v) && !v.length)).map(([k, v]) => `${k}: ${said(v)}`).join("; ") || "–"}</TableCell>
-            </TableRow>))}</TableBody>
+              <TableCell className="pl-4 tabular-nums">{e.seq}</TableCell><TableCell className="min-w-24">{when(e.at, lang)}</TableCell>
+              <TableCell className="min-w-32 wrap-anywhere max-md:hidden" title={e.actor}>{actor}</TableCell>
+              <TableCell className="min-w-36 wrap-anywhere"><span className="font-mono text-sm">{e.action}</span>
+                {/* On a narrow screen, what the hidden columns say. */}
+                <span className="block text-sm md:hidden">{actor}</span>
+                <span className="block text-sm lg:hidden">{about(e, l)}</span><span className="block text-sm text-muted-foreground lg:hidden">{detail}</span></TableCell>
+              <TableCell className="min-w-32 wrap-anywhere max-lg:hidden">{about(e, l)}</TableCell>
+              <TableCell className="min-w-56 pr-4 text-sm wrap-anywhere text-muted-foreground max-lg:hidden">{detail}</TableCell>
+            </TableRow>);
+          })}</TableBody>
         </Table>))}
       {list.hasMore && <div className="border-t p-3 text-center"><Button variant="outline" onClick={list.more}>{t("Load older entries")}</Button></div>}
       <p className="border-t px-4 py-3 text-sm break-words text-muted-foreground"><T p="Each entry holds the hash of the one before. An operator checks the whole chain on the server with {command}; this page does not check it." v={{ command: <code>python -m vigilvoice.verify_audit</code> }} />{newest.data && <> {t("Newest entry of the whole log: {n}", { n: newest.data.seq })}, <span className="font-mono text-xs break-all">{newest.data.hash}</span></>}</p>

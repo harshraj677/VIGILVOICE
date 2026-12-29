@@ -347,3 +347,36 @@ def test_a_name_and_a_file_are_found_and_a_refused_key_is_named(
         await tab.until(MAIN, "ರವಿ ಕರೆ 7.wav")
 
     visit(site, tmp_path, look)
+
+
+def test_the_menu_opens_and_closes(site: str, tmp_path: Path) -> None:
+    async def look(tab: Tab) -> None:
+        async def menu(shown: bool) -> None:
+            """The links are there to click or are not, and the page takes the room."""
+            async with asyncio.timeout(5):
+                while await tab.js("(e => [e.checkVisibility({visibilityProperty: true}), Math.round("
+                                   "document.querySelector('main').parentElement"
+                                   ".getBoundingClientRect().left)])"
+                                   "(document.querySelector('#menu nav a'))"
+                                   ) != [shown, 232 if shown else 0]:
+                    await asyncio.sleep(0.1)
+
+        button = "header button[aria-controls=menu]"
+        await tab.open(f"{site}/")
+        await tab.until(MAIN, "Command centre")
+        await menu(False)
+        await tab.js(f"document.querySelector('{button}').click()")
+        await menu(True)
+        await tab.js("document.querySelector('#menu a[href^=\"/incidents\"]').click()")
+        await tab.until(f"{MAIN} h1", "Incidents")
+        await menu(True)  # it stays until the officer closes it
+        await tab.open(f"{site}/alerts")
+        await tab.until(f"{MAIN} h1", "AI alerts")
+        await menu(True)
+        await tab.js(f"document.querySelector('{button}').click()")
+        await menu(False)
+        await tab.open(f"{site}/")
+        await tab.until(MAIN, "Command centre")
+        await menu(False)
+
+    visit(site, tmp_path, look)

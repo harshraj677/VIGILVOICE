@@ -1,7 +1,8 @@
 "use client";
+import { Check } from "lucide-react";
 import { useState } from "react";
 import { Busy, ErrorNote } from "@/components/bits";
-import { Emblem } from "@/components/emblem";
+import { Brand, Stripe } from "@/components/brand";
 import { LanguageSelect } from "@/components/language-bar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,19 +20,17 @@ export default function Login() {
   if (state.phase !== "signed_out") return null;
   const dev = state.mode === "development";
   return (
-    <main className="grid min-h-dvh lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+    <main className="flex min-h-dvh flex-col">
       <title>{`${t("Sign in")} · VIGILVOICE`}</title>
-      <div className="flex flex-col justify-between gap-8 border-b-4 border-gold bg-navy p-8 text-navy-text lg:border-r-4 lg:border-b-0 lg:p-14">
-        <div className="flex items-center gap-3"><Emblem className="h-12" /><span className="text-2xl font-semibold tracking-wide text-white">VIGILVOICE</span></div>
-        <div className="max-w-md">
-          <h1 className="text-3xl font-semibold text-balance text-white lg:text-4xl">{t("Review of authorised prison calls")}</h1>
-          <p className="mt-4 text-lg max-lg:hidden">{t("The system points to passages worth hearing. Officers listen, judge and record the decision.")}</p>
+      <header className="bg-card shadow-sm"><div className="flex min-h-19 items-center justify-between gap-3 px-4 py-2 sm:px-10"><Brand /><LanguageSelect className="shrink-0" /></div><Stripe /></header>
+      <div className="mx-auto grid w-full max-w-6xl flex-1 items-center gap-6 p-6 max-lg:content-center lg:gap-10 lg:grid-cols-[minmax(0,1fr)_26rem] lg:p-10">
+        <div className="max-w-lg max-lg:mx-auto max-lg:text-center">
+          <h1 className="text-2xl leading-tight font-bold text-balance text-navy lg:text-4xl">{t("Review of authorised prison calls")}</h1>
+          <ul className="mt-6 space-y-3 max-lg:hidden text-base text-muted-foreground">
+            {([t("The system points to passages worth hearing. Officers listen, judge and record the decision."), t("For authorised officers. What you open and decide is recorded in the audit log.")]).map((x) => <li key={x} className="flex gap-2.5"><Check className="mt-1 size-4 shrink-0 text-good" aria-hidden />{x}</li>)}
+          </ul>
         </div>
-        <p className="text-sm max-lg:hidden">{t("For authorised officers. What you open and decide is recorded in the audit log.")}</p>
-      </div>
-      <div className="relative grid place-items-center p-6 pt-18 lg:p-14">
-        <LanguageSelect className="absolute! top-5 right-5" />
-        <form className="w-full max-w-sm space-y-4" onSubmit={(e) => { e.preventDefault(); if (staffNo.trim() && !busy) void run(() => signIn(staffNo.trim(), password)).then(() => setPassword("")); }}>
+        <form className="mx-auto w-full max-w-md space-y-4 rounded-xl border-b-4 border-b-bar bg-card p-7 shadow-lg" onSubmit={(e) => { e.preventDefault(); if (staffNo.trim() && !busy) void run(() => signIn(staffNo.trim(), password)).then(() => setPassword("")); }}>
           <h2 className="text-xl font-semibold">{dev ? t("Development sign-in") : t("Officer sign-in")}</h2>
           {dev && <p className="rounded-md border border-gold/60 bg-gold-soft p-3 text-sm text-gold-ink">{t("This backend has no password check. It trusts the staff number typed here and works only on this computer. It is not authentication and must not be used with real calls.")}</p>}
           {state.message && !error && <p role="status" className="rounded-md bg-secondary p-3 text-sm"><Said>{state.message}</Said></p>}
@@ -40,7 +39,7 @@ export default function Login() {
           {!dev && <div><Label htmlFor="password" className="mb-1.5">{t("Password")}</Label>
             <Input id="password" type="password" className="h-11 bg-card" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} /></div>}
           {error && <ErrorNote error={error} />}
-          <Button type="submit" size="lg" className="w-full" disabled={busy}>{busy && <Busy />}{dev ? t("Continue without a password") : t("Sign in")}</Button>
+          <Button type="submit" variant="brand" size="lg" className="w-full" disabled={busy}>{busy && <Busy />}{dev ? t("Continue without a password") : t("Sign in")}</Button>
           {!dev && <p className="text-sm text-muted-foreground">{t("Forgotten password? An operator resets it on the server.")}</p>}
         </form>
       </div>

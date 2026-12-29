@@ -12,6 +12,7 @@ import { ALERT_STATUSES, FINDING_CATEGORIES, SEVERITIES } from "@/lib/api/types"
 import { ago, categoryLabel, categoryShort, position, severityLabel, shortId, statusLabel, timeSpan } from "@/lib/format";
 import { useLive, useLiveEvent, useRefreshOnReconnect } from "@/lib/live";
 import { useWords } from "@/lib/language";
+import { useListWords } from "@/lib/list-words";
 import { usePages } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
 
@@ -40,6 +41,7 @@ function Queue() {
     const page = await alerts.list({ ...query, cursor }, signal);
     return { items: page.alerts, nextCursor: page.nextCursor };
   });
+  useListWords(queue.items, queue.reload);
   const refresh = () => { setHeld(0); queue.reload(); };
   useRefreshOnReconnect(refresh);
   useLiveEvent((e) => {
@@ -96,7 +98,7 @@ function Queue() {
                   <span className="flex items-center gap-2"><SeverityTag severity={a.severity} /><StatusTag status={a.status} /><span className="ml-auto text-xs text-muted-foreground">{ago(a.createdAt, undefined, lang)}</span></span>
                   <span lang={lang} className="mt-1.5 block font-medium break-words">{l(categoryLabel(a.category))}</span>
                   {a.preview?.words.map((w, i) => <QuoteWords key={i} className="mt-1 text-sm" at={timeSpan(w, lang)} quote={w.quote} translation={w.translation} unsure={w.translationUnsure} language={w.language} localized={w.localized} />)}
-                  {a.preview && <Why preview={a.preview} className="mt-1 line-clamp-2 text-sm text-muted-foreground" />}
+                  {a.preview && <Why preview={a.preview} callId={a.callId} className="mt-1 line-clamp-2 text-sm text-muted-foreground" />}
                   {a.preview?.notFoundAgain && <span className="mt-1 block text-sm text-gold-ink">{t("Not found again by the newest analysis")}</span>}
                   <span className="mt-1 block text-sm text-muted-foreground">{a.source === "help_button" ? t("Help button, live call") : t("Call {id} at {time}", { id: shortId(a.callId), time: `${a.preview?.timing === "estimated" ? "≈ " : ""}${position(a.preview?.startMs ?? a.startMs)}` })}{a.preview && a.preview.quotes > 1 && `, ${t("{n} quotes", { n: a.preview.quotes })}`}. {a.assignedTo ? nameOf(a.assignedTo) : t("Nobody has it yet")}</span>
                 </Link>

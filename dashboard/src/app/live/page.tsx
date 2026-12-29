@@ -16,6 +16,7 @@ import { ApiError } from "@/lib/api/client";
 import { alerts, dashboard, live, recordings, spoken } from "@/lib/api/endpoints";
 import type { Gap, Line, LiveSessionDetail, Side } from "@/lib/api/types";
 import { monitoringView, shortId, sideLabel, timeOfDay, when, words } from "@/lib/format";
+import { useListWords } from "@/lib/list-words";
 import { useLive, useLiveEvent, useRefreshOnReconnect } from "@/lib/live";
 import { addLine } from "@/lib/live-core";
 import { marksOf } from "@/lib/marks";
@@ -49,18 +50,19 @@ function Sessions() {
   const rows = list.items?.filter((s) => show === "all" || over(s) === (show === "ended"));
   return (
     <>
-      <PageHeader title={t("Live monitoring")} actions={<Button onClick={() => setStarting(true)}><Plus />{t("Start a call")}</Button>}>{t("Calls in progress and what is really being captured. A call counts as monitored only while capture is confirmed.")}</PageHeader>
+      <PageHeader title={t("Live monitoring")} actions={<Button variant="brand" onClick={() => setStarting(true)}><Plus />{t("Start a call")}</Button>}>{t("Calls in progress and what is really being captured. A call counts as monitored only while capture is confirmed.")}</PageHeader>
       {starting && <StartCall onClose={() => setStarting(false)} onStarted={(id) => router.push(`/live?id=${id}`)} />}
       <Panel title={t("Calls")} flush actions={<Select hideLabel label={t("Show")} value={show} onChange={setShow} options={[["open", t("In progress")], ["ended", t("Ended")], ["all", t("All")]]} />}>
         {list.error && <div className="p-4"><ErrorNote error={list.error} retry={reload} /></div>}
         {list.loading ? <Loading /> : rows && !rows.length ? <Empty title={show === "open" ? t("No call is in progress") : t("No calls to show")}>{health?.captureAvailable === false ? t("Capture is not running, so a monitored call cannot start.") : t("A call appears here as soon as it is created.")}</Empty> : rows && (
           <Table>
-            <TableHeader><TableRow><TableHead className="pl-4">{t("Call")}</TableHead><TableHead>{t("Monitoring")}</TableHead><TableHead>{t("Transcription")}</TableHead><TableHead>{t("Created")}</TableHead><TableHead className="pr-4">{t("Ended")}</TableHead></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead className="pl-4">{t("Call")}</TableHead><TableHead>{t("Monitoring")}</TableHead><TableHead>{t("Transcription")}</TableHead><TableHead className="max-md:hidden">{t("Created")}</TableHead><TableHead className="pr-4 max-md:hidden">{t("Ended")}</TableHead></TableRow></TableHeader>
             <TableBody>{rows.map((s) => (
               <TableRow key={s.sessionId}>
-                <TableCell className="pl-4"><TextLink href={`/live?id=${s.sessionId}`}><span className="font-mono text-sm">{shortId(s.sessionId)}</span></TextLink></TableCell>
+                <TableCell className="pl-4"><TextLink href={`/live?id=${s.sessionId}`}><span className="font-mono text-sm">{shortId(s.sessionId)}</span></TextLink>
+                  <span className="block text-xs text-muted-foreground md:hidden">{when(s.createdAt, lang)}{s.endedAt && <>, {t("Ended")}: {when(s.endedAt, lang)}</>}</span></TableCell>
                 <TableCell><MonitoringTag session={s} /></TableCell><TableCell>{l(s.monitored ? transcription(s) : "None")}</TableCell>
-                <TableCell>{when(s.createdAt, lang)}</TableCell><TableCell className="pr-4">{s.endedAt ? when(s.endedAt, lang) : "–"}</TableCell>
+                <TableCell className="max-md:hidden">{when(s.createdAt, lang)}</TableCell><TableCell className="pr-4 max-md:hidden">{s.endedAt ? when(s.endedAt, lang) : "–"}</TableCell>
               </TableRow>))}</TableBody>
           </Table>
         )}
@@ -149,6 +151,7 @@ function Captions({ id, session }: { id: string; session: LiveSessionDetail }) {
   const [partial, setPartial] = useState<Record<string, { text: string; startMs: number }>>({});
   const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const raised = useLoad(`live-alerts:${id}:${lang}`, (signal) => alerts.list({ callId: id, limit: 50, sort: "urgent", quotes: "true", ...spoken(lang) }, signal));
+  useListWords(raised.data?.alerts, raised.reload);
   const report = useLoad(`live-report:${id}`, (signal) => recordings.report(id, signal)); // where the exact words stand
   const marks = useMemo(() => marksOf(report.data), [report.data]);
   useRefreshOnReconnect(() => { saved.reload(); raised.reload(); report.reload(); });

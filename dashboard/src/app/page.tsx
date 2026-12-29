@@ -7,11 +7,13 @@ import { ServiceHealth } from "@/components/health";
 import { alerts, dashboard, live, spoken } from "@/lib/api/endpoints";
 import { INCIDENT_STATUSES, SEVERITIES } from "@/lib/api/types";
 import { incidentStatusLabel, severityLabel, shortId, timeOfDay } from "@/lib/format";
+import { useListWords } from "@/lib/list-words";
 import { useLiveEvent, useRefreshOnReconnect } from "@/lib/live";
 import { reviews } from "@/lib/rules";
 import { useOfficer } from "@/lib/session";
 import { byCategory, rowsOf } from "@/lib/stats";
 import { useLoad } from "@/lib/use-load";
+import { FileAudio, FileCheck2, FolderOpen, Hourglass, Radio, Siren } from "lucide-react";
 import { useEffect } from "react";
 import { useWords } from "@/lib/language";
 
@@ -21,6 +23,7 @@ export default function Overview() {
   const totals = useLoad("summary", (signal) => dashboard.summary(signal));
   const queue = useLoad(reviewer ? `urgent:${lang}` : null, (signal) => alerts.list({ status: ["open", "acknowledged", "under_review", "escalated"], sort: "urgent", limit: 10, quotes: "true", ...spoken(lang) }, signal));
   const calls = useLoad(reviewer ? "live-now" : null, (signal) => live.list({ limit: 200 }, signal));
+  useListWords(queue.data?.alerts, queue.reload);
   const { reload: count } = totals;
   const reload = () => { count(); queue.reload(); calls.reload(); };
   useRefreshOnReconnect(reload);
@@ -41,12 +44,12 @@ export default function Overview() {
       <PageHeader title={t("Command centre")}>{reviewer ? t("What needs an officer now. All times are India time.") : t("Totals for this prison. Your role does not open calls or alerts.")}</PageHeader>
       {totals.error && <ErrorNote className="mb-4" error={totals.error} retry={count} />}
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-3">
-        <Tile label={t("Waiting for a decision")} value={show((s) => s.alerts.pending)} note={sum && t("{n} not taken up yet", { n: sum.alerts.byStatus.open ?? 0 })} />
-        <Tile label={t("Live calls now")} value={show((s) => s.live.active)} note={sum && (sum.live.private ? t("{n} confirmed as monitored, {m} private", { n: sum.live.monitored, m: sum.live.private }) : t("{n} confirmed as monitored", { n: sum.live.monitored }))} />
-        <Tile label={t("Alerts raised today")} value={show((s) => s.alerts.today)} note={t("AI findings and help requests")} />
-        <Tile label={t("Recordings received")} value={show((s) => s.recordings.received)} note={sum && t("{n} waiting or in progress", { n: sum.recordings.waiting })} />
-        <Tile label={t("Recordings analysed")} value={show((s) => s.recordings.analysed)} note={sum && t("{n} failed", { n: sum.recordings.failed })} />
-        <Tile label={t("Open incidents")} value={show(() => openIncidents)} note={sum && t("{n} resolved or closed", { n: doneIncidents })} />
+        <Tile icon={Hourglass} label={t("Waiting for a decision")} value={show((s) => s.alerts.pending)} note={sum && t("{n} not taken up yet", { n: sum.alerts.byStatus.open ?? 0 })} />
+        <Tile icon={Radio} label={t("Live calls now")} value={show((s) => s.live.active)} note={sum && (sum.live.private ? t("{n} confirmed as monitored, {m} private", { n: sum.live.monitored, m: sum.live.private }) : t("{n} confirmed as monitored", { n: sum.live.monitored }))} />
+        <Tile icon={Siren} label={t("Alerts raised today")} value={show((s) => s.alerts.today)} note={t("AI findings and help requests")} />
+        <Tile icon={FileAudio} label={t("Recordings received")} value={show((s) => s.recordings.received)} note={sum && t("{n} waiting or in progress", { n: sum.recordings.waiting })} />
+        <Tile icon={FileCheck2} label={t("Recordings analysed")} value={show((s) => s.recordings.analysed)} note={sum && t("{n} failed", { n: sum.recordings.failed })} />
+        <Tile icon={FolderOpen} label={t("Open incidents")} value={show(() => openIncidents)} note={sum && t("{n} resolved or closed", { n: doneIncidents })} />
       </div>
       <div className="mt-4 grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_23rem]">
         <div className="min-w-0 space-y-4">

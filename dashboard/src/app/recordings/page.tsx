@@ -95,7 +95,12 @@ function UploadForm() {
       }}>
         <div>
           <Label htmlFor="file" className="mb-1.5">{t("Audio file")}</Label>
-          <Input id="file" type="file" accept=".wav,.mp3,.m4a,.ogg,audio/*" className="h-auto bg-card py-2 file:mr-3 file:rounded file:bg-secondary file:px-2 file:py-1" onChange={(e) => { changed(setFile)(e.target.files?.[0] ?? null); setSeparate(false); }} />
+          {/* The browser writes its own button in its own language: this one lies over it, and a file can still be dropped on it. */}
+          <span className="relative flex items-center gap-3 rounded-md border border-input bg-card px-3 py-2 text-sm shadow-xs has-focus-visible:border-ring has-focus-visible:ring-3 has-focus-visible:ring-ring/50">
+            <span aria-hidden="true" className="shrink-0 rounded bg-secondary px-2 py-1 font-medium text-secondary-foreground">{t("Choose file")}</span>
+            <span className={file ? "min-w-0 break-all" : "text-muted-foreground"}>{file ? file.name : t("No file chosen")}</span>
+            <input id="file" type="file" accept=".wav,.mp3,.m4a,.ogg,audio/*" className="absolute inset-0 w-full cursor-pointer opacity-0" onChange={(e) => { changed(setFile)(e.target.files?.[0] ?? null); setSeparate(false); }} />
+          </span>
           <p className="mt-1 text-sm text-muted-foreground">{t("WAV, MP3, M4A or OGG. For now use acted or synthetic recordings only.")}</p>
         </div>
         <div>
@@ -112,7 +117,7 @@ function UploadForm() {
         {busy && <div role="status"><progress className="h-2 w-full accent-(--primary)" value={share} max={1} /><p className="text-sm text-muted-foreground">{share < 1 ? t("Sending, {n}%", { n: Math.round(share * 100) }) : t("Checking and storing the file…")}</p></div>}
         {error && <ErrorNote error={error} />}
         {twin && <TextLink href={`/recordings?id=${twin}`}>{t("Open the recording that is already stored")}</TextLink>}
-        <Button type="submit" className="w-full" disabled={!ready || busy}>{busy ? <Busy /> : <UploadIcon />}{t("Upload and analyse")}</Button>
+        <Button type="submit" variant="brand" className="w-full" disabled={!ready || busy}>{busy ? <Busy /> : <UploadIcon />}{t("Upload and analyse")}</Button>
       </form>
     </Panel>
   );

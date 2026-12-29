@@ -1,4 +1,5 @@
 "use client";
+import type { LucideIcon } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useWords } from "@/lib/language";
 import type { Count } from "@/lib/stats";
@@ -61,6 +62,6 @@ export function Columns({ rows, head, unit = "alert" }: Partial<Pick<Chart, "uni
     </figure>
   );
 }
-export function Tile({ label, value, note }: { label: string; value: React.ReactNode; note?: React.ReactNode }) {
-  return <div className="min-w-0 rounded-lg border bg-card px-4 py-3"><p className="text-sm font-medium text-muted-foreground">{label}</p><p className="mt-1 text-2xl font-semibold">{value}</p>{note && <p className="mt-0.5 text-sm text-muted-foreground">{note}</p>}</div>;
+export function Tile({ label, value, note, icon: Icon }: { label: string; value: React.ReactNode; note?: React.ReactNode; icon?: LucideIcon }) {
+  return <div className="flex min-w-0 items-start gap-3 rounded-lg border bg-card px-4 py-3 shadow-[0_1px_3px_rgb(13_58_117/0.08)]">{Icon && <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-secondary text-primary max-sm:hidden"><Icon className="size-5" aria-hidden /></span>}<div className="min-w-0"><p className="text-sm font-medium text-muted-foreground">{label}</p><p className="mt-1 text-2xl font-semibold">{value}</p>{note && <p className="mt-0.5 text-sm text-muted-foreground">{note}</p>}</div></div>;
 }

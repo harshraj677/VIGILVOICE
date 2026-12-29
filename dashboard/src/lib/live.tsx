@@ -5,6 +5,7 @@ import { alerts, live, spoken } from "@/lib/api/endpoints";
 import type { Assignee, LiveEvent, LiveHealth } from "@/lib/api/types";
 import { EventGate, bringsWords, noticesAfter, retryDelay, sounds, type Notice } from "@/lib/live-core";
 import { useWords } from "@/lib/language";
+import { useListWords } from "@/lib/list-words";
 import { reviews } from "@/lib/rules";
 import { useOfficer } from "@/lib/session";
 import { chime, unlockSound } from "@/lib/sound";
@@ -71,13 +72,16 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     if (missed.length && sound) chime(missed.some((a) => a.severity === "critical"));
   });
 
-  // The words of the banners that are up, once the officer chooses another language.
-  const again = useEffectEvent(async () => (notices.length
-    ? (await alerts.list({ status: "open", severity: ["critical", "high"], sort: "urgent", limit: 20, quotes: "true", ...spoken(lang) })).alerts : []));
-  useEffect(() => {
-    again().then((rows) => { if (rows.length) setNotices((n) => n.map((x) => ({ ...x, preview: rows.find((a) => a.alertId === x.alertId)?.preview ?? x.preview }))); })
+  // The words of the banners that are up, once the officer chooses another language or a translation has come.
+  const readNotices = () => {
+    if (!notices.length) return;
+    alerts.list({ status: "open", severity: ["critical", "high"], sort: "urgent", limit: 20, quotes: "true", ...spoken(lang) })
+      .then(({ alerts: rows }) => setNotices((n) => n.map((x) => ({ ...x, preview: rows.find((a) => a.alertId === x.alertId)?.preview ?? x.preview }))))
       .catch(() => {}); // the banner stays as it was
-  }, [lang]);
+  };
+  const again = useEffectEvent(readNotices);
+  useEffect(() => { again(); }, [lang]);
+  useListWords(notices, readNotices);
 
   useEffect(() => {
     if (!on) return;

@@ -8,7 +8,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Empty } from "@/components/bits";
 import { Why } from "@/components/finding-card";
-import { Emblem } from "@/components/emblem";
+import { Brand, Stripe } from "@/components/brand";
 import { LanguageSelect } from "@/components/language-bar";
 import { Button } from "@/components/ui/button";
 import { categoryLabel, position, severityLabel, timeSpan, words } from "@/lib/format";
@@ -33,6 +33,11 @@ const NAV: [string, Phrase, LucideIcon][] = [
   ["/audit", "Audit log", ClipboardList],
   ["/admin", "Administration", Settings],
 ];
+
+// Whether the menu is open on a wide screen: closed until the officer opens it, then as they left it in this browser.
+const MENU_KEY = "vigilvoice.menu";
+const menuWasOpen = () => { try { return localStorage.getItem(MENU_KEY) === "open"; } catch { return false; } };
+const keepMenu = (open: boolean) => { try { localStorage.setItem(MENU_KEY, open ? "open" : "closed"); } catch { /* only for this page then */ } };
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const { t } = useWords();
@@ -65,15 +70,21 @@ export function Shell({ children }: { children: React.ReactNode }) {
 function Frame({ children }: { children: React.ReactNode }) {
   const { t } = useWords();
   const path = usePathname();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(false); // over the page, on a small screen
+  const [wide, setWide] = useState(menuWasOpen); // beside the page, on a wide one
   const { state } = useSession();
   const role = state.phase === "signed_in" ? state.officer.role : null;
   return (
-    <div className="lg:grid lg:min-h-dvh lg:grid-cols-[14.5rem_minmax(0,1fr)] print:block!">
+    <div>
       <a href="#content" className="sr-only z-50 rounded bg-card p-3 focus:not-sr-only focus:fixed focus:top-2 focus:left-2">{t("Skip to content")}</a>
-      <aside className={cn("z-40 bg-navy text-navy-text print:hidden!", open ? "fixed inset-y-0 left-0 w-64 overflow-y-auto shadow-xl" : "hidden", "lg:sticky lg:top-0 lg:block lg:h-dvh lg:w-auto lg:overflow-y-auto lg:shadow-none")}>
-        <div className="flex items-center gap-2.5 border-b border-navy-line px-4 py-4">
-          <Emblem className="h-9" />
+      {state.phase === "signed_in" && state.mode === "development" && (
+        <p className="bg-gold px-4 py-1 text-center text-sm font-medium text-[#201703]">{t("Development sign-in: the staff number is not verified. Use acted or synthetic data only.")}</p>
+      )}
+      <TopBar onMenu={() => setOpen(true)} wide={wide} onWide={() => { keepMenu(!wide); setWide(!wide); }} />
+      <div className={cn("transition-[grid-template-columns] duration-200 motion-reduce:transition-none lg:grid print:block!", wide ? "lg:grid-cols-[14.5rem_minmax(0,1fr)]" : "lg:grid-cols-[0rem_minmax(0,1fr)]")}>
+      <aside id="menu" className={cn("z-40 bg-linear-to-b from-navy to-bar text-navy-text print:hidden!", open ? "fixed inset-y-0 left-0 w-64 overflow-y-auto shadow-xl" : "hidden", "lg:sticky lg:top-20 lg:block lg:h-[calc(100dvh-5rem)] lg:w-auto lg:overflow-x-hidden lg:overflow-y-auto lg:shadow-none lg:transition-[visibility] lg:duration-200", !wide && "lg:invisible")}>
+        <div className="lg:w-58">
+        <div className="flex items-center gap-2.5 border-b border-navy-line px-4 py-4 lg:hidden">
           <span className="text-lg font-semibold tracking-wide text-white">VIGILVOICE</span>
           <Button variant="ghost" size="icon-sm" className="ml-auto lg:hidden" onClick={() => setOpen(false)} aria-label={t("Close menu")}><X /></Button>
         </div>
@@ -84,7 +95,7 @@ function Frame({ children }: { children: React.ReactNode }) {
               return (
                 <li key={href}>
                   <Link href={href} onClick={() => setOpen(false)} aria-current={here ? "page" : undefined}
-                    className={cn("flex items-center gap-3 rounded-md px-3 py-2 focus-visible:outline-white", here ? "bg-white/12 font-semibold text-white [&_svg]:text-gold" : "hover:bg-white/6 hover:text-white")}>
+                    className={cn("flex items-center gap-3 rounded-md px-3 py-2 focus-visible:outline-white", here ? "bg-white font-semibold text-primary shadow-sm [&_svg]:text-saffron" : "hover:bg-white/12 hover:text-white")}>
                     <Icon className="size-[1.125rem]" aria-hidden />{t(label)}
                   </Link>
                 </li>
@@ -93,23 +104,21 @@ function Frame({ children }: { children: React.ReactNode }) {
           </ul>
         </nav>
         <p className="px-5 py-4 text-xs leading-relaxed">{t("AI findings are prompts for review. Only an officer decides.")}</p>
+        </div>
       </aside>
       {open && <button aria-label={t("Close menu")} className="fixed inset-0 z-30 bg-black/50 lg:hidden" onClick={() => setOpen(false)} />}
       <div className="min-w-0">
-        {state.phase === "signed_in" && state.mode === "development" && (
-          <p className="bg-gold px-4 py-1 text-center text-sm font-medium text-[#201703]">{t("Development sign-in: the staff number is not verified. Use acted or synthetic data only.")}</p>
-        )}
-        <TopBar onMenu={() => setOpen(true)} />
         <div className="print:hidden"><Banners /></div>
         <main id="content" tabIndex={-1} className="mx-auto max-w-[96rem] px-4 py-5 outline-none sm:px-6">
           {mayOpen(path, role) ? children : <Empty title={t("Your role cannot open this page")}>{t("Each role sees only what it needs. Ask an administrator if this is wrong.")}</Empty>}
         </main>
       </div>
+      </div>
     </div>
   );
 }
 
-function TopBar({ onMenu }: { onMenu: () => void }) {
+function TopBar({ onMenu, wide, onWide }: { onMenu: () => void; wide: boolean; onWide: () => void }) {
   const { lang, t, l } = useWords();
   const { state, signOut } = useSession();
   const { connection, sound, setSound } = useLive();
@@ -123,12 +132,15 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
   } as const;
   const link = links[connection];
   return (
-    <div className="sticky top-0 z-20 flex print:hidden min-h-14 items-center gap-2 border-b bg-card px-3 sm:gap-3 sm:px-6">
+    <header className="z-20 bg-card shadow-sm lg:sticky lg:top-0 print:hidden">
+    <div className="flex min-h-19 flex-wrap items-center gap-2 px-3 py-1.5 sm:gap-3 sm:px-6 lg:flex-nowrap">
+      <Button variant="outline" size="icon" className="max-lg:hidden" onClick={onWide} aria-expanded={wide} aria-controls="menu" aria-label={t(wide ? "Close menu" : "Open menu")} title={t(wide ? "Close menu" : "Open menu")}>{wide ? <X /> : <Menu />}</Button>
+      <div className="max-lg:w-full"><Brand /></div>
       <Button variant="ghost" size="icon" className="lg:hidden" onClick={onMenu} aria-label={t("Open menu")}><Menu /></Button>
-      <p role="status" className="flex items-center gap-2 text-sm" title={connection === "refused" ? t("The backend refused the live connection. Check DASHBOARD_ORIGIN and this officer's role.") : undefined}>
+      <p role="status" className="flex items-center gap-2 text-sm lg:ml-auto" title={connection === "refused" ? t("The backend refused the live connection. Check DASHBOARD_ORIGIN and this officer's role.") : undefined}>
         <span aria-hidden className={cn("size-2.5 rounded-full", link[0])} /><span className="max-sm:sr-only">{link[1]}</span>
       </p>
-      <div className="ml-auto flex items-center gap-1 sm:gap-2">
+      <div className="flex items-center gap-1 max-lg:ml-auto sm:gap-2">
         <LanguageSelect />
         {reviews(officer.role) && <Button variant="ghost" size="sm" aria-pressed={sound} onClick={() => setSound(!sound)}>
           {sound ? <Volume2 /> : <BellOff />}<span className="max-sm:sr-only">{sound ? t("Alert sound on") : t("Alert sound off")}</span>
@@ -141,6 +153,8 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
           onClick={async () => { if (await leaving.run(signOut)) router.replace("/login"); }}><LogOut /></Button>
       </div>
     </div>
+    <Stripe />
+    </header>
   );
 }
 
@@ -150,14 +164,14 @@ function useWhat() {
 }
 
 /** The words that raised the alert and why. They arrive a moment after the banner. */
-function NoticeWords({ notice: { preview: p } }: { notice: Notice }) {
+function NoticeWords({ notice: { preview: p, callId } }: { notice: Notice }) {
   const { lang, t, tn } = useWords();
   if (!p) return null;
   return (
     <span className="mt-1 block text-sm font-normal break-words">
       {p.words.slice(0, 2).map((w, i) => { const own = w.localized ?? (w.translation ? { text: w.translation, unsure: w.translationUnsure } : null); return <span key={i} className="block">{timeSpan(w, lang)} <q lang={w.language ?? undefined} className="font-semibold">{w.quote}</q>{own && <> (<span lang={w.localized ? lang : "en"}>{own.text}</span>{own.unsure && `, ${t("uncertain")}`})</>}</span>; })}
       {p.quotes > 2 && <span className="block">{tn(p.quotes - 2, "{n} more quote in the alert.", "{n} more quotes in the alert.")}</span>}
-      <Why preview={p} className="line-clamp-2" />
+      <Why preview={p} callId={callId} className="line-clamp-2" />
     </span>
   );
 }
@@ -178,7 +192,7 @@ function Banners() {
       <div role="alert" className="sr-only">{critical[0] ? what(critical[0]) : ""}</div>
       <div role="status" className="sr-only">{high[0] ? what(high[0]) : ""}</div>
       {critical[0] && (
-        <div className="flex flex-wrap items-center gap-3 bg-destructive px-4 py-3 text-white sm:px-6">
+        <div className="flex flex-wrap items-center gap-3 bg-destructive px-4 py-3 text-white sm:px-6 [&_.text-gold-ink]:text-inherit">
           <Siren className="size-5 shrink-0" aria-hidden />
           <p className="min-w-0 flex-1 font-semibold">{what(critical[0])}
             <span className="block text-sm font-normal">{t(critical[0].source === "help_button" ? "Pressed on a live call. Check on the person now." : "AI finding, not verified. An officer needs to look at the evidence.")}{critical.length > 1 && ` ${t("{n} more critical waiting.", { n: critical.length - 1 })}`}</span>

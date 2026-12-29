@@ -105,6 +105,14 @@ async def fits(tab: Tab) -> None:
     assert wide == [] and await tab.js("document.documentElement.scrollWidth <= innerWidth"), wide
 
 
+async def asked_for(db: Database) -> None:
+    """Wait until the page's request for a translation is kept."""
+    async with asyncio.timeout(10):
+        while await asyncio.to_thread(
+                query, db.owner, "SELECT count(*) FROM report_translations") == [(0,)]:
+            await asyncio.sleep(0.1)
+
+
 async def size(tab: Tab, width: int, height: int = 1000) -> None:
     await tab.command("Emulation.setDeviceMetricsOverride", width=width, height=height,
                       deviceScaleFactor=1, mobile=False)
@@ -322,9 +330,10 @@ def test_an_alert_is_read_in_kannada_too(
         assert WHY["threat"] in await tab.until(MAIN, "What the AI noticed")
         await everywhere(tab, "kn")
         page = await tab.until(MAIN, "ಅನುವಾದ ಸಿದ್ಧವಾಗುತ್ತಿದೆ")
-        assert "[ಇನ್ನೂ ಅನುವಾದವಾಗಿಲ್ಲ]" in page  # the queue says so too
+        assert "[ಅನುವಾದವಾಗುತ್ತಿದೆ]" in await tab.until(MAIN, "[ಅನುವಾದವಾಗುತ್ತಿದೆ]")  # the queue says so too
         await asyncio.to_thread(speak, cfg, Speaks(MEANS))
-        page = await tab.until(MAIN, MEANS[WHY["threat"]])
+        page = await tab.until(MAIN, MEANS[DOUBT])  # the queue may have its words first
+        assert MEANS[WHY["threat"]] in page
         assert "ಸಂಭವನೀಯ ಬೆದರಿಕೆ" in page and MEANS[DOUBT] in page and "ಹೆಚ್ಚು" in page
         await press(tab, "ಪುರಾವೆ ತೆರೆಯಿರಿ")
         page = await tab.until(MAIN, MEANS[EN])
@@ -338,7 +347,7 @@ def test_an_alert_is_read_in_kannada_too(
         await size(tab, 1440)
         # The queue beside it has them now.
         assert MEANS[WHY["coercion"]] in await tab.until(MAIN, MEANS[WHY["planned_violence"]])
-        assert "[ಇನ್ನೂ ಅನುವಾದವಾಗಿಲ್ಲ]" not in await tab.seen(MAIN)
+        assert "[ಅನುವಾದವಾಗುತ್ತಿದೆ]" not in await tab.seen(MAIN)
         # An officer decides as before.
         await press(tab, "ಸ್ವೀಕರಿಸಿ ತೆಗೆದುಕೊಳ್ಳಿ")
         await press(tab, "ಪರಿಶೀಲನೆ ಆರಂಭಿಸಿ")
@@ -346,6 +355,57 @@ def test_an_alert_is_read_in_kannada_too(
     visit(site, tmp_path, look)
     assert query(db.owner, "SELECT category, status FROM alerts ORDER BY 1") == [
         ("coercion", "open"), ("planned_violence", "open"), ("threat", "under_review")]
+
+
+def test_the_lists_get_their_reasons_without_opening_a_report(
+        cfg: Settings, db: Database, site: str, tmp_path: Path) -> None:  # noqa: F811
+    conversation(cfg, db)
+
+    async def look(tab: Tab) -> None:
+        await tab.open(f"{site}/")
+        assert WHY["threat"] in await tab.until(MAIN, WHY["threat"])
+        assert await asyncio.to_thread(  # English asks for none
+            query, db.owner, "SELECT count(*) FROM report_translations") == [(0,)]
+        await everywhere(tab, "kn")
+        page = await tab.until(MAIN, "[ಅನುವಾದವಾಗುತ್ತಿದೆ]")
+        assert WHY["threat"] in page and SPOKEN[HI][1] in page
+        await asked_for(db)
+        await asyncio.to_thread(speak, cfg, Speaks(MEANS))
+        page = await tab.until(MAIN, MEANS[WHY["threat"]])
+        for why in WHY.values():
+            assert MEANS[why] in page and why not in page
+        assert MEANS[EN] in page and MEANS[HI] in page and "[ಅನುವಾದ" not in page
+        assert all(q in page for q in (KN, EN, HI))  # what was said stays as it was said
+        assert not any(english and english in page for _, english in SPOKEN.values())
+        for width in (1440, 1024, 390):  # no column is cut off
+            await size(tab, width)
+            await asyncio.sleep(1)  # the charts follow
+            await fits(tab)
+            assert await tab.js("[...document.querySelectorAll('[data-slot=table-container]')]"
+                                ".every(e => e.scrollWidth <= e.clientWidth + 1)") is True, width
+        await size(tab, 1440)
+        await picture(tab, "kannada-list")
+
+    visit(site, tmp_path, look)
+    assert query(db.owner, "SELECT count(*) FROM report_translations") == [(1,)]  # one for the call
+
+
+def test_a_list_says_when_there_is_no_translation(
+        cfg: Settings, db: Database, site: str, tmp_path: Path) -> None:  # noqa: F811
+    conversation(cfg, db)
+    none: Any = Speaks(MEANS)
+    none.queue = [ProviderFailure("rate", "rate_limited:429:day")]
+
+    async def look(tab: Tab) -> None:
+        await tab.open(f"{site}/")
+        await everywhere(tab, "kn")
+        await tab.until(MAIN, "[ಅನುವಾದವಾಗುತ್ತಿದೆ]")
+        await asked_for(db)
+        await asyncio.to_thread(speak, cfg, none)
+        page = await tab.until(MAIN, "[ಅನುವಾದ ಲಭ್ಯವಿಲ್ಲ]")
+        assert WHY["threat"] in page and "[ಅನುವಾದವಾಗುತ್ತಿದೆ]" not in page
+
+    visit(site, tmp_path, look)
 
 
 def test_without_a_translation_the_page_says_so(

@@ -13,7 +13,7 @@ export function PageHeader({ title, children, actions }: { title: string; childr
   return (
     <header className="mb-5 flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+        <h1 className="text-2xl font-bold tracking-tight text-navy">{title}</h1>
         {children && <p className="mt-1 max-w-[70ch] text-muted-foreground">{children}</p>}
       </div>
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
@@ -25,16 +25,14 @@ export function Panel({ title, note, actions, children, className, flush }: {
   title?: React.ReactNode; note?: React.ReactNode; actions?: React.ReactNode; children: React.ReactNode; className?: string; flush?: boolean;
 }) {
   return (
-    <section className={cn("min-w-0 rounded-lg border bg-card print:break-inside-avoid", className)}>
+    <section className={cn("min-w-0 overflow-clip rounded-lg border bg-card shadow-[0_1px_3px_rgb(13_58_117/0.08)] print:break-inside-avoid", className)}>
       {title && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
-          <div>
-            <h2 className="font-semibold">{title}</h2>
-            {note && <div className="text-sm text-muted-foreground">{note}</div>}
-          </div>
-          {actions}
+        <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 bg-linear-to-r from-navy to-bar px-4 py-2 text-white print:bg-none print:text-foreground">
+          <h2 className="font-semibold [&_span]:text-inherit">{title}</h2>
+          {actions && <div className="flex flex-wrap items-center gap-2 [&_[data-source]]:bg-card [&_[data-variant=outline]]:border-transparent [&_[data-variant=outline]]:text-primary [&_a:not([data-slot])]:text-white [&_a:not([data-slot])]:decoration-white/60 [&_select]:text-foreground">{actions}</div>}
         </div>
       )}
+      {title && note && <div className="border-b bg-secondary/50 px-4 py-2 text-sm text-muted-foreground">{note}</div>}
       <div className={flush ? "" : "p-4"}>{children}</div>
     </section>
   );
@@ -57,7 +55,7 @@ export function StatusTag({ status, incident }: { status: AlertStatus | string; 
   const { l } = useWords();
   const style = ["resolved", "closed", "dismissed"].includes(status) ? "bg-muted text-muted-foreground"
     : status === "open" ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground";
-  return <span className={cn(tag, style)}>{l(incident ? incidentStatusLabel(status) : statusLabel(status))}</span>;
+  return <span className={cn(tag, "whitespace-normal", style)}>{l(incident ? incidentStatusLabel(status) : statusLabel(status))}</span>;
 }
 export function MonitoringTag({ session }: { session: Pick<LiveSession, "monitoring" | "missingAudio"> }) {
   const { lang } = useWords();
@@ -69,8 +67,8 @@ export function MonitoringTag({ session }: { session: Pick<LiveSession, "monitor
 export function SourceTag({ kind }: { kind: "machine" | "officer" }) {
   const { t } = useWords();
   return kind === "machine"
-    ? <span className={cn(tag, "border border-dashed border-input text-muted-foreground")}>{t("AI finding, not verified")}</span>
-    : <span className={cn(tag, "bg-good-soft text-good")}>{t("Officer decision")}</span>;
+    ? <span data-source="machine" className={cn(tag, "border border-dashed border-input text-muted-foreground")}>{t("AI finding, not verified")}</span>
+    : <span data-source="officer" className={cn(tag, "text-good", "bg-good-soft")}>{t("Officer decision")}</span>;
 }
 
 export function ErrorNote({ error, retry, className, note }: { error: ApiError; /** A code, for whoever looks into it. */ note?: string; retry?: () => void; className?: string }) {

@@ -69,20 +69,29 @@ export function StoredCalls({ page }: { page: "/transcripts" | "/player" | "/rec
       </div>
       {list.error && <div className="p-4"><ErrorNote error={list.error} retry={reload} /></div>}
       {list.loading ? <Loading /> : list.items && (!list.items.length ? <Empty title={filtered ? t("No call matches") : t("No calls are stored yet")}>{filtered ? t("Change or clear the filters.") : page === "/transcripts" ? t("Calls appear here once they are uploaded or go live.") : t("Recordings appear here once they are uploaded.")}</Empty> : (
+        <div className="@container">
         <Table>
-          <TableHeader><TableRow><TableHead className="pl-4">{t("Call")}</TableHead><TableHead>{t("Source")}</TableHead><TableHead>{t("Date")}</TableHead><TableHead>{t("Status")}</TableHead><TableHead>{t("Languages")}</TableHead><TableHead className="text-right">{t("Length")}</TableHead><TableHead className="pr-4 text-right">{t("Alerts")}</TableHead></TableRow></TableHeader>
-          <TableBody>{list.items.map((c) => (
-            <TableRow key={c.callId}>
+          <TableHeader><TableRow><TableHead className="pl-4">{t("Call")}</TableHead>{!only && <TableHead className="@max-3xl:hidden">{t("Source")}</TableHead>}<TableHead className="@max-md:hidden">{t("Date")}</TableHead><TableHead>{t("Status")}</TableHead><TableHead className="@max-3xl:hidden">{t("Languages")}</TableHead><TableHead className="text-right @max-3xl:hidden">{t("Length")}</TableHead><TableHead className="pr-4 text-right">{t("Alerts")}</TableHead></TableRow></TableHeader>
+          <TableBody>{list.items.map((c) => {
+            const source = !c.monitored ? t("Private, nothing kept") : c.source === "live" ? t("Live call") : t("Recording");
+            const spokenIn = c.transcript?.languages.map((x) => languageLabel(x, lang)).join(", ");
+            return (
+            <TableRow key={c.callId} className="[&>td]:whitespace-normal">
               <TableCell className="pl-4">{c.monitored ? <Link href={`${page}?id=${c.callId}`} className="font-mono text-sm font-medium text-primary underline decoration-input underline-offset-3">{shortId(c.callId)}</Link> : <span className="font-mono text-sm">{shortId(c.callId)}</span>}
-                {(c.fileName ?? names.get(c.callId)) && <span className="ml-2 break-all">{c.fileName ?? names.get(c.callId)}</span>}</TableCell>
-              <TableCell>{!c.monitored ? t("Private, nothing kept") : c.source === "live" ? t("Live call") : t("Recording")}</TableCell>
-              <TableCell>{when(c.startedAt, lang)}</TableCell>
+                {(c.fileName ?? names.get(c.callId)) && <span className="ml-2 break-all">{c.fileName ?? names.get(c.callId)}</span>}
+                {/* Where the box is narrow, what the hidden columns say. */}
+                <span className="block text-xs text-muted-foreground @md:hidden">{when(c.startedAt, lang)}</span>
+                <span className="block text-xs text-muted-foreground @3xl:hidden">{[!only && source, spokenIn, c.durationMs && position(c.durationMs)].filter(Boolean).join(", ")}</span></TableCell>
+              {!only && <TableCell className="@max-3xl:hidden">{source}</TableCell>}
+              <TableCell className="@max-md:hidden">{when(c.startedAt, lang)}</TableCell>
               <TableCell className={c.status === "failed" ? "text-high" : ""}>{!c.monitored ? "–" : l(callStatusLabel(c.status))}{c.failure && `: ${l(words(c.failure)).toLowerCase()}`}</TableCell>
-              <TableCell>{c.transcript?.languages.map((x) => languageLabel(x, lang)).join(", ") || "–"}</TableCell>
-              <TableCell className="text-right tabular-nums">{position(c.durationMs)}</TableCell>
+              <TableCell className="@max-3xl:hidden">{spokenIn || "–"}</TableCell>
+              <TableCell className="text-right tabular-nums @max-3xl:hidden">{position(c.durationMs)}</TableCell>
               <TableCell className="pr-4 text-right tabular-nums">{c.alerts}{c.pendingAlerts > 0 && <span className="text-muted-foreground"> ({t("{n} open", { n: c.pendingAlerts })})</span>}</TableCell>
-            </TableRow>))}</TableBody>
+            </TableRow>);
+          })}</TableBody>
         </Table>
+        </div>
       ))}
       {list.hasMore && <div className="border-t p-3 text-center"><Button variant="outline" onClick={list.more}>{t("Load older calls")}</Button></div>}
     </Panel>

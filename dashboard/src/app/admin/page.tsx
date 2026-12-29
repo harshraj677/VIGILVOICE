@@ -59,9 +59,9 @@ function Accounts() {
         onSubmit={async (v) => { const r = await dashboard.setActive(change.officerId, !change.active, v.reason!); setDone(`${t(r.active ? "The account of {name} is open." : "The account of {name} is closed.", { name: change.name })}${!r.active && r.openAlerts ? ` ${tn(r.openAlerts, "{n} alert assigned to them still waits; a supervisor should reassign.", "{n} alerts assigned to them still wait; a supervisor should reassign.")}` : ""}`); list.reload(); }} />}
       {done && <p role="status" className="border-b px-4 py-2 text-sm">{done}</p>}
       {list.error ? <div className="p-4"><ErrorNote error={list.error} retry={list.reload} /></div> : !list.data ? <Loading /> : (
-        <Table><TableHeader><TableRow><TableHead className="pl-4">{t("Name")}</TableHead><TableHead>{t("Staff number")}</TableHead><TableHead>{t("Role")}</TableHead><TableHead>{t("What the role does")}</TableHead><TableHead>{t("Account")}</TableHead><TableHead className="pr-4"><span className="sr-only">{t("Change")}</span></TableHead></TableRow></TableHeader>
+        <Table className="max-md:text-xs [&_td]:whitespace-normal [&_th]:whitespace-normal"><TableHeader><TableRow><TableHead className="pl-4">{t("Name")}</TableHead><TableHead>{t("Staff number")}</TableHead><TableHead>{t("Role")}</TableHead><TableHead className="max-md:hidden">{t("What the role does")}</TableHead><TableHead>{t("Account")}</TableHead><TableHead className="pr-4"><span className="sr-only">{t("Change")}</span></TableHead></TableRow></TableHeader>
           <TableBody>{list.data.officers.map((o) => (
-            <TableRow key={o.officerId}><TableCell className="pl-4 font-medium">{o.name}{o.officerId === me.id && ` (${t("you")})`}</TableCell><TableCell>{o.staffNo}</TableCell><TableCell>{l(words(o.role))}</TableCell><TableCell className="text-muted-foreground">{t(ROLES[o.role])}</TableCell>
+            <TableRow key={o.officerId}><TableCell className="pl-4 font-medium">{o.name}{o.officerId === me.id && ` (${t("you")})`}</TableCell><TableCell>{o.staffNo}</TableCell><TableCell>{l(words(o.role))}</TableCell><TableCell className="text-muted-foreground max-md:hidden">{t(ROLES[o.role])}</TableCell>
               <TableCell className={o.active ? "text-good" : "text-muted-foreground"}>{t(o.active ? "Open" : "Closed")}</TableCell>
               <TableCell className="pr-4 text-right">{list.data!.canChange && o.officerId !== me.id && <Button size="sm" variant="outline" aria-label={t(o.active ? "Close the account of {name}" : "Open the account of {name}", { name: o.name })} onClick={() => { setDone(null); setChange(o); }}>{t(o.active ? "Close" : "Open|account")}</Button>}</TableCell></TableRow>))}</TableBody></Table>)}
       <div className="border-t p-4"><Unavailable title={list.data && !list.data.canChange ? t("Accounts can only be read here") : t("New accounts, roles and passwords")}>{list.data && !list.data.canChange ? `${t("Closing an account needs a database change that is not applied yet.")} ` : ""}{t("An operator adds officers and sets roles and passwords on the server.")}</Unavailable></div>
@@ -77,7 +77,7 @@ function People() {
     <Panel title={t("Prisoners and approved contacts")} note={t("Read only. Showing these names is recorded in the audit log.")} flush>
       <div className="border-b p-4"><Input type="search" aria-label={t("Search by prisoner number or name")} placeholder={t("Prisoner number or name")} className="max-w-xs bg-card" maxLength={100} value={q} onChange={(e) => setQ(e.target.value)} /></div>
       {list.error ? <div className="p-4"><ErrorNote error={list.error} retry={list.reload} /></div> : !list.data ? <Loading /> : !list.data.people.length ? <Empty title={q ? t("No prisoner matches") : t("No prisoners are on record")}>{q ? undefined : t("An operator adds these records on the server.")}</Empty> : (
-        <Table><TableHeader><TableRow><TableHead className="pl-4">{t("Prisoner")}</TableHead><TableHead className="pr-4">{t("Approved contacts")}</TableHead></TableRow></TableHeader>
+        <Table className="max-md:text-xs [&_td]:whitespace-normal [&_th]:whitespace-normal"><TableHeader><TableRow><TableHead className="pl-4">{t("Prisoner")}</TableHead><TableHead className="pr-4">{t("Approved contacts")}</TableHead></TableRow></TableHeader>
           <TableBody>{list.data.people.map((p) => <TableRow key={p.inmateId}><TableCell className="pl-4 align-top"><span className="font-medium">{p.prisonerNo}</span> {p.name}</TableCell>
             <TableCell className="pr-4">{p.contacts.length ? <ul>{p.contacts.map((c) => <li key={c.contactId}>{t("{relation}, number ending {end}", { relation: l(words(c.relation)), end: c.phoneEnding })}{c.privileged && <b className="font-medium">, {t("privileged: never monitored")}</b>}{!c.verified && <span className="text-high">, {t("not verified")}</span>}</li>)}</ul> : t("None")}</TableCell></TableRow>)}</TableBody></Table>)}
       {list.data?.more && <p className="border-t px-4 py-2 text-sm text-muted-foreground">{t("Only the first 50 are shown. Search to find others.")}</p>}
@@ -99,12 +99,12 @@ function Settings() {
           [t("Transcription of recordings"), l(yes(s.recordedTranscription))], [t("Live transcription"), l(yes(s.liveTranscription))], [t("Live speech model"), String(s.liveModel)], [t("AI detection"), l(yes(s.detection))], [t("Detection model"), String(s.detectionModel)], [t("Largest upload"), `${s.maxUploadMb} MB`], [t("Longest call"), t("{n} min", { n: Number(s.maxCallMinutes) })]]} />}
       </Panel>
       {got.data?.security && <Panel title={t("Security controls")} note={t("What this service can see of itself. It is not a security approval.")} flush>
-        <Table><TableHeader><TableRow><TableHead className="pl-4">{t("Control")}</TableHead><TableHead>{t("State")}</TableHead><TableHead className="pr-4">{t("What it means")}</TableHead></TableRow></TableHeader>
+        <Table className="max-md:text-xs [&_td]:whitespace-normal [&_th]:whitespace-normal"><TableHeader><TableRow><TableHead className="pl-4">{t("Control")}</TableHead><TableHead>{t("State")}</TableHead><TableHead className="pr-4">{t("What it means")}</TableHead></TableRow></TableHeader>
           <TableBody>{got.data.security.map((c) => <TableRow key={c.name}><TableCell className="pl-4 align-top font-medium whitespace-normal">{l(c.name)}</TableCell><TableCell className={`align-top ${STATE[c.state][1]}`}>{t(STATE[c.state][0])}</TableCell><TableCell className="pr-4 whitespace-normal text-muted-foreground"><Said>{c.detail}</Said></TableCell></TableRow>)}</TableBody></Table>
       </Panel>}
       <Panel title={t("Monitoring authorities in use")} note={t("The order or approval number given for each call. It cannot be changed here.")} flush>
         {got.error ? <div className="p-4"><ErrorNote error={got.error} retry={got.reload} /></div> : !got.data ? <Loading rows={3} /> : got.data.authorities.length ? (
-          <Table><TableHeader><TableRow><TableHead className="pl-4">{t("Reference")}</TableHead><TableHead className="text-right">{t("Calls")}</TableHead><TableHead className="pr-4">{t("Latest call")}</TableHead></TableRow></TableHeader>
+          <Table className="max-md:text-xs [&_td]:whitespace-normal [&_th]:whitespace-normal"><TableHeader><TableRow><TableHead className="pl-4">{t("Reference")}</TableHead><TableHead className="text-right">{t("Calls")}</TableHead><TableHead className="pr-4">{t("Latest call")}</TableHead></TableRow></TableHeader>
             <TableBody>{got.data.authorities.map((a) => <TableRow key={a.reference}><TableCell className="pl-4 font-medium break-words whitespace-normal">{a.reference}</TableCell><TableCell className="text-right tabular-nums">{a.calls}</TableCell><TableCell className="pr-4">{when(a.lastUsed, lang)}</TableCell></TableRow>)}</TableBody></Table>
         ) : <Empty title={t("No call has an authority yet")} />}
       </Panel>
@@ -119,7 +119,7 @@ function Reviewers() {
   return (
     <Panel title={t("Officers who can review alerts")} flush>
       {people.error ? <div className="p-4"><ErrorNote error={people.error} retry={people.reload} /></div> : !people.data ? <Loading /> : (
-        <Table><TableHeader><TableRow><TableHead className="pl-4">{t("Name")}</TableHead><TableHead className="pr-4">{t("Role")}</TableHead></TableRow></TableHeader>
+        <Table className="max-md:text-xs [&_td]:whitespace-normal [&_th]:whitespace-normal"><TableHeader><TableRow><TableHead className="pl-4">{t("Name")}</TableHead><TableHead className="pr-4">{t("Role")}</TableHead></TableRow></TableHeader>
           <TableBody>{people.data.officers.map((o) => <TableRow key={o.officerId}><TableCell className="pl-4 font-medium">{o.name}{o.officerId === me.id && ` (${t("you")})`}</TableCell><TableCell className="pr-4">{l(words(o.role))}</TableCell></TableRow>)}</TableBody></Table>)}
     </Panel>
   );

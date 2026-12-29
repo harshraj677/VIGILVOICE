@@ -125,8 +125,10 @@ translations only. Requests, results and readings are audited without any text.
 - No speaker of Kannada or Hindi has checked the fixed wording, the prompt or the checks.
 - Never translated: the words of a call in the transcript, what officers wrote, names, codes in the audit log, and the CSV
   files. The date fields follow the language of the browser.
-- **Lists and banners show the AI's explanation in English, marked "Not translated yet", until its report or alert was
-  opened in that language once.** A list would otherwise spend a request for each call in it.
+- **Lists and banners ask for the translations they lack, by themselves** (`dashboard/src/lib/list-words.ts`): once for each
+  call and language, a few calls at a time. Until one has come the English is shown, marked "Being translated"; when none
+  can be made, "Translation unavailable". Each call in a list can so spend one request of the daily allowance, and after
+  the allowance is used up new alerts stay in English until the next day. `GET /v1/alerts` itself still asks for nothing.
 - Each language of a report needs its own request, from the same daily allowance.
 - The choice of language is kept in the browser, not in the account.
 - Kannada or Hindi written in Latin letters is translated into its own letters like any other language.

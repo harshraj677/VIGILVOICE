@@ -67,12 +67,13 @@ function List() {
         {list.error && <div className="p-4"><ErrorNote error={list.error} retry={list.reload} /></div>}
         {list.loading ? <Loading /> : list.items && !list.items.length ? <Empty title={t("No incidents here")}>{status === "active" ? t("No follow-up is open. Take up an alert first, then open an incident from it.") : t("No incident matches these filters.")}</Empty> : list.items && (
           <Table>
-            <TableHeader><TableRow><TableHead className="pl-4">{t("Incident")}</TableHead><TableHead>{t("Severity")}</TableHead><TableHead>{t("Status")}</TableHead><TableHead>{t("Category")}</TableHead><TableHead>{t("Officer")}</TableHead><TableHead className="pr-4">{t("Changed")}</TableHead></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead className="pl-4">{t("Incident")}</TableHead><TableHead>{t("Severity")}</TableHead><TableHead>{t("Status")}</TableHead><TableHead className="max-md:hidden">{t("Category")}</TableHead><TableHead className="max-md:hidden">{t("Officer")}</TableHead><TableHead className="pr-4 max-md:hidden">{t("Changed")}</TableHead></TableRow></TableHeader>
             <TableBody>{list.items.map((i) => (
               <TableRow key={i.incidentId}>
-                <TableCell className="max-w-80 pl-4 whitespace-normal"><TextLink href={`/incidents?id=${i.incidentId}`}>{i.title}</TextLink></TableCell>
+                <TableCell className="max-w-80 pl-4 whitespace-normal"><TextLink href={`/incidents?id=${i.incidentId}`}>{i.title}</TextLink>
+                  <span className="block text-xs text-muted-foreground md:hidden">{l(categoryShort(i.category))}, {nameOf(i.assignedTo)}, {ago(i.updatedAt, undefined, lang)}</span></TableCell>
                 <TableCell><SeverityTag severity={i.severity} /></TableCell><TableCell><StatusTag incident status={i.status} /></TableCell>
-                <TableCell>{l(categoryShort(i.category))}</TableCell><TableCell>{nameOf(i.assignedTo)}</TableCell><TableCell className="pr-4 text-muted-foreground" title={when(i.updatedAt, lang)}>{ago(i.updatedAt, undefined, lang)}</TableCell>
+                <TableCell className="max-md:hidden">{l(categoryShort(i.category))}</TableCell><TableCell className="max-md:hidden">{nameOf(i.assignedTo)}</TableCell><TableCell className="pr-4 text-muted-foreground max-md:hidden" title={when(i.updatedAt, lang)}>{ago(i.updatedAt, undefined, lang)}</TableCell>
               </TableRow>))}</TableBody>
           </Table>
         )}

@@ -10,6 +10,7 @@ import { alerts } from "@/lib/api/endpoints";
 import type { Alert, AlertPreview, ReportFinding, ReportLine, ReportQuote, Severity, Timing } from "@/lib/api/types";
 import { categoryLabel, languageLabel, position, severityLabel, speakerLabel, words } from "@/lib/format";
 import { quoteIn, readable, type Phrase } from "@/lib/i18n";
+import { useWordsState } from "@/lib/list-words";
 import { useLive } from "@/lib/live";
 import { quoteEnd } from "@/lib/marks";
 import { useWords } from "@/lib/language";
@@ -27,24 +28,29 @@ const VERDICT = { officer_confirmed: "An officer confirmed that this needs atten
 const Head = ({ p }: { p: Phrase }) => <h4 className="text-sm font-semibold"><Title p={p} /></h4>;
 export const isEnglish = (lang: string | null) => (lang ?? "").toLowerCase().startsWith("en");
 
-/** The words as they were said, and what they mean in English and, on a page in another language, in that. */
+/** In a list: the words as they were said, and what they mean in the language of the page. The English
+ *  stands in until there is a translation; the report and the alert always have it. */
 export function QuoteWords({ quote, translation, unsure, language, at, className, localized }: { localized?: { text: string; unsure: boolean } | null; /** When, in the call. */ at?: string; quote: string; translation: string | null; unsure: boolean; language: string | null; className?: string }) {
   const { lang, t } = useWords();
+  const own = lang === "en" ? null : localized;
+  const known = lang !== "en" && readable(lang, quote, language);
   return (
     <span className={cn("block", className)}>
       {at && <span className="text-muted-foreground tabular-nums">{at} </span>}<q lang={language ?? undefined} className="font-semibold break-words">{quote}</q>
-      {translation ? <span className="mt-0.5 block break-words text-muted-foreground"><span lang="en">{translation}</span> <span className="text-xs">({languageLabel(language, lang)}, {t(lang === "en" ? "machine translation" : "In English, by machine")}{unsure && `, ${t("uncertain")}`})</span></span>
+      {own ? <span className="mt-0.5 block break-words text-muted-foreground"><span lang={lang}>{own.text}</span> <span className="text-xs">({languageLabel(language, lang)}, {t("In this language, by machine")}{own.unsure && `, ${t("uncertain")}`})</span></span>
+        : known ? null
+        : translation ? <span className="mt-0.5 block break-words text-muted-foreground"><span lang="en">{translation}</span> <span className="text-xs">({languageLabel(language, lang)}, {t(lang === "en" ? "machine translation" : "In English, by machine")}{unsure && `, ${t("uncertain")}`})</span></span>
         : !isEnglish(language) && <span className="mt-0.5 block text-xs text-muted-foreground">{languageLabel(language, lang)}, {t("no translation yet")}</span>}
-      {lang !== "en" && localized && <span className="mt-0.5 block break-words text-muted-foreground"><span lang={lang}>{localized.text}</span> <span className="text-xs">({t("In this language, by machine")}{localized.unsure && `, ${t("uncertain")}`})</span></span>}
     </span>
   );
 }
 
-/** Why an alert was raised, in a list. A list asks for no translation, so it says when there is none. */
-export function Why({ preview: p, className }: { preview: AlertPreview; className?: string }) {
+/** Why an alert was raised, in a list. lib/list-words.ts gets the translation; until then it says that this is English. */
+export function Why({ preview: p, callId, className }: { preview: AlertPreview; callId: string; className?: string }) {
   const { lang, t } = useWords();
   const own = lang === "en" ? null : p.explanationLocalized;
-  return <span className={cn("block", className)}>{t("Why:")} {own ? own.text : <>{lang !== "en" && <span className="font-medium text-gold-ink">[{t("Not translated yet")}] </span>}<span lang="en">{p.explanation}</span></>}</span>;
+  const state = useWordsState({ callId, preview: p });
+  return <span className={cn("block", className)}>{t("Why:")} {own ? own.text : <>{lang !== "en" && <span className="font-medium text-gold-ink">[{t(state)}] </span>}<span lang="en">{p.explanation}</span></>}</span>;
 }
 
 export function NotAgain() {
@@ -88,7 +94,7 @@ export function FindingCard({ finding: f, alert, picked, onPlay, onLine, changed
   const done = f.verdict !== "not_verified";
   return (
     <article id={`finding-${f.finding_id}`} tabIndex={-1} aria-label={`${l(categoryLabel(f.threat_category))}, ${l(severityLabel(f.risk_severity))}`}
-      className={cn("scroll-mt-52 rounded-lg border border-l-4 bg-card print:break-inside-avoid", EDGE[f.risk_severity], picked && "ring-2 ring-ring", f.verdict === "officer_false_alarm" && "opacity-75")}>
+      className={cn("scroll-mt-60 rounded-lg border border-l-4 bg-card print:break-inside-avoid", EDGE[f.risk_severity], picked && "ring-2 ring-ring", f.verdict === "officer_false_alarm" && "opacity-75")}>
       <header className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
         <SeverityTag severity={f.risk_severity} />
         <h3 className="min-w-0 font-semibold break-words">{l(categoryLabel(f.threat_category))}</h3>

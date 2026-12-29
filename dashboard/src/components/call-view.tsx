@@ -56,7 +56,7 @@ export function CallView({ callId }: { callId: string }) {
     <CallTranslation callId={callId} version={version}>
     <div ref={page} lang={lang} className="space-y-4">
       {report.error ? <ErrorNote error={report.error} retry={report.reload} /> : !r ? <Panel flush><Loading rows={3} label={t("Loading the report")} /></Panel> : <Overview report={r} onPick={show} changed={refresh} />}
-      <Panel className="z-10 lg:sticky lg:top-16 print:hidden">
+      <Panel className="z-10 lg:sticky lg:top-22 print:hidden">
         <AudioPlayer callId={callId} playback={playback} track={r ? (now, length) => <EvidenceTimeline report={r} now={now} length={length} onPick={pick} /> : undefined} />
       </Panel>
       {r && r.findings.length > 0 && (
