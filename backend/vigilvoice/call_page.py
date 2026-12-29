@@ -1,4 +1,4 @@
-"""The browser call page, /call: four fixed files from web/, and nothing secret in them.
+"""The browser call page, /call: five fixed files from web/, and nothing secret in them.
 
 An officer signs in on it, chooses a contact and gives each party a link. A party's
 link carries its room token after the #, which browsers do not send to a server.
@@ -14,7 +14,7 @@ from .errors import ApiError
 
 router = APIRouter()
 WEB = Path(__file__).parent / "web"
-FILES = {"call.js": "text/javascript", "call.css": "text/css",
+FILES = {"call.js": "text/javascript", "call-words.js": "text/javascript", "call.css": "text/css",
          "livekit-client.umd.js": "text/javascript"}
 
 

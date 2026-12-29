@@ -7,6 +7,7 @@ page itself, in real browsers with real LiveKit audio, is in test_browser_call.p
 import asyncio
 import functools
 import hashlib
+import json
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -390,7 +391,7 @@ def test_the_page_loads_only_its_own_files_and_reaches_only_livekit(site: Site) 
     assert not re.search(r"<script(?![^>]*\bsrc=)|<style|\son\w+=|\sstyle=|javascript:",
                          page.text)
     paths = re.findall(r'(?:src|href)="([^"]*)"', page.text)
-    assert len(paths) == 3 and all(p.startswith("/call/") for p in paths)
+    assert len(paths) == 4 and all(p.startswith("/call/") for p in paths)
     for path in paths:
         assert site.browser().get(path).status_code == 200
     for bad in ("/call/README.md", "/call/..%2fconfig.py", "/call/call.html", "/call/.env"):
@@ -399,6 +400,35 @@ def test_the_page_loads_only_its_own_files_and_reaches_only_livekit(site: Site) 
     script = site.browser().get("/call/call.js").text
     for never in ("innerHTML", "localStorage", "sessionStorage", "console.", "eval("):
         assert never not in script, never
+
+
+def test_every_text_of_the_page_is_in_all_languages() -> None:
+    source = (WEB / "call-words.js").read_text("utf-8").split("const WORDS = ")[1]
+    table = json.loads(re.sub(r",\s*\};\s*$", "}", re.sub(r"^\s*//.*$", "", source, flags=re.M)))
+    page, script = ((WEB / name).read_text("utf-8") for name in ("call.html", "call.js"))
+    shown = {" ".join(x.split()) for x in re.findall(r"<[^>]*\sdata-t(?:\s[^>]*)?>([^<]+)<", page)}
+    code = re.sub(r"/\*.*?\*/|(?<!:)//[^\n]*", "", script, flags=re.S)
+    shown |= {x for x in re.findall(r'"([A-Z][^"]* [^"]*|Joined|Left|Ended|Inmate)"', re.sub(r'" \+\s*"', "", code))
+              if not x.startswith("Bearer")}
+    api = "".join((WEB.parent / f"{name}.py").read_text("utf-8") for name in ("live_api", "device_api", "auth_api"))
+    api = re.sub(r'""".*?"""', "", api, flags=re.S)
+    shown |= {x for x in re.findall(r'"([A-Z][^"{]* [^"{]*\.)"', re.sub(r'"\s*\n\s*"', "", api))
+              if "transcript" not in x and "cursor" not in x}
+    assert len(shown) > 75 and sorted(shown - set(table)) == [], (len(shown), sorted(shown - set(table)))
+    for english, (kn, hi) in table.items():
+        assert re.search("[\u0c80-\u0cff]", kn) and not re.search("[\u0900-\u0963]", kn), english
+        assert re.search("[\u0900-\u097f]", hi) and not re.search("[\u0c80-\u0cff]", hi), english
+        slots = sorted(re.findall(r"\{\w+\}", english))
+        assert slots == sorted(re.findall(r"\{\w+\}", kn)) == sorted(re.findall(r"\{\w+\}", hi)), english
+        if re.search(r"\b(not|no|nothing|cannot)\b", english, re.I):
+            assert "ಲ್ಲ" in kn or "ಬೇಡಿ" in kn, english
+            assert re.search(r"नहीं|(^| )न |कोई", hi), english
+    # The officer reads one wording on this page and in the dashboard.
+    phrases = (WEB.parents[2] / "dashboard/src/lib/phrases.ts").read_text("utf-8")
+    text = r'("(?:[^"\\]|\\.)*")'
+    for found in re.findall(rf"^  {text}: \[{text}, {text}\],$", phrases, re.M):
+        english, kn, hi = map(json.loads, found)
+        assert table.get(english, [kn, hi]) == [kn, hi], english
 
 
 def test_the_livekit_client_is_the_published_file() -> None:

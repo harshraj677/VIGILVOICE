@@ -3,57 +3,63 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VIGILVOICE call</title>
+<title data-t>VIGILVOICE call</title>
 <link rel="stylesheet" href="/call/call.css">
 <script src="/call/livekit-client.umd.js" defer></script>
+<script src="/call/call-words.js" defer></script>
 <script src="/call/call.js" defer></script>
 </head>
 <body>
 <main>
-<h1>VIGILVOICE</h1>
-<p class="prototype">Prototype. Acted or synthetic conversations only.</p>
+<header>
+  <h1>VIGILVOICE</h1>
+  <label><span data-t>Language</span>
+    <select id="language"><option value="en" lang="en">English</option>
+      <option value="kn" lang="kn">ಕನ್ನಡ</option><option value="hi" lang="hi">हिन्दी</option></select></label>
+</header>
+<p class="prototype" data-t>Prototype. Acted or synthetic conversations only.</p>
 <p id="message" role="alert" hidden></p>
 
 <!-- The officer -->
 
 <form id="sign-in" hidden>
-  <h2>Officer sign-in</h2>
-  <label>Staff number <input name="staffNo" autocomplete="username" required maxlength="64"></label>
-  <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
-  <button>Sign in</button>
+  <h2 data-t>Officer sign-in</h2>
+  <label><span data-t>Staff number</span> <input name="staffNo" autocomplete="username" required maxlength="64"></label>
+  <label><span data-t>Password</span> <input name="password" type="password" autocomplete="current-password" required></label>
+  <button data-t>Sign in</button>
 </form>
 
 <form id="choose" hidden>
-  <h2>Start a call</h2>
-  <label>Who is calling whom <select name="contact" required></select></label>
-  <label id="authority">Authority for monitoring
+  <h2 data-t>Start a call</h2>
+  <label><span data-t>Who is calling whom</span> <select name="contact" required></select></label>
+  <label id="authority"><span data-t>Authority for monitoring</span>
     <input name="authorityRef" maxlength="200" placeholder="Order number"></label>
-  <p id="choose-private" hidden>This is a private call with a lawyer. It is not recorded or monitored.</p>
-  <button>Start the call</button>
-  <button type="button" class="quiet" data-do="sign-out">Sign out</button>
+  <p id="choose-private" data-t hidden>This is a private call with a lawyer. It is not recorded or monitored.</p>
+  <button data-t>Start the call</button>
+  <button type="button" class="quiet" data-do="sign-out" data-t>Sign out</button>
 </form>
 
 <section id="desk" hidden>
-  <h2>Call</h2>
+  <h2 data-t>Call</h2>
   <p id="desk-who"></p>
-  <p>Give each person their own link, on their own device. A link works for 2 minutes.
+  <p data-t>Give each person their own link, on their own device. A link works for 2 minutes.
     Whoever has it can join as that person, so send it only to them.</p>
   <table>
-    <tr><th scope="row">Inmate</th><td id="inmate-state">Not joined</td>
-      <td><button type="button" data-link="inmate">Copy link</button>
-        <button type="button" class="quiet" data-open="inmate">Open here (test)</button></td></tr>
-    <tr><th scope="row">Outside party</th><td id="outside-state">Not joined</td>
-      <td><button type="button" data-link="outside">Copy link</button>
-        <button type="button" class="quiet" data-open="outside">Open here (test)</button></td></tr>
+    <tr><th scope="row" data-t>Inmate</th><td id="inmate-state" data-t>Not joined</td>
+      <td><button type="button" data-link="inmate" data-t>Copy link</button>
+        <button type="button" class="quiet" data-open="inmate" data-t>Open here (test)</button></td></tr>
+    <tr><th scope="row" data-t>Outside party</th><td id="outside-state" data-t>Not joined</td>
+      <td><button type="button" data-link="outside" data-t>Copy link</button>
+        <button type="button" class="quiet" data-open="outside" data-t>Open here (test)</button></td></tr>
   </table>
-  <p>Monitoring: <strong id="monitoring">Waiting for both people</strong></p>
+  <p><span data-t>Monitoring</span>: <strong id="monitoring" data-t>Waiting for both people</strong></p>
   <p id="desk-end" hidden></p>
-  <button type="button" class="end" data-do="end">End the call</button>
-  <button type="button" data-do="again" hidden>Start another call</button>
-  <button type="button" class="quiet" data-do="sign-out">Sign out</button>
+  <button type="button" class="end" data-do="end" data-t>End the call</button>
+  <button type="button" data-do="again" data-t hidden>Start another call</button>
+  <button type="button" class="quiet" data-do="sign-out" data-t>Sign out</button>
   <div id="captions" hidden>
-    <h3>Machine transcript</h3>
-    <p class="small">It may be wrong, and it proves nothing by itself. Only lines since this
+    <h3 data-t>Machine transcript</h3>
+    <p class="small" data-t>It may be wrong, and it proves nothing by itself. Only lines since this
       page was opened are shown.</p>
     <ol id="lines"></ol>
     <p class="partial" id="inmate-partial"></p>
@@ -61,7 +67,8 @@
   </div>
 </section>
 
-<!-- The inmate or the outside party. SAMPLE WORDING: the department must approve it,
+<!-- The inmate or the outside party. The notice, and the buttons to join and to end, stand in
+     all three languages whatever is chosen above. SAMPLE WORDING: the department must approve it,
      and native speakers must review the Hindi and the Kannada. -->
 
 <section id="notice" hidden>
@@ -88,13 +95,13 @@
   <button type="button" data-do="join">I understand. Join the call<br>
     <span lang="hi">मैं समझ गया/गई। कॉल में शामिल हों</span><br>
     <span lang="kn">ನನಗೆ ಅರ್ಥವಾಗಿದೆ. ಕರೆಗೆ ಸೇರಿ</span></button>
-  <button type="button" class="quiet" data-do="refuse">I do not want to join</button>
+  <button type="button" class="quiet" data-do="refuse" data-t>I do not want to join</button>
 </section>
 
 <section id="call" hidden>
   <h2 id="call-label"></h2>
   <p id="call-state" role="status"></p>
-  <p>Time <strong id="talked">0:00</strong> &middot; time left <span id="left"></span></p>
+  <p><span data-t>Time</span> <strong id="talked">0:00</strong> &middot; <span data-t>time left</span> <span id="left"></span></p>
   <button type="button" class="end" data-do="leave">End call<br>
     <span lang="hi">कॉल समाप्त करें</span><br><span lang="kn">ಕರೆ ಮುಗಿಸಿ</span></button>
 </section>

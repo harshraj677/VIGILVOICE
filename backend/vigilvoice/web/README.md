@@ -1,6 +1,10 @@
 # The browser call page
 
-`call.html`, `call.css` and `call.js` are ours. There is no build step.
+`call.html`, `call.css`, `call.js` and `call-words.js` are ours. There is no build step.
+
+The page is in English, Kannada and Hindi. A text in `call.html` with `data-t`, or in `t("…")` in `call.js`,
+must be in `call-words.js`, and must read as in the dashboard if that has it too. The notice, and the buttons to
+join and to end a call, always stand in all three languages. **No speaker has checked the words yet.**
 
 `livekit-client.umd.js` is LiveKit's browser client, **unchanged**, version 2.26.3,
 Apache-2.0 (`livekit-client.LICENSE`). It is kept here so that the page loads nothing
