@@ -288,6 +288,7 @@ def test_settings_hold_no_secret(cfg: Settings, db: Database) -> None:
 
 
 def test_health_never_guesses(api: TestClient, db: Database) -> None:
+    query(db.owner, "DELETE FROM live_workers")  # another test's worker may still look alive
     states = {s["name"]: s["state"]
               for s in api.get(D + "/health", headers=MON).json()["services"]}
     assert states["API"] == states["Database"] == "running"
