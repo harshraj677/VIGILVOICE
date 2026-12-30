@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 
 const INK: Record<Severity, string> = {
   critical: "bg-risk-critical/15 decoration-risk-critical", high: "bg-risk-high/20 decoration-risk-high",
-  medium: "bg-risk-medium/25 decoration-risk-medium", low: "bg-risk-low/20 decoration-risk-low",
+  medium: "bg-risk-medium/25 decoration-risk-medium", low: "bg-risk-low/20 decoration-risk-low", info: "bg-muted decoration-muted-foreground",
 };
 /** A line of the transcript with the AI's exact quotes marked. A quote plays from its own words. */
 export function MarkedLine({ text, marks = [], find = "", onPlay }: { text: string; marks?: Mark[]; find?: string; onPlay?: (ms: number, findingId: string, endMs?: number) => void }) {

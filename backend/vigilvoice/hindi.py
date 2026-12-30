@@ -18,6 +18,16 @@ REASONS = {
     "Vague: no detail and no time": "अस्पष्ट है: न विवरण है, न समय",
     "Set when the passage was first read. It is never lowered automatically":
         "यह स्तर इस हिस्से की पहली जाँच में तय हुआ था। यह अपने आप कभी कम नहीं किया जाता",
+    "A weapon is turned on a person":
+        "किसी व्यक्ति के खिलाफ हथियार की बात कही गई है",
+    "A weapon is turned on a person, and it is expected within a day":
+        "किसी व्यक्ति के खिलाफ हथियार की बात कही गई है और एक दिन के भीतर होने की आशंका है",
+    "Harm to a person is stated with a time, a meeting, a condition or repetition":
+        "किसी व्यक्ति को नुकसान पहुँचाने की बात समय, मुलाकात या शर्त के साथ कही गई है, या बार-बार कही गई है",
+    "Vague, and the reading is uncertain":
+        "अस्पष्ट है, और यह अर्थ निश्चित नहीं है",
+    "Set by the officer who listed these words":
+        "यह स्तर उस अधिकारी ने तय किया है जिसने ये शब्द सूची में जोड़े",
 }
 DOUBTS = {
     "words are missing beside it or the transcript is unfinished":
@@ -28,6 +38,12 @@ DOUBTS = {
 
 # Whole sentences (intelligence.py)
 SENTENCES = {
+    "The transcript itself supports no harmless reading.":
+        "प्रतिलेख में किसी हानिरहित अर्थ का कोई आधार नहीं है।",
+    "The words may have been meant in their usual sense.":
+        "हो सकता है कि ये शब्द अपने सामान्य अर्थ में कहे गए हों।",
+    "Word patterns found a weapon that the speaker says they will bring or use, close to words that intimidate or promise harm. The AI model did not report it. Read the lines and listen to the call to decide.":
+        "बोलने वाले ने हथियार लाने या इस्तेमाल करने की बात कही है, और पास में डराने या नुकसान पहुँचाने वाले शब्द मिले हैं। AI मॉडल ने इसे नहीं बताया। फैसला करने के लिए पंक्तियाँ पढ़ें और कॉल सुनें।",
     # What is uncertain about a finding
     "The translation is uncertain. Rely on the original words.":
         "अनुवाद निश्चित नहीं है। मूल शब्दों पर ही भरोसा करें।",
@@ -81,6 +97,7 @@ SENTENCES = {
 SHAPES = {
     "stop": "।",
     "held": "{reason}। मध्यम स्तर पर ही रखा गया है, क्योंकि {doubt}",
+    "held_high": "{reason}। उच्च स्तर पर ही रखा गया है, क्योंकि {doubt}",
     "only": "मौजूद 1 संकेत का स्तर: {reason}।",
     "highest": "{n} संकेतों में सबसे ऊँचा स्तर: {reason}।",
     "aside": "अधिकारी द्वारा झूठे अलर्ट बताए गए {n} संकेत गिने नहीं गए हैं।",

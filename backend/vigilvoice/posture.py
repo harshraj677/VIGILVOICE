@@ -45,6 +45,9 @@ def controls(cfg: Settings, encrypting: bool, register: bool | None = None,
             "New recordings are. A live call's file is encrypted when the call ends, and "
             "older recordings stay as they are." if encrypting
             else "Recordings are stored without encryption by this service."),
+        say("Sound of live calls kept", "warning" if cfg.live_recording_enabled else "off",
+            "Every monitored call is recorded to disk (LIVE_RECORDING_ENABLED)."
+            if cfg.live_recording_enabled else "Only the transcript of a live call is kept."),
         say("API documentation closed", "on" if not (cfg.dev_auth or cfg.api_docs)
             else "warning", "The list of routes is not served."
             if not (cfg.dev_auth or cfg.api_docs) else "The list of routes is open to anyone."),

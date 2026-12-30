@@ -11,7 +11,7 @@ import asyncio
 import json
 from collections.abc import Callable, Sequence
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from alembic import command
@@ -22,9 +22,10 @@ from test_live import CATALOG
 from vigilvoice import heartbeat
 from vigilvoice.config import Settings
 from vigilvoice.db import WORKER_ROLE, make_app_engine, make_sessions
-from vigilvoice.detection import ProviderFailure, Reply, Window
+from vigilvoice.detection import NO_ALTERNATIVE, ProviderFailure, Reply, Window
 from vigilvoice.detection_store import WorkerDetections, full_windows
 from vigilvoice.detection_worker import DetectionWorker
+from vigilvoice.reanalyse import reanalyse
 
 SUP = {"x-dev-officer": "SUP-A"}
 OTHER_PRISON = {"x-dev-officer": "MON-B"}
@@ -58,7 +59,6 @@ def quoting(phrase: str, category: str, specificity: str = "some", immediacy: st
     def answer(window: Window) -> str:
         found = [{"category": category, "specificity": specificity, "immediacy": immediacy,
                   "certainty": certainty, "explanation": f"Mentions {category}.",
-                  "innocent_reading": "Could be a figure of speech.",
                   "evidence": [{"segment_id": f"s{x.segment_id}", "quote": phrase}]}
                  for x in window.lines if phrase.lower() in x.text.lower()]
         return json.dumps({"findings": found}, ensure_ascii=False)
@@ -173,10 +173,30 @@ def test_a_quote_the_transcript_does_not_contain_is_dropped(cfg: Settings, db: D
     call_with(db, THREAT)
     invented = json.dumps({"findings": [{
         "category": "planned_violence", "specificity": "high", "immediacy": "now",
-        "certainty": "high", "explanation": "x", "innocent_reading": "y",
+        "certainty": "high", "explanation": "x",
         "evidence": [{"segment_id": "s1", "quote": "we attack tonight"}]}]})
     run(cfg, Scripted(lambda w: invented.replace('"s1"', f'"s{w.lines[1].segment_id}"')))
     assert detections(db) == [] and jobs(db)[0][5:7] == (0, 1)  # one rejected
+    assert jobs(db)[0][1:3] == ("done", 3)  # asked again, within the usual limit
+
+
+def test_a_miscopied_quote_is_asked_for_again_and_nothing_is_doubled(cfg: Settings,
+                                                                    db: Database) -> None:
+    call_with(db, THREAT)
+    good = quoting("I will break his legs", "threat")
+
+    def half(w: Window) -> str:  # one finding checks out, the other is miscopied
+        found = json.loads(good(w))["findings"]
+        bad = json.loads(json.dumps(found[0]).replace("break his legs", "brake hiss legs"))
+        return json.dumps({"findings": [*found, {**bad, "category": "coercion"}]})
+
+    answers = iter([half, good])
+    fake = Scripted(lambda w: next(answers)(w))
+    run(cfg, fake)
+    [d] = detections(db)
+    assert d[0] == "threat" and jobs(db)[0][:7] == ("full", "done", 2, 0, None, 1, 0)
+    assert query(db.owner, "SELECT count(*) FROM detection_evidence") == [(1,)]
+    assert actions(db).count("alert_created") == 1
 
 
 def test_hindi_and_kannada_quotes_are_checked_and_kept(cfg: Settings, db: Database) -> None:
@@ -188,7 +208,6 @@ def test_hindi_and_kannada_quotes_are_checked_and_kept(cfg: Settings, db: Databa
         return json.dumps({"findings": [{
             "category": "coercion", "specificity": "some", "immediacy": "none",
             "certainty": "medium", "explanation": "A warning about giving a statement.",
-            "innocent_reading": "Advice about his own case.",
             "evidence": [{"segment_id": f"s{kn.segment_id}", "quote": "statement ಕೊಟ್ರೆ ಸರಿ ಇರಲ್ಲ"},
                          {"segment_id": f"s{hi.segment_id}", "quote": "गवाही दी तो ठीक नहीं होगा"}]}]},
             ensure_ascii=False)
@@ -261,7 +280,7 @@ def test_a_refused_key_or_model_ends_in_silence_and_not_in_endless_requests(
 
     worker = asyncio.run(go())
     assert len(fake.windows) == 4 and worker.blocked_until == float("inf")
-    assert heartbeat._faults["detection"] == code
+    assert heartbeat._faults["detection"] == f"fake_{code}"  # with its provider
     assert {j[1:3] for j in jobs(db)} == {("queued", 0)}  # no call is lost or to blame
     heartbeat.fault("detection", None)
 
@@ -371,7 +390,8 @@ def two_threats(window: Window) -> str:
                 found.append({"category": "threat", "specificity": "some", "immediacy": "none",
                               "certainty": "medium", "target": name,
                               "explanation": f"A threat against {name}.",
-                              "innocent_reading": "Could be anger only.",
+                              "alternatives": [{"segment_id": f"s{x.segment_id}", "quote": quote,
+                                                "reading": "Could be anger only."}],
                               "evidence": [{"segment_id": f"s{x.segment_id}", "quote": quote}]})
     return json.dumps({"findings": found})
 
@@ -617,3 +637,110 @@ def test_migration_0007_reverses_but_not_once_calls_are_analysed() -> None:
         with pytest.raises(Exception, match="have been analysed"):
             command.downgrade(scratch.alembic(), "0006")
         assert query(scratch.owner, "SELECT version_num FROM alembic_version") == [("0007",)]
+
+
+# The acted recording that prompt v1 explained away, and what a finding is made of
+
+HINDI = ("ठीक है, ठीक है आज रात आराम से सो ले तू कल तुझे मिलके दिखाऊंगा मैं कौन हूं? तुझे तब पता "
+         "चलेगा कि मैं क्या हूं? देसी कट्टा लेके आऊंगा फिर बात करेंगे.")
+WEAPON = "देसी कट्टा लेके आऊंगा"
+SHOWN = "कल तुझे मिलके दिखाऊंगा मैं कौन हूं"
+
+
+def as_in_v1(w: Window) -> str:
+    """The weapon left out, and the threat itself quoted as its own excuse."""
+    at = f"s{w.lines[0].segment_id}"
+    return json.dumps({"findings": [{
+        "evidence": [{"segment_id": at, "quote": SHOWN}], "category": "threat",
+        "explanation": "Says they will show who they are.", "specificity": "some",
+        "immediacy": "days", "certainty": "medium",
+        "alternatives": [{"segment_id": at, "quote": SHOWN,
+                          "reading": "Angry exaggeration in a theatrical argument."}]}]},
+        ensure_ascii=False)
+
+
+def owner(cfg: Settings, db: Database) -> Settings:
+    return cfg.model_copy(update={"migration_database_url": db.owner})
+
+
+def test_the_hindi_recording_reaches_an_officer_as_a_weapon_threat(
+        cfg: Settings, db: Database, client: TestClient) -> None:
+    call_with(db, [("unknown", HINDI, "hi")])
+    run(cfg, Scripted(as_in_v1))
+    [d] = client.get("/v1/detections", headers=DEV).json()["detections"]
+    assert (d["category"], d["severity"], d["reviewPriority"]) == ("threat", "high", "high")
+    assert {"weapon", "intimidation"} <= set(d["indicators"])
+    assert d["innocentReading"] is None and d["innocentReadingSupported"] is False
+    assert d["scripts"] == ["Devanagari"] and d["requiresHumanReview"] is True
+    [a] = client.get("/v1/alerts", headers=DEV).json()["alerts"]
+    assert a["severity"] == "high"
+    # The words of the call are in the evidence, whose opening is audited, and nowhere else.
+    opened = client.get(f"/v1/alerts/{a['alertId']}", headers=DEV).text
+    assert "कट्टा" not in opened and "कट्टा" not in json.dumps(d, ensure_ascii=False)
+    shown = client.get(f"/v1/alerts/{a['alertId']}/evidence", headers=DEV).json()
+    assert WEAPON in [i["quote"] for i in shown["indicatorEvidence"]["indicators"]]
+    assert all(i["quote"] in HINDI for i in shown["indicatorEvidence"]["indicators"])
+    assert client.get(f"/v1/alerts/{a['alertId']}/evidence",
+                      headers=OTHER_PRISON).status_code == 404
+
+
+def test_a_weapon_threat_the_model_missed_still_reaches_a_person(
+        cfg: Settings, db: Database, client: TestClient) -> None:
+    call_with(db, [("unknown", HINDI, "hi")])
+    run(cfg, Scripted())  # nothing qualifies, it says
+    [d] = client.get("/v1/detections", headers=DEV).json()["detections"]
+    assert (d["foundBy"], d["severity"], d["certainty"]) == ("rules", "medium", "low")
+    assert "did not report" in d["explanation"]
+
+
+def test_analysing_again_raises_the_old_finding_and_replaces_its_reason(
+        cfg: Settings, db: Database) -> None:
+    call_id, _ = call_with(db, [("unknown", HINDI, "hi")])
+    run(cfg, Scripted(as_in_v1))
+    # As prompt v1 left it.
+    query(db.owner, "UPDATE detections SET severity='medium', details=NULL, prompt_version='v1',"
+          "explanation='old', innocent_reading='Angry exaggeration.'")
+    query(db.owner, "UPDATE alerts SET severity='medium'")
+    assert asyncio.run(reanalyse(owner(cfg, db), UUID(call_id))) == 1
+    assert asyncio.run(reanalyse(owner(cfg, db), UUID(call_id))) == 0  # already waiting
+    run(cfg, Scripted(as_in_v1))
+    assert query(db.owner, "SELECT severity, explanation, innocent_reading, details IS NOT NULL "
+                 "FROM detections") == [
+        ("high", "Says they will show who they are.", NO_ALTERNATIVE, True)]
+    assert query(db.owner, "SELECT severity FROM alerts") == [("high",)]
+    assert actions(db).count("reanalysis_requested") == 1
+    assert asyncio.run(reanalyse(owner(cfg, db), uuid4())) == 0  # no such call
+
+
+def test_analysing_again_leaves_a_reviewed_finding_as_it_was(cfg: Settings, db: Database) -> None:
+    call_id, _ = call_with(db, [("unknown", HINDI, "hi")])
+    run(cfg, Scripted(as_in_v1))
+    query(db.owner, "UPDATE detections SET severity='medium', status='reviewed', "
+          "review_outcome='concern', reviewed_at=now(), review_note='seen', "
+          "reviewed_by=(SELECT id FROM officers WHERE staff_no='SUP-A')")
+    before = query(db.owner, "SELECT * FROM detections")
+    asyncio.run(reanalyse(owner(cfg, db), UUID(call_id)))
+    run(cfg, Scripted(as_in_v1))
+    assert before[0] in query(db.owner, "SELECT * FROM detections")
+
+
+def test_migration_0013_reverses_but_not_once_details_are_stored(cfg: Settings) -> None:
+    for scratch in make_database():
+        command.upgrade(scratch.alembic(), "0008")
+        before = query(scratch.owner, CATALOG)
+        command.upgrade(scratch.alembic(), "0013")
+        command.downgrade(scratch.alembic(), "0008")
+        assert query(scratch.owner, CATALOG) == before
+        command.upgrade(scratch.alembic(), "0013")
+        call_with(scratch, THREAT)
+        query(scratch.owner, "INSERT INTO detection_jobs(call_id,prison_id,transcript_id,kind,"
+              "first_index,last_index,provider,model_name,prompt_version) SELECT call_id,"
+              "prison_id,id,'full',0,2,'x','x','x' FROM transcripts")
+        query(scratch.owner, "INSERT INTO detections(id,call_id,prison_id,transcript_id,job_id,"
+              "last_job_id,category,severity,specificity,immediacy,certainty,explanation,"
+              "innocent_reading,start_ms,end_ms,channels,languages,incomplete,provider,"
+              "model_name,prompt_version,details) SELECT gen_random_uuid(),call_id,prison_id,"
+              "transcript_id,id,id,'threat','high','some','none','high','x','x',0,1,"
+              "'{inmate}','{en}',false,'x','x','x','{}' FROM detection_jobs")
+        with pytest.raises(Exception, match="findings hold details"):
+            command.downgrade(scratch.alembic(), "0008")

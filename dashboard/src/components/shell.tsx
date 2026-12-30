@@ -11,7 +11,7 @@ import { Why } from "@/components/finding-card";
 import { Brand, Stripe } from "@/components/brand";
 import { LanguageSelect } from "@/components/language-bar";
 import { Button } from "@/components/ui/button";
-import { categoryLabel, position, severityLabel, timeSpan, words } from "@/lib/format";
+import { categoryLabel, position, severityLabel, shortId, timeSpan, words } from "@/lib/format";
 import { say, type Phrase } from "@/lib/i18n";
 import { Said, useWords } from "@/lib/language";
 import { LiveProvider, useLive } from "@/lib/live";
@@ -160,7 +160,7 @@ function TopBar({ onMenu, wide, onWide }: { onMenu: () => void; wide: boolean; o
 
 function useWhat() {
   const { t, l } = useWords();
-  return (n: Notice) => t(n.startMs === null ? "{severity}: {category}" : "{severity}: {category} at {time} in the call", { severity: l(severityLabel(n.severity)), category: l(categoryLabel(n.category)), time: position(n.startMs) });
+  return (n: Notice) => t(n.startMs === null ? "{severity}: {category} in call {call}" : "{severity}: {category}, at {time} in call {call}", { severity: l(severityLabel(n.severity)), category: l(categoryLabel(n.category)), time: position(n.startMs), call: shortId(n.callId) });
 }
 
 /** The words that raised the alert and why. They arrive a moment after the banner. */
@@ -177,7 +177,7 @@ function NoticeWords({ notice: { preview: p, callId } }: { notice: Notice }) {
 }
 
 function Banners() {
-  const { notices, hideNotice, health, healthError, connection } = useLive();
+  const { notices, hideNotice, health, healthError, outdated, connection } = useLive();
   const { t, l } = useWords();
   const what = useWhat();
   const critical = notices.filter((n) => n.severity === "critical");
@@ -187,6 +187,8 @@ function Banners() {
       {healthError
         ? <Strip>{t("System health cannot be read, so live capture is not confirmed.")} <Said>{healthError.message}</Said></Strip>
         : health && !health.captureAvailable && <Strip>{t("Live capture is not running. Calls are not being monitored or transcribed.")}</Strip>}
+      {outdated && <Strip>{outdated}</Strip>}
+      {health?.standIns && <p role="note" className="bg-navy px-4 py-2 text-sm font-medium text-white sm:px-6">{t("TEST STAND-INS: transcripts and alerts here come from local test programs, not from Google Gemini or Sarvam AI. They say nothing about real AI results.")}</p>}
       {connection === "refused" && <Strip>{t("Live alerts are not arriving. The backend refused the connection; open the alert list to check by hand.")}</Strip>}
       {health?.faults?.map((f) => <Strip key={f.service}>{t("{service} is not working.", { service: l(f.service) })} <Said>{f.detail}</Said></Strip>)}
       <div role="alert" className="sr-only">{critical[0] ? what(critical[0]) : ""}</div>
@@ -195,7 +197,7 @@ function Banners() {
         <div className="flex flex-wrap items-center gap-3 bg-destructive px-4 py-3 text-white sm:px-6 [&_.text-gold-ink]:text-inherit">
           <Siren className="size-5 shrink-0" aria-hidden />
           <p className="min-w-0 flex-1 font-semibold">{what(critical[0])}
-            <span className="block text-sm font-normal">{t(critical[0].source === "help_button" ? "Pressed on a live call. Check on the person now." : "AI finding, not verified. An officer needs to look at the evidence.")}{critical.length > 1 && ` ${t("{n} more critical waiting.", { n: critical.length - 1 })}`}</span>
+            <span className="block text-sm font-normal">{t(critical[0].source === "help_button" ? "Pressed on a live call. Check on the person now." : health?.standIns ? "From a test stand-in, not a real AI. An officer needs to look at the evidence." : "AI finding, not verified. An officer needs to look at the evidence.")}{critical.length > 1 && ` ${t("{n} more critical waiting.", { n: critical.length - 1 })}`}</span>
             <NoticeWords notice={critical[0]} /></p>
           <Button asChild variant="secondary"><Link href={`/alerts?id=${critical[0].alertId}`}>{t("Open alert")}</Link></Button>
         </div>

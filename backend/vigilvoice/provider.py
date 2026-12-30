@@ -1,4 +1,4 @@
-"""What the workers do when Google refuses the key, the project or the model.
+"""What the workers do when a provider refuses the key, the project or the model.
 
 401, 403 and 404 are faults of the setup. No recording is to blame, and asking again at
 once cannot help. So the work stays queued, the worker keeps running, System health names
@@ -53,8 +53,15 @@ class Refusals:
         self.count = 0
 
 
+def named(code: str, provider: str) -> str:
+    """The code with its provider in front, except Google's: those came first."""
+    return code if provider == "google" else f"{provider}_{code}"
+
+
 def explain(code: str) -> str:
     """A fault in words an administrator can act on. Never a key or a provider's message."""
+    if code.startswith("sarvam_"):
+        return _of_sarvam(code.removeprefix("sarvam_"))
     kind, _, status = code.partition(":")
     if kind == "auth" and status == "403":
         return ("Google does not let this API key use the service (403). Check the key's project, "
@@ -74,3 +81,14 @@ def explain(code: str) -> str:
             "no_tool": "ffmpeg was not found, so recordings cannot be prepared.",
             "no_recording_key": "The key that opens the stored recordings is not available.",
             }.get(code, "The service is not set up correctly. See the worker's log.")
+
+
+def _of_sarvam(code: str) -> str:
+    kind = code.partition(":")[0]
+    if kind == "auth":
+        return ("Sarvam refused the API key. Check SARVAM_API_KEY, then start the worker "
+                "again.")
+    if kind == "credits":
+        return "The Sarvam account has no credit left. Add credit, then start the worker again."
+    return ("Sarvam refuses every request as not valid. Check the model name and the settings, "
+            "then start the worker again.")

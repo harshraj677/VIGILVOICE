@@ -24,7 +24,7 @@ from uuid import UUID
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from sqlalchemy import delete, func, select
 
-from . import audit
+from . import audit, provisional
 from .auth import COOKIE, Officer, is_local, known_origin, token_hash
 from .db import Sessions, transaction
 from .live import OPEN
@@ -50,6 +50,7 @@ class Feed:
         self.socket, self.officer = socket, officer
         self.sessions = socket.app.state.sessions
         self.opened: set[str] = set()  # calls whose words this connection has had
+        self.words = provisional.Listed()
         self.sent: dict[tuple[str, str], datetime] = {}  # interim lines already sent
 
     async def send(self, message: dict[str, Any]) -> None:
@@ -80,6 +81,7 @@ class Feed:
                     segment = await s.get(TranscriptSegment, int(row.payload["segmentId"]))
                     if segment is not None:
                         message["text"], message["language"] = segment.text, segment.lang
+                        message["timing"] = segment.timing
                         if call_id not in self.opened | opened:
                             await self._audit_words(s, call_id)
                             opened.add(call_id)
@@ -97,6 +99,7 @@ class Feed:
                 LiveSession, LiveSession.call_id == LivePartial.call_id).where(
                 LiveSession.status.in_(OPEN),
                 LivePartial.updated_at > func.clock_timestamp() - PARTIAL_FRESH))
+            words = await self.words.of(s)
             for row in rows:
                 call_id = str(row.call_id)
                 if self.sent.get((call_id, row.channel)) == row.updated_at:
@@ -107,7 +110,8 @@ class Feed:
                 seen[(call_id, row.channel)] = row.updated_at
                 messages.append({"type": "transcript.partial", "callId": call_id,
                                  "channel": row.channel, "startMs": row.start_ms,
-                                 "text": row.text})
+                                 "text": row.text, "language": row.language,
+                                 "provisional": provisional.look(words, row.text)})
         self.opened |= opened
         self.sent |= seen
         return messages

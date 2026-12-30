@@ -89,9 +89,9 @@ officer's language, beside it, and the top of the page says why, with "Try again
 
 ## Storage
 
-Migration `0015` adds one table, `report_translations`: a row for each call and language. **It needs a second
+Migration `0018` adds one table, `report_translations`: a row for each call and language. **It needs a second
 reviewer.** The API reads its own prison's rows and may only set `requested_at`; the worker writes the rest and
-cannot create or delete a row; a private call can have none. Going back to `0014` drops the table, which loses
+cannot create or delete a row; a private call can have none. Going back to `0017` drops the table, which loses
 translations only. Requests, results and readings are audited without any text.
 
 **After taking this version:** back up, then `python -m alembic upgrade head`, or the API and the workers do not start.
@@ -111,7 +111,7 @@ translations only. Requests, results and readings are audited without any text.
 
 | File | Real | Fake |
 |---|---|---|
-| `test_translation.py` | PostgreSQL, the API, the worker's lane, every fixed sentence, the checks, migration 0015 | The models |
+| `test_translation.py` | PostgreSQL, the API, the worker's lane, every fixed sentence, the checks, migration 0018 | The models |
 | `test_e2e_languages.py` | Every page, the dialogs of an alert and the sign-in page in Kannada and in Hindi, for a supervisor and an auditor: no English left, nothing wider than the screen at three widths, the choice is kept | The model |
 | `test_e2e_kannada.py` | Also the built dashboard and Chrome: switching both ways, two recordings, "Analyse again", evidence and times, fonts, three widths, paper and PDF, alerts, failures | The models |
 | `test_translation_real.py` | Gemini, 2 to 4 requests, only with `VIGILVOICE_REAL_GEMINI=1` | Nothing |

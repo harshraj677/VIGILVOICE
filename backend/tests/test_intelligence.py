@@ -1,4 +1,4 @@
-"""The intelligence report, exact quotes, a second analysis and migration 0014.
+"""The intelligence report, exact quotes, a second analysis and migration 0017.
 
 A real PostgreSQL and the real worker with a FAKE model (see test_detection_flow.py), so
 nothing here says how well a model judges. All conversations are invented.
@@ -537,20 +537,20 @@ def test_what_each_role_may_change(cfg: Settings, db: Database) -> None:
                  "'changed%'") == [(0,)]
 
 
-def test_migration_0014_reverses_but_not_once_there_is_a_summary() -> None:
+def test_migration_0017_reverses_but_not_once_there_is_a_summary() -> None:
     for scratch in make_database():
-        command.upgrade(scratch.alembic(), "0008")
+        command.upgrade(scratch.alembic(), "0016")
         call_with(scratch, THREAT)
         query(scratch.owner, "INSERT INTO detection_jobs(call_id,prison_id,transcript_id,kind,"
               "first_index,last_index,provider,model_name,prompt_version) SELECT call_id,"
               "prison_id,id,'full',0,2,'x','x','v1' FROM transcripts")
         before = query(scratch.owner, CATALOG)
-        command.upgrade(scratch.alembic(), "0014")
+        command.upgrade(scratch.alembic(), "0017")
         assert query(scratch.owner, "SELECT run, summary FROM detection_jobs") == [(1, None)]
-        command.downgrade(scratch.alembic(), "0008")
+        command.downgrade(scratch.alembic(), "0016")
         assert query(scratch.owner, CATALOG) == before
-        command.upgrade(scratch.alembic(), "0014")
+        command.upgrade(scratch.alembic(), "0017")
         query(scratch.owner, "UPDATE detection_jobs SET summary='kept'")
         with pytest.raises(Exception, match="there are summaries"):
-            command.downgrade(scratch.alembic(), "0008")
-        assert query(scratch.owner, "SELECT version_num FROM alembic_version") == [("0014",)]
+            command.downgrade(scratch.alembic(), "0016")
+        assert query(scratch.owner, "SELECT version_num FROM alembic_version") == [("0017",)]

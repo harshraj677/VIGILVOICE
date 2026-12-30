@@ -32,9 +32,10 @@ def reason(text: str, language: str) -> str | None:
     found: str | None = w.REASONS.get(text)
     if found:
         return found
-    first, held, doubt = text.partition(". Held at medium because ")
-    if held and first in w.REASONS and doubt in w.DOUBTS:
-        return str(w.SHAPES["held"]).format(reason=w.REASONS[first], doubt=w.DOUBTS[doubt])
+    for level, shape in (("medium", "held"), ("high", "held_high")):
+        first, held, doubt = text.partition(f". Held at {level} because ")
+        if held and first in w.REASONS and doubt in w.DOUBTS:
+            return str(w.SHAPES[shape]).format(reason=w.REASONS[first], doubt=w.DOUBTS[doubt])
     return None
 
 

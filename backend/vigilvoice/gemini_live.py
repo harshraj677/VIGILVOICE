@@ -179,7 +179,7 @@ class GeminiLiveStream:
                  key: tuple[str, str], start_ms: int) -> None:
         self.owner, self.stream_id, self.budget_ms, self.key = owner, stream_id, budget_ms, key
         self.cfg = owner.cfg
-        self.expired = False
+        self.expired = self.cut_off = False
         self.opened = monotonic()
         self._context: AbstractAsyncContextManager[Any] | None = None
         self._session: Any = None
@@ -368,7 +368,7 @@ class GeminiLiveStream:
         self._last_lines = lines
         await self._session.send_realtime_input(audio_stream_end=True)
         complete = await self._settled(lines)
-        self._finished = True
+        self._finished, self.cut_off = True, not complete
         # In order: with n sounds and k lines, line i is one of sounds i to i + n - k.
         n, k = len(self._sounds), len(lines)
         sounds = self._sounds or [[self._answered_ms, max(self.sent_until, self._answered_ms)]]

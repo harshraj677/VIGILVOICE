@@ -8,7 +8,7 @@ import { dashboard, live, recordings } from "@/lib/api/endpoints";
 import { ApiError } from "@/lib/api/client";
 import { VoiceTag } from "@/components/voice";
 import type { CallReport, Gap, Line, VoiceLine } from "@/lib/api/types";
-import { categoryLabel, languageLabel, position, sideLabel, when, words } from "@/lib/format";
+import { categoryLabel, failureText, languageLabel, position, sideLabel, timeOfDay, waitingText, when, words } from "@/lib/format";
 import { useLiveEvent } from "@/lib/live";
 import { useWords } from "@/lib/language";
 import { marksOf, pieces, worst, type Mark } from "@/lib/marks";
@@ -45,12 +45,13 @@ export function LineTime({ ms, approximate, onTime }: { ms: number; approximate?
 }
 
 type Row = { at: number; line: Line } | { at: number; gap: Gap };
-const EDGE = { critical: "shadow-[inset_4px_0_0_var(--risk-critical)]", high: "shadow-[inset_4px_0_0_var(--risk-high)]", medium: "shadow-[inset_4px_0_0_var(--risk-medium)]", low: "shadow-[inset_4px_0_0_var(--risk-low)]" };
-export function Lines({ lines, gaps = [], marks, voices, find = "", onTime, onQuote, approximate }: {
+const EDGE = { critical: "shadow-[inset_4px_0_0_var(--risk-critical)]", high: "shadow-[inset_4px_0_0_var(--risk-high)]", medium: "shadow-[inset_4px_0_0_var(--risk-medium)]", low: "shadow-[inset_4px_0_0_var(--risk-low)]", info: "shadow-[inset_4px_0_0_var(--border)]" };
+export function Lines({ lines, gaps = [], marks, voices, find = "", onTime, onQuote, approximate, start, narrow }: {
   lines: Line[]; gaps?: Gap[];
   marks?: Map<string, Mark[]>; /** How each line sounded. A calm voice is not named. */ voices?: Map<string, VoiceLine>; find?: string; onTime?: (ms: number) => void; onQuote?: (ms: number, findingId: string, endMs?: number) => void; approximate?: boolean;
+  /** When capture began: lines then also show the time of day. */ start?: string | null; /** One side only, in half the width. */ narrow?: boolean;
 }) {
-  const { t, l } = useWords();
+  const { lang, t, l } = useWords();
   const rows = useMemo<Row[]>(() => [
     ...lines.map((line) => ({ at: line.startMs, line })), ...gaps.map((gap) => ({ at: gap.startMs, gap })),
   ].sort((a, b) => a.at - b.at), [lines, gaps]);
@@ -69,11 +70,13 @@ export function Lines({ lines, gaps = [], marks, voices, find = "", onTime, onQu
         const mark = worst(quotes);
         const emotion = voices?.get(line.id)?.emotion;
         return (
-          <li key={line.id} data-line={line.id} className={cn("grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 px-4 py-2 sm:grid-cols-[4.5rem_8rem_minmax(0,1fr)]", mark && EDGE[mark.severity])}>
-            <LineTime ms={line.startMs} approximate={approximate} onTime={onTime} />
-            <span className={cn("text-sm font-semibold", line.channel === "outside" ? "text-gold-ink" : line.channel === "inmate" ? "text-primary" : "text-muted-foreground")}>{line.speaker ?? l(sideLabel(line.channel))}</span>
+          <li key={line.id} data-line={line.id} className={cn("grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 px-4 py-2", !narrow && "sm:grid-cols-[4.5rem_8rem_minmax(0,1fr)]", mark && EDGE[mark.severity])}>
+            {start ? <span className="text-sm text-muted-foreground tabular-nums" title={t("{time} into the call", { time: position(line.startMs) })}>{line.timing === "provider" ? "" : "≈ "}{timeOfDay(new Date(Date.parse(start) + line.startMs).toISOString())}</span>
+              : <LineTime ms={line.startMs} approximate={approximate} onTime={onTime} />}
+            {!narrow && <span className={cn("text-sm font-semibold", line.channel === "outside" ? "text-gold-ink" : line.channel === "inmate" ? "text-primary" : "text-muted-foreground")}>{line.speaker ?? l(sideLabel(line.channel))}</span>}
             <div className="max-sm:col-start-2">
               <p lang={line.language ?? undefined} className="break-words"><MarkedLine text={line.text} marks={quotes} find={find} onPlay={onQuote} /></p>
+              {start && <p className="text-xs text-muted-foreground">{narrow && `${l(sideLabel(line.channel))}. `}{t("Final words")}. {languageLabel(line.language, lang)}</p>}
               {mark && <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground"><SeverityTag severity={mark.severity} />{[...new Set(quotes.map((q) => l(categoryLabel(q.category))))].join(", ")}</p>}
               {emotion && emotion !== "calm" && <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground"><VoiceTag emotion={emotion} />{t("in the voice")}</p>}
             </div>
@@ -165,13 +168,13 @@ export function TranscriptView({ callId, report, onTime, onQuote, onChanged }: {
             [t("Languages"), data.head.detectedLanguages?.map((x) => languageLabel(x, lang)).join(", ") || t("Not identified")]] as [string, React.ReactNode][] : []),
         ]} />
       </Panel>
-      {failed && <ErrorNote error={new ApiError(0, "Transcription failed. This call has not been fully screened, so having no alerts says nothing about it.")} note={status.data.transcription?.errorCode ?? undefined} />}
+      {failed && <ErrorNote error={new ApiError(0, "Transcription failed. This call has not been fully screened, so having no alerts says nothing about it.")} note={failureText(status.data.failureReason, status.data.transcription?.errorCode, lang)} />}
       <Panel title={t("Transcript")} note={<><MachineNote estimated={rough} />{lang !== "en" && <p className="text-sm">{t("The lines are the original words of the call and are not translated.")}</p>}{marks.size > 0 && <p className="text-sm text-muted-foreground">{t("Marked words are the AI's exact quotes.")}{onQuote && ` ${t("Select one to hear it.")}`}</p>}</>} flush>
         {content.error ? <div className="p-4"><ErrorNote error={content.error} retry={content.reload} /></div>
           : content.loading ? <Loading rows={6} />
             : !data?.lines.length ? (
               <Empty title={waiting ? t("Transcription is not finished") : failed ? t("No transcript") : t("No words were transcribed")}>
-                {waiting ? status.data.callStatus === "queued" ? t("Waiting for its turn. If it stays here, the upload worker is not running or recorded transcription is switched off in the backend. This page keeps checking.") : t("This page checks again every few seconds.") : t("There is nothing to read for this call.")}
+                {waiting ? status.data.callStatus === "queued" || status.data.waitingReason ? waitingText(status.data.waitingReason, lang) : t("This page checks again every few seconds.") : t("There is nothing to read for this call.")}
               </Empty>
             ) : (
               <>

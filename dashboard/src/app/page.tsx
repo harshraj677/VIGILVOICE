@@ -1,7 +1,7 @@
 "use client";
 import { ActivityList } from "@/components/activity";
 import { AlertTable } from "@/components/alert-table";
-import { Empty, ErrorNote, Loading, MonitoringTag, PageHeader, Panel, TextLink } from "@/components/bits";
+import { CallTag, Empty, ErrorNote, Loading, PageHeader, Panel, TextLink } from "@/components/bits";
 import { Bars, Tile } from "@/components/charts";
 import { ServiceHealth } from "@/components/health";
 import { alerts, dashboard, live, spoken } from "@/lib/api/endpoints";
@@ -63,7 +63,7 @@ export default function Overview() {
         <div className="space-y-4">
           {reviewer && <Panel title={t("Live calls")} flush actions={<TextLink href="/live">{t("All calls")}</TextLink>}>
             {calls.error ? <div className="p-4"><ErrorNote error={calls.error} retry={calls.reload} /></div> : calls.loading ? <Loading rows={2} /> : !now?.length ? <p className="p-4 text-sm text-muted-foreground">{t("No call is in progress.")}</p>
-              : <ul className="divide-y">{now.slice(0, 6).map((s) => <li key={s.sessionId} className="flex items-center justify-between gap-2 px-4 py-2.5"><span><TextLink href={`/live?id=${s.sessionId}`}><span className="font-mono text-sm">{shortId(s.sessionId)}</span></TextLink> <span className="text-sm text-muted-foreground">{t("from {time}", { time: timeOfDay(s.createdAt) })}</span></span><MonitoringTag session={s} /></li>)}</ul>}
+              : <ul className="divide-y">{now.slice(0, 6).map((s) => <li key={s.sessionId} className="flex items-center justify-between gap-2 px-4 py-2.5"><span><TextLink href={`/live?id=${s.sessionId}`}>{s.inmate ? `${s.inmate.prisonerNo} ${s.inmate.name}` : t("Call {id}", { id: shortId(s.sessionId) })}</TextLink> <span className="block text-sm text-muted-foreground">{t("Call {id}", { id: shortId(s.sessionId) })}, {t("from {time}", { time: timeOfDay(s.createdAt) })}</span></span><CallTag session={s} /></li>)}</ul>}
           </Panel>}
           {!totals.error && <Panel title={t("Today by severity")}>{!sum ? <Loading rows={2} /> : sum.alerts.today ? <Bars head={t("Severity")} rows={rowsOf(sum.alerts.todayBySeverity, (s) => l(severityLabel(s as "low")), SEVERITIES)} /> : <p className="text-sm text-muted-foreground">{t("No alerts today.")}</p>}</Panel>}
           {sum && sum.alerts.today > 0 && <Panel title={t("Today by category")}><Bars head={t("Category")} rows={byCategory(sum.alerts.todayByCategory, l)} /></Panel>}

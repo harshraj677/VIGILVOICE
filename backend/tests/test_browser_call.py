@@ -18,6 +18,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from difflib import SequenceMatcher
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 import pytest
@@ -288,10 +289,12 @@ def test_two_browsers_hold_a_monitored_call(cfg_live: Settings, db: Database,
         samples = both[channel::2]
         heard = [p for i in range(0, len(samples), RATE // 2)
                  if (p := pitch_of(samples[i:i + RATE // 2]))]
-        assert len(heard) >= 6 and all(abs(p - PITCH[side]) < 75 for p in heard), (side, heard)
+        # 500 or 1500 Hz, not a mix. Now and then the browser adds a low thump, which moves one
+        # of the readings by up to 190 Hz. The usual one is exact.
+        assert len(heard) >= 6 and abs(median(heard) - PITCH[side]) < 75, (side, heard)
         lines = [int(r[0]) for r in query(db.owner, "SELECT text FROM transcript_segments "
                                           "WHERE channel = :s", s=side)]
-        assert lines and all(abs(p - PITCH[side]) < 75 for p in lines), (side, lines)
+        assert lines and all(abs(p - PITCH[side]) < 250 for p in [*heard, *lines]), (side, heard, lines)
 
 
 def test_a_private_call_between_two_browsers_leaves_nothing(cfg_live: Settings, db: Database,

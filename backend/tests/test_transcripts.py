@@ -19,6 +19,7 @@ import pytest
 from alembic import command
 from conftest import DEV, LOCAL, Database, make_database, query
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from test_processing import FFMPEG, tone_wav
 from test_verification import catalog
@@ -27,6 +28,7 @@ from vigilvoice import heartbeat
 from vigilvoice.assembly import PartResult, assemble, check_words, gaps
 from vigilvoice.config import Settings
 from vigilvoice.db import make_engine, make_sessions
+from vigilvoice.heartbeat import beating, problem
 from vigilvoice.provider import REFUSAL_WAITS_S
 from vigilvoice.queue import FileJobQueue
 from vigilvoice.records import ApiCalls, CallRecord, WorkerCalls
@@ -204,7 +206,7 @@ def test_a_permanent_failure_is_never_sent_again(cfg: Settings, db: Database) ->
     transcriber = Scripted(RejectedAudio())
     assert work(cfg, transcriber) == ["failed"]
     assert tuple(call(db)) == ("failed", "transcription_failed")
-    assert one(db, "SELECT error_code FROM transcripts").error_code == "all_parts_failed"
+    assert one(db, "SELECT error_code FROM transcripts").error_code == "rejected_audio"
     # a repeat upload moves the call back to queued
     query(db.owner, "UPDATE calls SET status='queued', failure_reason=NULL, failed_at=NULL")
     asyncio.run(FileJobQueue(cfg.state_path).put(str(one(db, "SELECT id FROM calls").id)))
@@ -280,7 +282,7 @@ def test_a_refused_service_never_ends_the_worker(cfg: Settings, db: Database, co
     waits = waits_of(cfg, transcriber, 8)
     # Four requests in all, further and further apart. Then none until it is started again.
     assert waits[:3] == list(REFUSAL_WAITS_S) and transcriber.requests == 4
-    assert heartbeat._faults["upload"] == code
+    assert heartbeat._faults["upload"] == f"test_{code}"  # with its provider
     assert jobs(cfg) == 2
     assert [r.status for r in query(db.owner, "SELECT status FROM calls")] == ["queued"] * 2
     assert {p.attempts for p in parts(db)} == {0}  # the call is not to blame
@@ -341,6 +343,47 @@ def test_without_a_transcriber_the_worker_waits(cfg: Settings, db: Database) -> 
     assert [r.status for r in query(db.owner, "SELECT status FROM calls")] == ["queued"] * 2
 
 
+def test_the_status_says_why_a_recording_waits(client: TestClient, cfg: Settings,
+                                               db: Database) -> None:
+    call_id = add_call(cfg)
+    client.app.state.settings = cfg.model_copy(  # type: ignore[attr-defined]
+        update={"gemini_file_enabled": True, "gemini_api_key": SecretStr("not-a-key")})
+
+    def reason() -> Any:
+        return client.get(url(call_id, "/status"), headers=DEV).json()["waitingReason"]
+
+    async def while_a_worker_beats(cause: str | None = None) -> Any:
+        async with beating(cfg.state_path, "upload", 1):
+            if cause:
+                heartbeat.fault("upload", cause)
+                await asyncio.sleep(1.2)  # until the next beat
+            return await asyncio.to_thread(reason)
+
+    assert reason() == "worker_not_running"
+
+    async def without_ffmpeg(worker: Worker) -> int:
+        worker.cfg = worker.cfg.model_copy(update={"ffmpeg_path": "no-such-ffmpeg"})
+        return await run(worker, once=True)
+
+    assert with_worker(cfg, Scripted(HELLO), without_ffmpeg) == 1
+    assert reason() == "ffmpeg_missing"
+    waits_of(cfg, Scripted(ServiceUnavailable()), 1)  # it goes on, and says what is wrong
+    assert reason() == "service_refused"
+    assert asyncio.run(while_a_worker_beats("test_auth:401")) == "service_refused"
+    assert asyncio.run(while_a_worker_beats()) is None  # started again: it has its turn
+    assert with_worker(cfg, Scripted(HELLO), lambda w: run(w, once=True)) == 0
+    assert reason() is None and call(db).status == "analysing"
+    assert problem(cfg.state_path, "upload") is None
+
+
+def test_the_status_says_why_a_recording_failed(client: TestClient, cfg: Settings) -> None:
+    damaged = add_call(cfg, b"RIFF\x24\x00\x00\x00WAVE" + b"garbage" * 20)
+    assert work(cfg, Scripted(HELLO)) == ["failed"]
+    status = client.get(url(damaged, "/status"), headers=DEV).json()
+    assert (status["callStatus"], status["failureReason"], status["waitingReason"]) == (
+        "failed", "unreadable_audio", None)
+
+
 def test_unexpected_errors_are_counted_and_end(
         cfg: Settings, db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
     add_call(cfg)
@@ -389,8 +432,11 @@ def test_an_old_holder_cannot_overwrite_and_a_spent_lease_fails(
         await asyncio.to_thread(time_passes, db)
         second = await repo.claim(run_, 0)
         assert second and second.attempt == 2
-        await repo.succeeded(run_.id, 0, first.attempt, Transcription(words=HELLO))
+        await repo.succeeded(run_.id, 0, first.attempt, Transcription(words=HELLO),
+                             "late", "m")
         assert (await asyncio.to_thread(parts, db))[0].status == "sending"  # the old answer is ignored
+        [named] = await asyncio.to_thread(query, db.owner, "SELECT provider FROM transcripts")
+        assert named.provider == "test"  # nor does it say who transcribed the call
         await asyncio.to_thread(query, db.owner, "UPDATE transcription_parts SET attempts = 5")
         await asyncio.to_thread(time_passes, db)
         assert await repo.claim(run_, 0) is None
@@ -590,6 +636,7 @@ def test_reading_before_and_after(client: TestClient, cfg: Settings, db: Databas
     call_id = add_call(cfg)
     status = client.get(url(call_id, "/status"), headers=DEV).json()
     assert status == {"callId": call_id, "callStatus": "queued", "currentVersion": None,
+                      "failureReason": None, "waitingReason": "transcription_off",
                       "transcription": None}
     early = client.get(url(call_id), headers=DEV)
     assert early.status_code == 404 and early.json()["code"] == "no_transcript"

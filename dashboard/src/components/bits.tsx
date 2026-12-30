@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ApiError } from "@/lib/api/client";
 import type { AlertStatus, HistoryEntry, LiveSession, Severity } from "@/lib/api/types";
-import { actorLabel, historyLabel, incidentStatusLabel, monitoringView, severityLabel, statusLabel, when, words } from "@/lib/format";
+import { actorLabel, callView, historyLabel, incidentStatusLabel, isStandIn, severityLabel, statusLabel, when, words, type MonitoringView } from "@/lib/format";
 import { Said, T, useWords } from "@/lib/language";
 import { cn } from "@/lib/utils";
 
@@ -47,6 +47,7 @@ export function SeverityTag({ severity }: { severity: Severity }) {
     high: ["bg-high-soft text-high ring-1 ring-high/40", AlertTriangle],
     medium: ["bg-gold-soft text-gold-ink ring-1 ring-gold/50", CircleAlert],
     low: ["bg-muted text-muted-foreground ring-1 ring-border", Info],
+    info: ["text-muted-foreground ring-1 ring-border", Info],
   } as const;
   const [style, Icon] = look[severity];
   return <span className={cn(tag, style)}><Icon className="size-3" aria-hidden />{l(severityLabel(severity))}</span>;
@@ -57,26 +58,44 @@ export function StatusTag({ status, incident }: { status: AlertStatus | string; 
     : status === "open" ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground";
   return <span className={cn(tag, "whitespace-normal", style)}>{l(incident ? incidentStatusLabel(status) : statusLabel(status))}</span>;
 }
-export function MonitoringTag({ session }: { session: Pick<LiveSession, "monitoring" | "missingAudio"> }) {
-  const { lang } = useWords();
-  const view = monitoringView(session, lang);
+/** `view` has its words in the officer's language already. */
+export function ToneTag({ view }: { view: Pick<MonitoringView, "label" | "tone"> }) {
   const style = { good: "bg-good-soft text-good", wait: "bg-gold-soft text-gold-ink", bad: "bg-high-soft text-high", quiet: "bg-muted text-muted-foreground" }[view.tone];
   return <span className={cn(tag, style)}><span aria-hidden className="size-1.5 rounded-full bg-current" />{view.label}</span>;
 }
-/** Marks what a machine produced and what a person decided. */
-export function SourceTag({ kind }: { kind: "machine" | "officer" }) {
+export function CallTag({ session }: { session: LiveSession }) {
+  return <ToneTag view={callView(session, useWords().lang)} />;
+}
+/** Marks what a demo's or a test's local stand-in produced, so that nobody takes it for an AI's work. */
+export function StandInTag({ model }: { model: string | null | undefined }) {
   const { t } = useWords();
+  return isStandIn(model) && <span className={cn(tag, "bg-navy text-white ring-1 ring-white/60")}>{t("TEST STAND-IN, not a real AI")}</span>;
+}
+/** Who a call is between, in words an officer knows. */
+export function Between({ session: s }: { session: LiveSession }) {
+  const { t, l } = useWords();
+  return (
+    <>
+      <span className="block font-semibold">{s.inmate ? `${s.inmate.prisonerNo} ${s.inmate.name}` : t("Prisoner not recorded")}</span>
+      <span className="block text-sm text-muted-foreground">{s.contact ? t("to {relation}, number ending {end}", { relation: l(words(s.contact.relation)).toLowerCase(), end: s.contact.phoneEnding }) : t("to a contact that is not recorded")}</span>
+    </>
+  );
+}
+/** Marks what a machine produced and what a person decided. */
+export function SourceTag({ kind }: { kind: "machine" | "officer" | "dictionary" }) {
+  const { t } = useWords();
+  if (kind === "dictionary") return <span data-source="dictionary" className={cn(tag, "border border-input text-foreground")}>{t("Exact match with the code word list")}</span>;
   return kind === "machine"
     ? <span data-source="machine" className={cn(tag, "border border-dashed border-input text-muted-foreground")}>{t("AI finding, not verified")}</span>
     : <span data-source="officer" className={cn(tag, "text-good", "bg-good-soft")}>{t("Officer decision")}</span>;
 }
 
-export function ErrorNote({ error, retry, className, note }: { error: ApiError; /** A code, for whoever looks into it. */ note?: string; retry?: () => void; className?: string }) {
+export function ErrorNote({ error, retry, className, note }: { error: ApiError; /** What is known about the cause, in the officer's language. */ note?: string; retry?: () => void; className?: string }) {
   const { t } = useWords();
   return (
     <div role="alert" className={cn("flex flex-wrap items-center gap-3 rounded-md border border-high/40 bg-high-soft px-3 py-2 text-sm text-high", className)}>
       <AlertTriangle className="size-4 shrink-0" aria-hidden />
-      <span className="min-w-0 flex-1"><Said>{error.message}</Said>{note && <span className="font-mono text-xs"> ({note})</span>}</span>
+      <span className="min-w-0 flex-1"><Said>{error.message}</Said>{note && <> {note}</>}</span>
       {retry && <Button size="sm" variant="outline" onClick={retry}><RefreshCw />{t("Try again")}</Button>}
     </div>
   );

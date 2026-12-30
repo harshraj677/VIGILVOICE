@@ -2,10 +2,11 @@
 
     cd backend && .venv/bin/python ../deploy/integration/full.py
 
-It runs beside start.py (3010) and touches nothing of it: its own database, vigilvoice_full,
-its own files in backend/var/full, the API on 8040 and the dashboard on 3040. Keys come from
-backend/.env. The first start makes the database and four invented officers. Recordings are
-sent to Google Gemini: on a free-tier key use synthetic or acted audio only.
+It runs beside start.py (3010) and touches nothing of it: its own database, vigilvoice_complete,
+its own files in backend/var/complete, the API on 8040 and the dashboard on 3040 (API_PORT and
+WEB_PORT choose others). Keys come from backend/.env. The first start makes the database and four
+invented officers. Recordings are sent to Google Gemini: on a free-tier key use synthetic or acted
+audio only.
 """
 
 import asyncio
@@ -14,7 +15,9 @@ import os
 import sys
 from pathlib import Path
 
-NAME, API, WEB = "full", "8040", "3040"
+# Not "full": before this took in main, that database got other migrations with the same numbers.
+NAME = "complete"
+API, WEB = os.environ.get("API_PORT", "8040"), os.environ.get("WEB_PORT", "3040")
 os.environ.update(VIGILVOICE_SETUP=NAME, API_PORT=API, WEB_PORT=WEB,
                   DASHBOARD_ORIGIN=f"http://localhost:{WEB}",
                   AUDIO_STORAGE_PATH=f"var/{NAME}/audio", STATE_PATH=f"var/{NAME}/state",

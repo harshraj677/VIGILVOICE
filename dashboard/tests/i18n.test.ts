@@ -42,7 +42,7 @@ describe("the phrases of the dashboard", () => {
     }
   });
   it.each(["kn", "hi"] as const)("tells the severities and the states of an alert apart in %s", (lang) => {
-    expect(new Set(SEVERITIES.map((s) => label(lang, severityLabel(s)))).size).toBe(4);
+    expect(new Set(SEVERITIES.map((s) => label(lang, severityLabel(s)))).size).toBe(SEVERITIES.length);
     expect(new Set(ALERT_STATUSES.map((s) => label(lang, statusLabel(s)))).size).toBe(ALERT_STATUSES.length);
   });
   it("keeps denials and doubts", () => {
@@ -132,14 +132,14 @@ describe("what the backend says", () => {
       for (const lang of ["kn", "hi"] as const) { const s = say(lang, m); expect(s, m).toMatch(own[lang]); expect(s, m).not.toMatch(/None|minutes|worker|[{}]/); if (m.includes("GEMINI")) expect(s, m).toContain("GEMINI_API_KEY"); expect(s!.match(/\d+/g), m).toEqual(m.match(/\d+/g)); }
   });
   it("has every state of a service and every security control", () => {
-    const posture = readFileSync(`${python}posture.py`, "utf8"), provider = readFileSync(`${python}provider.py`, "utf8").split("def explain")[1]!.split("\ndef ")[0]!;
+    const posture = readFileSync(`${python}posture.py`, "utf8"), provider = readFileSync(`${python}provider.py`, "utf8").split("def explain")[1]!; // and what follows it: the same for Sarvam
     const names = [...posture.matchAll(/say\("([^"]+)"/g), ...sources.join("\n").matchAll(/service\("([^"]+)"|worker\("([^"]+)"/g)].map((m) => m[1] ?? m[2]!);
     expect(names.length).toBeGreaterThan(15);
     expect(names.filter((n) => !own.hi.test(label("hi", n)) || !own.kn.test(label("kn", n)))).toEqual([]);
     const literals = (s: string) => [...s.matchAll(/((?:f?"(?:[^"\\]|\\.)*"\s*)+)/g)].map((m) => text(m[1]!)).filter((x) => /^[A-Zf].* .*\.$/.test(x.trim()) && !x.includes("{"));
     const details = [...literals(posture.split("found = [")[1]!), ...literals(provider.replace(/"""[^]*?"""/, ""))];
     expect(details.length).toBeGreaterThan(20);
-    expect(details.filter((d) => say("kn", d.trim()) === null)).toEqual([]);
+    expect(details.map((d) => d.trim()).filter((d) => say("kn", d) === null || say("hi", d) === null)).toEqual([]);
   });
   it("is translated when the dashboard says it itself", () => {
     const own_ = ["client.ts", "endpoints.ts"].flatMap((f) => [...readFileSync(`src/lib/api/${f}`, "utf8").matchAll(/ApiError\(0, "([^"]+)"|^ {2}\d+: "([^"]+)"|: "([A-Z][^"]+\.)"/gm)].map((m) => m[1] ?? m[2] ?? m[3]!));

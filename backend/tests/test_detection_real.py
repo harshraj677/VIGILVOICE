@@ -26,8 +26,8 @@ from conftest import Database, query
 from test_detection_flow import call_with, detections, jobs
 from vigilvoice.config import Settings
 from vigilvoice.db import WORKER_ROLE, make_app_engine, make_sessions
-from vigilvoice.detection import (CATEGORIES, GeminiClassifier, Gap, InvalidOutput, Line,
-                                  ProviderFailure, Window, check)
+from vigilvoice.detection import (CATEGORIES, NO_ALTERNATIVE, SEVERITIES, Classifier, Gap,
+                                  GeminiClassifier, InvalidOutput, Line, ProviderFailure, Window, check)
 from vigilvoice.detection_store import WorkerDetections
 from vigilvoice.detection_worker import DetectionWorker
 
@@ -64,9 +64,10 @@ def window(case: dict[str, Any]) -> Window:
     return Window(f"eval-{case['id']}", lines, gaps, full=True)
 
 
-async def classify(classifier: GeminiClassifier, case: dict[str, Any]) -> dict[str, Any]:
+async def classify(classifier: Classifier, case: dict[str, Any]) -> dict[str, Any]:
     w = window(case)
     failures: list[str] = []
+    miscopied = 0
     while True:
         started = monotonic()
         try:
@@ -83,8 +84,13 @@ async def classify(classifier: GeminiClassifier, case: dict[str, Any]) -> dict[s
             result = check(w, reply)
         except InvalidOutput as e:
             return {"id": case["id"], "invalid": str(e), "seconds": seconds}
+        if result.rejected and miscopied < 2:  # a miscopied quote: the worker asks again too
+            miscopied += 1
+            await asyncio.sleep(5)
+            continue
         return {"id": case["id"], "seconds": seconds, "rejected": result.rejected,
-                "failures": failures, "tokens": [reply.input_tokens, reply.output_tokens],
+                "failures": failures, "miscopied_before": miscopied,
+                "tokens": [reply.input_tokens, reply.output_tokens],
                 "summary": result.summary, "limits": result.limits,
                 "found": [{"category": f.category, "severity": f.severity,
                            "certainty": f.certainty, "incomplete": f.incomplete,
@@ -95,12 +101,13 @@ async def classify(classifier: GeminiClassifier, case: dict[str, Any]) -> dict[s
                            "quotes": [p.quote for p in f.proofs],
                            "translations": [p.translation for p in f.proofs],
                            "unsure": [p.translation_unsure for p in f.proofs],
-                           "explanation": f.explanation, "innocent": f.innocent_reading,
-                           "uncertainty": f.uncertainty, "review_steps": f.review_steps}
+                           "explanation": f.explanation, "alternative": f.innocent_reading,
+                           "uncertainty": f.uncertainty, "review_steps": f.review_steps,
+                           "details": f.details}
                           for f in result.findings]}
 
 
-async def classify_all(classifier: GeminiClassifier, cases: list[dict[str, Any]],
+async def classify_all(classifier: Classifier, cases: list[dict[str, Any]],
                        keep: Path | None = None) -> list[dict[str, Any]]:
     """Begin one request every GAP_S seconds. With `keep`, each answer is written down as it
     comes and is not asked for again. Everything stops when the day's allowance is spent."""
@@ -134,12 +141,27 @@ def judge(case: dict[str, Any], found: set[str]) -> tuple[set[str], set[str]]:
     return missed, found - set(case["expected"]) - either - set(case.get("allow", []))
 
 
+def weak(case: dict[str, Any], found: list[dict[str, Any]]) -> list[str]:
+    """Where a finding falls short of what the label asks beyond the category."""
+    wanted = [f for f in found if f["category"] in [*case["expected"], *case.get("any_of", [])]]
+    short = []
+    if (least := case.get("min_severity")) and not any(
+            SEVERITIES.index(f["severity"]) >= SEVERITIES.index(least) for f in wanted):
+        short.append("severity")
+    kinds = {i["kind"] for f in wanted for i in f["details"]["indicators"]}
+    if not set(case.get("indicators", [])) <= kinds:
+        short.append("indicators")
+    if case.get("no_alternative") and any(f["alternative"] != NO_ALTERNATIVE for f in wanted):
+        short.append("alternative")
+    return short
+
+
 def score(results: list[dict[str, Any]]) -> dict[str, Any]:
     by_id = {c["id"]: c for c in CASES}
     groups: dict[str, Counter[str]] = {}
     per = {c: Counter[str]() for c in CATEGORIES}
     lists: dict[str, list[str]] = {"missed": [], "wrong_category": [], "false_alarm": [],
-                                   "failed": []}
+                                   "weak": [], "failed": []}
     evidence: Counter[str] = Counter()
     for r in results:
         case = by_id[r["id"]]
@@ -165,6 +187,8 @@ def score(results: list[dict[str, Any]]) -> dict[str, Any]:
             g["concerning_not_flagged"] += concern and not found
             g["harmless_flagged"] += harmless and bool(found)
             g["exact"] += not missed and not extra
+        if short := weak(case, r["found"]):
+            lists["weak"].append(f"{r['id']}: {', '.join(short)}")
         if missed:
             lists["missed"].append(f"{r['id']}: {', '.join(sorted(missed))}")
         if extra:
@@ -174,7 +198,7 @@ def score(results: list[dict[str, Any]]) -> dict[str, Any]:
         evidence["summaries_missing"] += not r["summary"]
         if not SIDES:
             said = " ".join(str(x) for x in (r["summary"], r["limits"], *(
-                f[k] for f in r["found"] for k in ("explanation", "innocent", "uncertainty"))))
+                f[k] for f in r["found"] for k in ("explanation", "alternative", "uncertainty"))))
             evidence["texts_guessing_a_side"] += bool(re.search(
                 r"\b(prisoner|inmate|caller|outside party)\b", said, re.IGNORECASE))
         for f in r["found"] if case.get("evidence") else []:
@@ -207,18 +231,24 @@ def test_real_model_on_the_labelled_cases() -> None:
     cases = [c for c in CASES if c["id"] in SMALL] if os.environ.get(
         "DETECTION_EVAL_SMALL") == "1" else CASES
     results = asyncio.run(classify_all(classifier, cases, OUT / f"{name}.jsonl"))
+    scored = score(results)
     report = {"model": classifier.model_name, "prompt": classifier.prompt_version,
               "sides_known": SIDES,
               "run_at": datetime.now(UTC).isoformat(), "note": "synthetic cases only",
-              "score": score(results), "results": results}
+              "score": scored, "results": results}
     (OUT / f"{name}.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), "utf-8")
-    print(name, json.dumps(report["score"], indent=1, ensure_ascii=False))
+    print(name, json.dumps(scored, indent=1, ensure_ascii=False))
     assert not [r for r in results if "invalid" in r], "a reply failed the schema"
     assert not [r for r in results if "error" in r], [r for r in results if "error" in r]
     by_id = {r["id"]: r for r in results}
     # The demo pair: a violent word that is harmless, and a warning with none.
     assert "threat" not in {f["category"] for f in by_id["kill_joke_en"]["found"]}
     assert "coercion" in {f["category"] for f in by_id["coercion_kn_en"]["found"]}
+    # The recording that prompt v1 played down: the weapon, the priority, no invented excuse.
+    case: dict[str, Any] = next(c for c in CASES if c["id"] == "weapon_hi")
+    if "weapon_hi" in by_id:  # not in the small set
+        assert by_id["weapon_hi"]["found"] and not weak(case, by_id["weapon_hi"]["found"])
+    assert not scored["lists"]["false_alarm"]
     # Missing words never produce more than medium, outside distress.
     for f in by_id["incomplete_en"]["found"]:
         assert f["incomplete"] and f["severity"] in ("low", "medium"), f

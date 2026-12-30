@@ -55,7 +55,8 @@ def quote_need(e: DetectionEvidence, line: TranscriptSegment, language: str,
 
 def notes_of(d: Detection) -> list[str]:
     """What the model wrote about a finding."""
-    return [x for x in (d.explanation, d.innocent_reading, d.uncertainty, *d.review_steps) if x]
+    return [x for x in (d.explanation, (d.details or {}).get("interpretation"),
+                        d.innocent_reading, d.uncertainty, *d.review_steps) if x]
 
 
 async def needs(s: AsyncSession, call: Call, language: str) -> list[Need]:

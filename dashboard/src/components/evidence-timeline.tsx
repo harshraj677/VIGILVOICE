@@ -6,8 +6,8 @@ import { lanes } from "@/lib/marks";
 import { useWords } from "@/lib/language";
 import { cn } from "@/lib/utils";
 
-const FILL: Record<Severity, string> = { critical: "bg-risk-critical", high: "bg-risk-high", medium: "bg-risk-medium", low: "bg-risk-low" };
-const ICON = { critical: OctagonAlert, high: AlertTriangle, medium: CircleAlert, low: Info };
+const FILL: Record<Severity, string> = { critical: "bg-risk-critical", high: "bg-risk-high", medium: "bg-risk-medium", low: "bg-risk-low", info: "bg-muted-foreground/50" };
+const ICON = { critical: OctagonAlert, high: AlertTriangle, medium: CircleAlert, low: Info, info: Info };
 
 /** When each quote was said: one lane for each category. Selecting a mark plays the call from there. */
 export function EvidenceTimeline({ report, now, length, onPick }: {

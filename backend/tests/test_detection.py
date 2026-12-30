@@ -37,7 +37,6 @@ def finding(*evidence: tuple[str, str], category: str = "coercion", specificity:
             immediacy: str = "none", certainty: str = "medium", **extra: Any) -> dict[str, Any]:
     return {"category": category, "specificity": specificity, "immediacy": immediacy,
             "certainty": certainty, "explanation": "Asks for a warning to be passed on.",
-            "innocent_reading": "Advice about his own case.",
             "evidence": [{"segment_id": s, "quote": q} for s, q in evidence], **extra}
 
 
@@ -86,7 +85,8 @@ def test_doubt_or_missing_words_cap_severity_except_for_distress() -> None:
     assert severity("escape", "high", "now", "low", False) == "medium"
     assert severity("threat", "high", "none", "medium", True) == "medium"
     assert severity("distress", "none", "now", "low", True) == "critical"  # care first
-    assert severity("abuse", "none", "none", "low", True) == "low"  # never raised
+    assert severity("abuse", "none", "none", "low", True) == "info"  # vague and unsure
+    assert severity("abuse", "none", "none", "medium", True) == "low"  # never raised
 
 
 # Checking a reply

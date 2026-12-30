@@ -25,15 +25,17 @@ STAFF = {"m": "MON-A", "s": "SUP-A", "a": "AUD-A", "x": "ADM-A"}
 CONTENT = "ms"  # recordings, transcripts, findings, alerts, incidents and live calls
 # Everything that is not content. m monitor, s supervisor, a auditor, x administrator.
 SPECIAL = {
-    "/v1/ready": "msax", "/v1/auth/login": "msax", "/v1/auth/logout": "msax",
+    "/v1/ready": "msax", "/v1/version": "msax", "/v1/auth/login": "msax", "/v1/auth/logout": "msax",
     "/v1/auth/me": "msax", "/v1/dashboard/me": "msax", "/v1/dashboard/summary": "msax",
     "/v1/dashboard/health": "msax", "/v1/dashboard/people": "msx",
     "/v1/dashboard/officers": "x", "/v1/dashboard/officers/{officer_id}/active": "x",
     "/v1/dashboard/settings": "sx", "/v1/dashboard/activity": "sa", "/v1/dashboard/audit": "a",
     "/v1/dashboard/reports": "sa", "/v1/dashboard/reports/export": "sa",
     "/v1/recordings/{call_id}/reprocess": "s",
+    "POST /v1/code-words": "s", "/v1/code-words/{word_id}/update": "s",
     "/v1/device/call": "", "/v1/device/notice-ack": ""}  # a call's own token, no officer
-AREAS = ("/v1/alerts", "/v1/calls/", "/v1/dashboard/calls", "/v1/dashboard/search",
+AREAS = ("/v1/alerts", "/v1/calls/", "/v1/code-words", "/v1/dashboard/calls",
+         "/v1/dashboard/search",
          "/v1/detections", "/v1/incidents", "/v1/live-sessions", "/v1/live/", "/v1/recordings")
 
 
@@ -61,7 +63,8 @@ def signed_in(running: TestClient, staff: str) -> TestClient:
 
 
 def fill(path: str, **ids: str) -> str:
-    for name in ("call_id", "alert_id", "incident_id", "detection_id", "officer_id"):
+    for name in ("call_id", "alert_id", "incident_id", "detection_id", "officer_id",
+                 "word_id"):
         path = path.replace("{" + name + "}", ids.get(name) or str(uuid4()))
     assert "{" not in path, path
     return path
@@ -75,7 +78,7 @@ def test_every_route_answers_only_the_roles_written_here(running: TestClient) ->
     for letter, staff in STAFF.items():
         officer = signed_in(running, staff)
         for method, path in routes:
-            allowed = SPECIAL.get(path, CONTENT)
+            allowed = SPECIAL.get(f"{method} {path}", SPECIAL.get(path, CONTENT))
             status = officer.request(method, fill(path)).status_code
             if path.startswith("/v1/device/"):
                 assert status == 401, (path, staff)
@@ -91,7 +94,7 @@ def test_without_a_session_nothing_answers(running: TestClient) -> None:
         stranger = TestClient(running.app, base_url=LOCAL, client=("127.0.0.1", 5000))
         stranger.portal = running.portal
         for method, path in listed(running.app):  # type: ignore[arg-type]
-            if path in ("/v1/ready", "/v1/auth/login", "/v1/auth/logout"):
+            if path in ("/v1/ready", "/v1/version", "/v1/auth/login", "/v1/auth/logout"):
                 continue
             status = stranger.request(method, fill(path), headers=headers).status_code
             assert status == 401, (method, path, headers, status)
@@ -106,7 +109,7 @@ BODIES: dict[str, Any] = {
     "notes": {"note": "Checked it."}, "review": {"outcome": "concern", "note": "Checked it."},
     "notice": {"side": "inmate"}, "tokens": {"role": "inmate"}, "end": None,
     "status": {"status": "investigating"}, "update": {"title": "Another title"},
-    "reprocess": None}
+    "reprocess": None, "/v1/code-words/{word_id}/update": {"active": False}}
 
 
 @pytest.fixture
@@ -119,6 +122,9 @@ def theirs(cfg: Settings, db: Database, alert: str) -> dict[str, str]:  # noqa: 
         made = c.post("/v1/incidents", headers=supervisor, json={
             "title": "A threat", "description": "Invented for a test.", "alertIds": [alert]})
         assert made.status_code == 201, made.text
+        word = c.post("/v1/code-words", headers=supervisor, json={
+            "phrase": "mango box", "language": "en-IN", "meaning": "invented for a test"})
+        assert word.status_code == 201, word.text
     who = person(db)
     query(db.owner, "ALTER TABLE calls DISABLE TRIGGER USER")  # as an upload would have left it
     query(db.owner, "UPDATE calls SET audio_key = 'originals/' || id, "
@@ -127,7 +133,7 @@ def theirs(cfg: Settings, db: Database, alert: str) -> dict[str, str]:  # noqa: 
     query(db.owner, "UPDATE calls SET inmate_id = :i, contact_id = :c", i=who["inmateId"],
           c=who["contactId"])
     return {"call_id": str(call), "alert_id": alert, "detection_id": str(finding),
-            "incident_id": made.json()["incidentId"]}
+            "incident_id": made.json()["incidentId"], "word_id": word.json()["codeWordId"]}
 
 
 def test_a_foreign_record_answers_like_one_that_does_not_exist(
@@ -139,7 +145,7 @@ def test_a_foreign_record_answers_like_one_that_does_not_exist(
         for method, path in listed(running.app):  # type: ignore[arg-type]
             if "{" not in path or "{officer_id}" in path:
                 continue
-            body = BODIES.get(path.rsplit("/", 1)[-1])
+            body = BODIES.get(path, BODIES.get(path.rsplit("/", 1)[-1]))
             real, invented = (other.request(method, fill(path, **ids), json=body)
                               for ids in (theirs, {}))
             assert real.status_code == invented.status_code, (method, path, real.text)
@@ -184,7 +190,8 @@ def test_the_database_itself_divides_the_prisons(db: Database, theirs: dict[str,
                                       ).scalar_one()
                                   for t in ("calls", "transcripts", "transcript_segments",
                                             "detections", "alerts", "incidents", "inmates",
-                                            "approved_contacts", "alert_history")}
+                                            "approved_contacts", "alert_history",
+                                            "code_words", "code_word_history")}
         return counts
 
     counts = run_sql(db.api, seen)

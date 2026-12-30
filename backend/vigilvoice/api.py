@@ -2,6 +2,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import Depends, FastAPI, Request
@@ -14,13 +15,14 @@ from sqlalchemy.exc import TimeoutError as PoolTimeout
 from starlette.datastructures import UploadFile
 from starlette.middleware.base import RequestResponseEndpoint
 
-from . import audit
+from . import audit, build
 from .alert_api import help_router
 from .alert_api import router as alert_router
 from .auth import Officer, require_uploader
 from .auth_api import router as auth_router
 from .body_limit import BodyLimit
 from .call_page import router as call_page_router
+from .code_words import router as code_word_router
 from .config import Settings
 from .dashboard_api import router as dashboard_router
 from .db import API_ROLE, make_app_engine, make_sessions, transaction, verify
@@ -29,12 +31,14 @@ from .detection_api import calls_router as detection_calls_router
 from .detection_api import router as detection_router
 from .intelligence import router as intelligence_router
 from .device_api import router as device_router
+from .heartbeat import latest
 from .incident_api import router as incident_router
 from .live import ApiLive
 from .live_api import general as live_general_router
 from .live_api import router as live_router
 from .live_watch import run as watch_live_calls
 from .limits import Failures
+from .live_status import router as live_status_router
 from .live_ws import router as live_ws_router
 from .livekit_service import LiveKitRooms, Rooms, check_origin, check_url
 from .queue import JobQueue, make_queue
@@ -146,6 +150,8 @@ def create_app(settings: Settings | None = None, queue: JobQueue | None = None,
     app.include_router(recording_router)
     app.include_router(live_ws_router)
     app.include_router(live_router)
+    app.include_router(live_status_router)
+    app.include_router(code_word_router)
     app.include_router(live_general_router)
     app.include_router(device_router)
     app.include_router(call_page_router)
@@ -188,6 +194,19 @@ def create_app(settings: Settings | None = None, queue: JobQueue | None = None,
 
     for kind in (DBAPIError, PoolTimeout, OSError, Exception):
         app.add_exception_handler(kind, broken)
+
+    @app.get("/v1/version")
+    async def version(request: Request) -> dict[str, Any]:
+        """Which code answers, for a screen or an operator. `outdated` names the services that
+        run beside this one with other code. Nothing here is about a call or a person."""
+        beats = {kind: latest(cfg.state_path, kind, cfg.worker_stale_s)
+                 for kind in ("live", "detection", "bridge")}
+        now = datetime.now(UTC)
+        alive = {k: b for k, b in beats.items() if b and b.alive(now, cfg.worker_stale_s)}
+        return {"contract": build.CONTRACT, "build": build.BUILD,
+                "startedAt": build.STARTED.isoformat(),
+                "services": {k: k in alive for k in beats},
+                "outdated": sorted(k for k, b in alive.items() if b.build != build.BUILD)}
 
     @app.get("/v1/ready")
     async def ready(request: Request) -> dict[str, bool]:

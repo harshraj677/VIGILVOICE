@@ -51,7 +51,9 @@ def judge(window: Window) -> str:
     """The FAKE model: knows the three sentences above."""
     return json.dumps({"findings": [
         {"category": category, "specificity": "high", "immediacy": "days", "certainty": "high",
-         "target": target or "", "explanation": why, "innocent_reading": "Could be anger only.",
+         "target": target or "", "explanation": why,
+         "alternatives": [{"segment_id": f"s{x.segment_id}", "quote": words,
+                           "reading": "Could be anger only."}],
          "explicitness": "explicit", "uncertainty": "",
          "evidence": [{"segment_id": f"s{x.segment_id}", "quote": words,
                        **({"translation": english, "translation_unsure": False}
@@ -188,7 +190,9 @@ def judge_seven(window: Window) -> str:
     """The FAKE model: one finding of each category."""
     return json.dumps({"findings": [
         {"category": category, "specificity": "some", "immediacy": "none", "certainty": "high",
-         "explanation": f"Reason for {category}.", "innocent_reading": "It may be a figure of speech.",
+         "explanation": f"Reason for {category}.",
+         "alternatives": [{"segment_id": f"s{x.segment_id}", "quote": quote,
+                           "reading": "It may be a figure of speech."}],
          "explicitness": "explicit",
          "evidence": [{"segment_id": f"s{x.segment_id}", "quote": quote,
                        "translation": english or ""}]}
@@ -359,8 +363,8 @@ def test_an_officer_decides_and_a_second_analysis_keeps_the_decision(
         await tab.until(MAIN, "The analysis is running")
         await asyncio.to_thread(run, cfg, Scripted(judge))
         await tab.open(f"{site}/transcripts?id={call}")
-        page = await tab.until(MAIN, "2 findings")
-        assert "An officer called this a false alarm: A line from a film" in page
+        await tab.until(MAIN, "2 findings")  # the count comes before the findings themselves
+        page = await tab.until(MAIN, "An officer called this a false alarm: A line from a film")
         assert HI in page  # the new threat of the same line is there
 
     visit(site, tmp_path, look)

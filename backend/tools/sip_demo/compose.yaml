@@ -1,0 +1,29 @@
+# The SIP demo's own database and LiveKit. demo.py starts and removes them. Nothing is kept,
+# and only this computer can reach them.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: ${DEMO_DB_PASSWORD:?started by demo.py}
+      POSTGRES_DB: vigilvoice_sip_demo
+    ports: ["127.0.0.1:5563:5432"]
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 1s
+      retries: 60
+  livekit:
+    image: livekit/livekit-server:v1.14.1
+    command: ["--node-ip", "127.0.0.1"]
+    environment:
+      LIVEKIT_KEYS: ${DEMO_LIVEKIT_KEYS:?started by demo.py}
+      LIVEKIT_CONFIG: |
+        port: 18880
+        rtc:
+          tcp_port: 18881
+          udp_port: 18882
+          use_external_ip: false
+          stun_servers: ["127.0.0.1:3478"]
+        room: {auto_create: false, empty_timeout: 300, departure_timeout: 30}
+        logging: {level: warn}
+    ports: ["127.0.0.1:18880:18880", "127.0.0.1:18881:18881", "127.0.0.1:18882:18882/udp"]

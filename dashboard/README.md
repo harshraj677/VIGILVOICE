@@ -39,6 +39,16 @@ Open `http://localhost:3000`, not `127.0.0.1`: the backend compares the address 
 is for development and listens on this machine only. For deployment, serve `out/` with
 `try_files $uri $uri.html $uri/index.html` and proxy `/v1`, with WebSocket upgrade, to FastAPI.
 
+## Two SIP calls on the dashboard, without a phone or a key
+
+```powershell
+cd dashboard; npm ci; npm run build; cd ..\backend
+.\.venv\Scripts\python tools\sip_demo\dashboard_demo.py     # --check: a browser does and checks it all
+```
+
+It starts everything it needs, prints the address and the password, and removes it all at the end. The AI is a
+**local stand-in**, and every page says so. [The steps](../deploy/asterisk/README.md#two-calls-on-the-officer-dashboard).
+
 ## Sign-in
 
 The dashboard asks the backend which sign-in it has:
@@ -62,6 +72,7 @@ npm run typecheck && npm run lint && npm test && npm run build
 | `src/lib/live.tsx`, `live-core.ts` | the event connection: ticket, retry, repeats, banners |
 | `src/lib/phrases.ts` | every phrase in English, Kannada and Hindi. A new phrase must be added here, or the build stops |
 | `src/lib/i18n.ts`, `language.tsx`, `report-language.tsx` | the choice of language (`useWords`), messages of the backend (`Said`), the translation of a call's report |
+| `src/components/live-calls.tsx` | the open calls, a call's alerts with their evidence, and its log |
 | `src/lib/rules.ts` | which actions to offer; the backend always decides |
 | `src/lib/stats.ts` | puts the backend's counts in order for the charts |
 | `src/components/ui/` | shadcn/ui, generated |

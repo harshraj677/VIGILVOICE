@@ -3,10 +3,10 @@
 // backend/vigilvoice (upload, read_api, live_api, detection_api, alert_api, incident_api,
 // dashboard_api).
 
-export const SEVERITIES = ["critical", "high", "medium", "low"] as const;
+export const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
 export type Severity = (typeof SEVERITIES)[number];
 export const FINDING_CATEGORIES = [
-  "threat", "abuse", "coercion", "planned_violence", "escape", "prohibited_activity", "distress",
+  "threat", "abuse", "coercion", "planned_violence", "escape", "prohibited_activity", "distress", "code_word",
 ] as const;
 export type AlertCategory = (typeof FINDING_CATEGORIES)[number] | "help_request";
 export type IncidentCategory = AlertCategory | "other";
@@ -47,6 +47,10 @@ export interface Finding {
   channels: string[]; languages: string[]; certainty: string; specificity: string; immediacy: string;
   transcriptIncomplete: boolean; timesSeen: number;
   explicitness: string | null; target: string | null; timeReference: string | null; uncertainty: string | null; reviewSteps: string[]; severityReason: string;
+  /** Null when no words in the transcript support a harmless reading, or, in older findings, when none was given. */
+  innocentReadingSupported?: boolean;
+  interpretation?: string | null; indicators?: string[]; spokenLanguage?: string | null; scripts?: string[];
+  foundBy?: "model" | "rules" | "dictionary"; reviewPriority?: "immediate" | "high" | "standard" | "routine";
   model: { provider: string; name: string; promptVersion: string };
   status: "pending_review" | "reviewed";
   review: { outcome: "concern" | "no_concern"; reviewedBy: string; reviewedAt: string | null; note: string | null } | null;
@@ -62,7 +66,11 @@ export interface ContextLine {
   segmentId: string; index: number; channel: string | null; startMs: number; endMs: number;
   text: string; language: string | null; timing: "provider" | "estimated"; quoted: boolean;
 }
-export interface Evidence { notice: string; evidence: Quote[]; context: ContextLine[] }
+export interface Mark { segmentId: string; quote: string }
+export interface Evidence {
+  notice: string; evidence: Quote[]; context: ContextLine[];
+  indicatorEvidence?: { indicators: (Mark & { kind: string; source: "model" | "rules" })[]; innocentEvidence: Mark | null } | null;
+}
 export interface HistoryEntry {
   historyId: string; action: string; actor: string; officerId: string | null;
   fromStatus: string | null; toStatus: string | null; note: string | null;
@@ -85,25 +93,52 @@ export interface LiveSession {
   captureStartedAt: string | null; endedAt: string | null; endReason: string | null;
   transcription: string | null; monitoring: Monitoring; failure: string | null;
   failedAt: string | null; missingAudio: string[];
+  inmate: { prisonerNo: string; name: string } | null;
+  contact: { relation: string; phoneEnding: string } | null;
+  participants: { side: Side; connected: boolean; joins: number }[];
+  /** The newest provider session of each side. */
+  transcribedBy: { side: Side; provider: string; model: string; state: string; error: string | null }[];
+  alerts: { total: number; pending: number };
 }
 export interface LiveSessionDetail extends LiveSession {
-  participants: { side: Side; connected: boolean; joins: number }[];
+  recorded: boolean;
   tracks: { side: Side; startedMs: number; endedMs: number | null; audioMs: number; invalidFrames: number }[];
 }
 export interface Line {
   id: string; index: number; startMs: number; endMs: number; channel: string | null;
-  speaker?: string | null; language: string | null; text: string;
+  speaker?: string | null; language: string | null; text: string; timing?: string;
 }
 export interface Gap { startMs: number; endMs: number | null; channel?: string | null; reason?: string | null }
+export interface SideStatus {
+  side: Side; stage: string; reason: string | null; session?: string | null; onBridge: boolean; lastBridgeAudioAt: string | null;
+  framesReceived: number; audioMs: number; framesDiscarded: number; untranscribedMs: number; waitingMs: number;
+  lastAudioAt: string | null; lastSoundAt: string | null; lastWordsAt: string | null;
+}
+export interface Delay { count: number; medianMs: number; maxMs: number }
+/** What was last observed of each part of a live call. */
+export interface Pipeline {
+  callId: string; checkedAt: string; bridge: { state: string; exchange: boolean | null }; room: string; sides: SideStatus[];
+  provider?: { name: string; model: string };
+  lastTranscriptEventAt: string | null;
+  detection: { state: string; waiting: number; failed: number; lastFinishedAt: string | null; reason: string | null };
+  delays: { lines: (Delay & { estimated: boolean }) | null; alerts: Delay | null }; recordsAudio: boolean;
+}
+export interface CodeWord {
+  codeWordId: string; phrase: string; aliases: string[]; language: string; meaning: string; severity: Severity;
+  active: boolean; createdBy: string; createdAt: string; updatedBy: string; updatedAt: string;
+}
+export interface CodeWordChange { action: string; officerId: string; detail: Record<string, unknown>; at: string }
 export interface LiveTranscript { status: string | null; segments: Line[]; gaps: Gap[]; nextAfterIndex: number }
 export interface LiveHealth {
   captureAvailable: boolean; workers: number; lastHeartbeatAt: string | null;
+  /** Local stand-ins answer instead of a real AI. */ standIns?: boolean;
   /** What a worker cannot do because of its setup, such as a refused API key. */
   faults?: { service: string; code: string; detail: string }[];
 }
 
 export interface TranscriptStatus {
   callId: string; callStatus: string; currentVersion: number | null;
+  failureReason: string | null; waitingReason: string | null;
   transcription: { status: string; version: number; errorCode: string | null; waitingToRetry: boolean } | null;
 }
 export interface Transcript {
@@ -151,6 +186,11 @@ export interface CallReport {
   voice?: { state: VoiceState; error: string | null; model: string | null; lines: VoiceLine[] };
 }
 
+/** Noticed in an interim line: a word pattern or a listed code word. Never stored. */
+export interface Provisional { kind: string; words: string }
+/** Which code answers, and which services beside it run other code. */
+export interface Version { contract: number; build: string; startedAt: string; services: Record<string, boolean>; outdated: string[] }
+
 /** Anything from the event feed. Unknown types are ignored. */
 export interface LiveEvent {
   type: string; eventId?: number; callId?: string; at?: string;
@@ -158,6 +198,8 @@ export interface LiveEvent {
   status?: string; assignedTo?: string | null; change?: string; source?: string;
   channel?: string; text?: string; language?: string | null; segmentId?: string | number;
   startMs?: number; endMs?: number; reason?: string; code?: string; timing?: string;
+  provisional?: Provisional[];
+  side?: Side; transcription?: string; missingAudio?: string[];
 }
 
 // /v1/dashboard

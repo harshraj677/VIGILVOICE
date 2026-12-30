@@ -17,8 +17,10 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from .auth import Officer, require_reader
-from .detection import CATEGORIES, SEVERITIES, assess, language_of, place
+from .code_words import CATEGORY as CODE_WORD
 from .db import transaction
+from .detection import (FOUND_CATEGORIES, NO_ALTERNATIVE, PRIORITY, SEVERITIES, assess, language_of,
+                        place, strength)
 from .detection_store import ApiDetections, line_of, shown_transcript
 from .errors import ApiError
 from .models import Call, Detection, DetectionEvidence, DetectionJob, TranscriptSegment
@@ -50,21 +52,32 @@ def repo(request: Request) -> ApiDetections:
 
 def why(d: Detection) -> str:
     """The rule that gave the severity, in words."""
+    if d.category == CODE_WORD:
+        return "Set by the officer who listed these words."
+    kinds = {i["kind"] for i in (d.details or {}).get("indicators", [])}
     level, reason = assess(d.category, d.specificity, d.immediacy, d.certainty, d.incomplete,
-                           d.explicitness)
+                           d.explicitness, strength(d.category, kinds))
     if level != d.severity:  # a later window added doubt, or the rules have changed since
         reason = "Set when the passage was first read. It is never lowered automatically"
     return f"{reason}."
 
 
 def summary(d: Detection) -> dict[str, Any]:
+    """No words of the call here: they are in the evidence, whose opening is audited."""
+    more = d.details or {}
     return {
         "detectionId": str(d.id), "callId": str(d.call_id), "prisonId": d.prison_id,
         "category": d.category, "severity": d.severity, "explanation": d.explanation,
-        "innocentReading": d.innocent_reading, "startMs": d.start_ms, "endMs": d.end_ms,
+        "innocentReading": None if d.innocent_reading == NO_ALTERNATIVE else d.innocent_reading,
+        "innocentReadingSupported": bool(more.get("alternative")),
+        "interpretation": more.get("interpretation") or None,
+        "indicators": sorted({i["kind"] for i in more.get("indicators", [])}),
+        "spokenLanguage": more.get("language"), "scripts": more.get("scripts", []),
+        "foundBy": more.get("source", "model"), "reviewPriority": PRIORITY[d.severity],
+        "startMs": d.start_ms, "endMs": d.end_ms,
         "channels": d.channels, "languages": d.languages,
         "certainty": d.certainty, "specificity": d.specificity, "immediacy": d.immediacy,
-        # Null in a finding made before migration 0014.
+        # Null in a finding made before migration 0017.
         "explicitness": d.explicitness, "target": d.target, "timeReference": d.time_reference,
         "uncertainty": d.uncertainty, "reviewSteps": d.review_steps, "severityReason": why(d),
         "transcriptIncomplete": d.incomplete, "timesSeen": d.times_seen,
@@ -96,6 +109,12 @@ def placed(e: DetectionEvidence, around: Sequence[TranscriptSegment]) -> dict[st
             "mark": {"start": found.start, "end": found.end}}
 
 
+def marks(d: Detection) -> dict[str, Any]:
+    """The exact words behind each indicator, and behind the harmless reading if any."""
+    more = d.details or {}
+    return {"indicators": more.get("indicators", []), "innocentEvidence": more.get("alternative")}
+
+
 def line(s: TranscriptSegment) -> dict[str, Any]:
     return {"segmentId": str(s.id), "index": s.segment_index, "channel": s.channel,
             "startMs": s.start_time_ms, "endMs": s.end_time_ms, "text": s.text,
@@ -118,7 +137,7 @@ def cursor_of(value: str | None) -> tuple[datetime, UUID] | None:
 @router.get("")
 async def listing(request: Request, limit: int = Query(50, ge=1, le=200),
                   cursor: str | None = None,
-                  category: Literal[CATEGORIES] | None = None,  # type: ignore[valid-type]
+                  category: Literal[FOUND_CATEGORIES] | None = None,  # type: ignore[valid-type]
                   severity: Literal[SEVERITIES] | None = None,  # type: ignore[valid-type]
                   status: Literal["pending_review", "reviewed"] | None = None,
                   call_id: UUID | None = Query(None, alias="callId"),
@@ -141,7 +160,8 @@ async def detail(detection_id: UUID, request: Request,
     if found is None:
         raise ApiError(404, NOT_FOUND)
     d, quotes, _ = found
-    return {"notice": NOTICE, **summary(d), "evidence": [evidence(e) for e in quotes]}
+    return {"notice": NOTICE, **summary(d), "evidence": [evidence(e) for e in quotes],
+            "indicatorEvidence": marks(d)}
 
 
 @router.get("/{detection_id}/evidence")
@@ -157,7 +177,7 @@ async def supporting(detection_id: UUID, request: Request,
     d, quotes, around = found
     quoted = {e.segment_id for e in quotes}
     return {"notice": NOTICE, "detectionId": str(d.id), "callId": str(d.call_id),
-            "evidence": [placed(e, around) for e in quotes],
+            "evidence": [placed(e, around) for e in quotes], "indicatorEvidence": marks(d),
             "context": [{**line(s), "quoted": s.id in quoted} for s in around]}
 
 

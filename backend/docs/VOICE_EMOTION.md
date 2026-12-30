@@ -77,10 +77,10 @@ No clip of these is in the repository.
 
 ## Storage, access and privacy
 
-Migration `0016` adds one table, `voice_emotions`: a row for each transcript, with an answer and its numbers for each line. **It
+Migration `0019` adds one table, `voice_emotions`: a row for each transcript, with an answer and its numbers for each line. **It
 needs a second reviewer.** It has no words and no sound. An officer reads the rows of their own prison; the API cannot write.
 A private call can have no row: the database refuses it. A finished row cannot be changed. It goes when its transcript goes;
-deleting only the audio leaves it. Going back to `0015` drops the table, and what was heard can be made again from the recordings.
+deleting only the audio leaves it. Going back to `0018` drops the table, and what was heard can be made again from the recordings.
 
 Judging emotion from a voice is sensitive, and some laws restrict it. The department must decide whether it may be used, and tell
 officers its limits. It must never be the reason for a punishment or a decision about a person.

@@ -22,6 +22,16 @@ REASONS = {
     "Vague: no detail and no time": "ಅಸ್ಪಷ್ಟವಾಗಿದೆ: ವಿವರವೂ ಇಲ್ಲ, ಸಮಯವೂ ಇಲ್ಲ",
     "Set when the passage was first read. It is never lowered automatically":
         "ಈ ಭಾಗವನ್ನು ಮೊದಲ ಬಾರಿ ಪರಿಶೀಲಿಸಿದಾಗ ನಿಗದಿಯಾದ ಮಟ್ಟ. ಅದನ್ನು ತಾನಾಗಿಯೇ ಎಂದಿಗೂ ಇಳಿಸಲಾಗುವುದಿಲ್ಲ",
+    "A weapon is turned on a person":
+        "ಒಬ್ಬ ವ್ಯಕ್ತಿಯ ವಿರುದ್ಧ ಆಯುಧದ ಮಾತು ಬಂದಿದೆ",
+    "A weapon is turned on a person, and it is expected within a day":
+        "ಒಬ್ಬ ವ್ಯಕ್ತಿಯ ವಿರುದ್ಧ ಆಯುಧದ ಮಾತು ಬಂದಿದೆ ಮತ್ತು ಅದು ಒಂದು ದಿನದೊಳಗೆ ನಡೆಯಬಹುದೆಂಬ ನಿರೀಕ್ಷೆಯಿದೆ",
+    "Harm to a person is stated with a time, a meeting, a condition or repetition":
+        "ಒಬ್ಬ ವ್ಯಕ್ತಿಗೆ ಹಾನಿ ಮಾಡುವ ಮಾತಿನ ಜೊತೆ ಸಮಯ, ಭೇಟಿ ಅಥವಾ ಷರತ್ತು ಇದೆ, ಇಲ್ಲವೇ ಅದನ್ನು ಮತ್ತೆ ಮತ್ತೆ ಹೇಳಲಾಗಿದೆ",
+    "Vague, and the reading is uncertain":
+        "ಅಸ್ಪಷ್ಟವಾಗಿದೆ, ಮತ್ತು ಈ ಅರ್ಥೈಸುವಿಕೆ ಖಚಿತವಾಗಿಲ್ಲ",
+    "Set by the officer who listed these words":
+        "ಈ ಪದಗಳನ್ನು ಪಟ್ಟಿಗೆ ಸೇರಿಸಿದ ಅಧಿಕಾರಿ ನಿಗದಿಪಡಿಸಿದ ಮಟ್ಟ",
 }
 DOUBTS = {
     "words are missing beside it or the transcript is unfinished":
@@ -32,6 +42,12 @@ DOUBTS = {
 
 # Whole sentences (intelligence.py)
 SENTENCES = {
+    "The transcript itself supports no harmless reading.":
+        "ಪ್ರತಿಲಿಪಿಯಲ್ಲಿ ಹಾನಿಯಿಲ್ಲದ ಅರ್ಥಕ್ಕೆ ಯಾವುದೇ ಆಧಾರ ಇಲ್ಲ.",
+    "The words may have been meant in their usual sense.":
+        "ಈ ಪದಗಳನ್ನು ಅವುಗಳ ಸಾಮಾನ್ಯ ಅರ್ಥದಲ್ಲೇ ಹೇಳಿರಬಹುದು.",
+    "Word patterns found a weapon that the speaker says they will bring or use, close to words that intimidate or promise harm. The AI model did not report it. Read the lines and listen to the call to decide.":
+        "ಮಾತನಾಡಿದವರು ಆಯುಧವನ್ನು ತರುವುದಾಗಿ ಅಥವಾ ಬಳಸುವುದಾಗಿ ಹೇಳಿದ ಪದಗಳು, ಬೆದರಿಸುವ ಅಥವಾ ಹಾನಿ ಮಾಡುವ ಮಾತುಗಳ ಹತ್ತಿರ ಕಂಡುಬಂದಿವೆ. AI ಮಾದರಿ ಇದನ್ನು ವರದಿ ಮಾಡಿಲ್ಲ. ನಿರ್ಧರಿಸಲು ಸಾಲುಗಳನ್ನು ಓದಿ ಮತ್ತು ಕರೆಯನ್ನು ಆಲಿಸಿ.",
     # What is uncertain about a finding
     "The translation is uncertain. Rely on the original words.":
         "ಅನುವಾದ ಖಚಿತವಾಗಿಲ್ಲ. ಮೂಲ ಪದಗಳನ್ನೇ ಅವಲಂಬಿಸಿ.",
@@ -85,6 +101,7 @@ SENTENCES = {
 SHAPES = {
     "stop": ".",
     "held": "{reason}. ಮಧ್ಯಮ ಮಟ್ಟದಲ್ಲೇ ಇರಿಸಲಾಗಿದೆ, ಏಕೆಂದರೆ {doubt}",
+    "held_high": "{reason}. ಹೆಚ್ಚಿನ ಮಟ್ಟದಲ್ಲೇ ಇರಿಸಲಾಗಿದೆ, ಏಕೆಂದರೆ {doubt}",
     "only": "ಇರುವ 1 ಪತ್ತೆಯ ಮಟ್ಟ: {reason}.",
     "highest": "{n} ಪತ್ತೆಗಳಲ್ಲಿ ಅತಿ ಹೆಚ್ಚಿನ ಮಟ್ಟ: {reason}.",
     "aside": "ಅಧಿಕಾರಿ ತಪ್ಪು ಎಚ್ಚರಿಕೆ ಎಂದು ಹೇಳಿದ {n} ಪತ್ತೆಯನ್ನು ಎಣಿಸಿಲ್ಲ.",

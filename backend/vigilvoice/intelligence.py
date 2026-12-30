@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from . import audit
 from .auth import Officer, require_reader
 from .db import Sessions, transaction
-from .detection import (CATEGORIES, SEVERITIES, Category, Certainty, Explicitness,
+from .detection import (FOUND_CATEGORIES, SEVERITIES, Certainty, Explicitness, FoundCategory,
                         Immediacy, Level, Severity, language_of, place)
 from .detection_api import NOT_FOUND, NOTICE, database, overall, repo, why
 from .detection_store import latest_jobs, line_of, not_found_again, shown_transcript
@@ -90,8 +90,8 @@ class Found(Part):
     assigned_officer: str | None
     verdict: Verdict
     not_found_again: bool  # by the newest analysis of the whole call. It stays open
-    also_flagged_as: list[Category]  # the same words, in another finding
-    threat_category: Category
+    also_flagged_as: list[FoundCategory]  # the same words, in another finding
+    threat_category: FoundCategory
     risk_severity: Severity
     severity_reason: str
     explicitness: Explicitness | None
@@ -111,7 +111,7 @@ class Found(Part):
 
 
 class CategoryCount(Part):
-    category: Category
+    category: FoundCategory
     findings: int
     highest_severity: Severity
 
@@ -309,7 +309,7 @@ async def build(s: AsyncSession, call: Call, listens: bool = False) -> Report:
                   else "There is no transcript to assess yet.")
 
     groups: list[CategoryCount] = []
-    for c in CATEGORIES:
+    for c in FOUND_CATEGORIES:
         if of := [f.risk_severity for f in findings
                   if f.threat_category == c and f.verdict != "officer_false_alarm"]:
             groups.append(CategoryCount(category=c,  # type: ignore[arg-type]

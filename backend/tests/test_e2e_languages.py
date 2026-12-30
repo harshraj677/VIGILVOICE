@@ -45,9 +45,9 @@ LEFT = """(() => {
     if (english.test(document.title)) found.add(document.title);
     return [...found] })()"""
 # Names, codes and formats. They are the same in every language.
-SAME = re.compile(r"""VIGILVOICE|\bAI\b|\bIST\b|\bCSV\b|\bPDF\b|\bAPI\b|\bHTTPS?\b|LiveKit|WebSocket|\bWAV\b
-    |\bMP3\b|\bM4A\b|\bOGG\b|\bMB\b|\bms\b|\bRavi\b|\bEnter\b|Google|GEMINI_\w+|DASHBOARD_ORIGIN|ffmpeg
-    |\b(?:MON|SUP|AUD|ADM)-\w+|Officer\ [A-Z]\w*|prison-[ab]|Synthetic\ \w+|ORDER-\d+|gemini-[\w.-]+|\b[0-9a-f]{8}\b
+SAME = re.compile(r"""VIGILVOICE|\bAI\b|\bIST\b|\bCSV\b|\bPDF\b|\bAPI\b|\bSIP\b|\bHTTPS?\b|LiveKit|WebSocket|\bWAV\b
+    |\bMP3\b|\bM4A\b|\bOGG\b|\bMB\b|\bms\b|\bRavi\b|\bEnter\b|Google|GEMINI_\w+|LIVE_RECORDING_ENABLED|DASHBOARD_ORIGIN|ffmpeg
+    |\b(?:MON|SUP|AUD|ADM)-\w+|Officer\ [A-Z]\w*|prison-[ab]|Synthetic\ \w+|ORDER-\d+|gemini-[\w.-]+|\bGemini\b|\bSarvam\b|\b[0-9a-f]{8}\b
     |sample\.wav|\(fake\)|fake-\w+|\bUTC\b""", re.VERBOSE)
 
 

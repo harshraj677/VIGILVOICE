@@ -57,6 +57,17 @@ export const live = {
   listen: (c: string) => post<{ token: string; url: string }>(`/v1/live-sessions/${id(c)}/tokens`, { role: "listener" }),
   health: (signal?: S) => api<T.LiveHealth>("/v1/live/health", { signal }),
   ticket: () => post<{ ticket: string; expiresInSeconds: number }>("/v1/live/ws-tickets"),
+  /** Everything stored about the course of one call. It carries no words. */
+  async events(c: string, signal?: S): Promise<T.LiveEvent[]> {
+    const all: T.LiveEvent[] = [];
+    for (;;) {
+      const { events } = await api<{ events: T.LiveEvent[] }>(`/v1/live-sessions/${id(c)}/events`, { query: { after: all.at(-1)?.eventId ?? 0, limit: 500 }, signal });
+      all.push(...events);
+      if (events.length < 500) return all;
+    }
+  },
+  version: (signal?: S) => api<T.Version>("/v1/version", { signal }),
+  pipeline: (c: string, signal?: S) => api<T.Pipeline>(`/v1/live-sessions/${id(c)}/pipeline`, { signal }),
   /** Every saved line, in order. */
   async transcript(c: string, signal?: S): Promise<T.LiveTranscript> {
     const all: T.Line[] = [];
@@ -132,6 +143,15 @@ export const recordings = {
 export const detections = {
   list: (query: Query, signal?: S) => api<Page<"detections", T.Finding>>("/v1/detections", { query, signal }),
   get: (d: string, signal?: S) => api<T.Finding & { evidence: T.Quote[] }>(`/v1/detections/${id(d)}`, { signal }),
+};
+
+const W = "/v1/code-words";
+type WordBody = Pick<T.CodeWord, "phrase" | "aliases" | "meaning"> & { language: string; severity: string };
+export const codeWords = {
+  list: (signal?: S) => api<{ codeWords: T.CodeWord[]; canChange: boolean }>(W, { signal }),
+  create: (body: WordBody) => post<T.CodeWord>(W, body),
+  update: (w: string, body: Partial<WordBody> & { active?: boolean }) => post<T.CodeWord>(`${W}/${id(w)}/update`, body),
+  history: (w: string, signal?: S) => api<{ history: T.CodeWordChange[] }>(`${W}/${id(w)}/history`, { signal }),
 };
 
 const D = "/v1/dashboard";

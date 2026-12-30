@@ -20,6 +20,8 @@ from vigilvoice.db import (API_ROLE, WORKER_ROLE, OldSchema, make_app_engine, ma
                            make_sessions, transaction, verify)
 from vigilvoice.verify_audit import verify_chain
 
+NEWER = ("0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019")
+
 
 @pytest.fixture
 def base() -> Iterator[Database]:
@@ -30,7 +32,7 @@ def module_04(db: Database, folder: Path) -> Config:
     """The migrations as they were on feature/module-04-alerts: 0008 follows 0007."""
     shutil.copytree(ROOT / "migrations", folder / "migrations")
     versions = folder / "migrations" / "versions"
-    for later in ("0009", "0010", "0011", "0012", "0014", "0015", "0016"):  # 0012 may not be adopted
+    for later in ("0009", "0010", "0011", *NEWER):  # 0012 may not be adopted
         for file in versions.glob(f"{later}_*.py"):
             file.unlink()
     alerts = versions / "0008_alerts.py"
@@ -121,12 +123,12 @@ def starts(db: Database) -> None:
     asyncio.run(go())
 
 
-@pytest.mark.parametrize("start", ["0007", "0009", "0010", "0011", "0008", "0014", "0015", "0016"])
+@pytest.mark.parametrize("start", ["0007", "0009", "0010", "0011", "0008", *NEWER[1:]])
 def test_a_database_from_main_upgrades(base: Database, clean: list[str], start: str,
                                        tmp_path: Path) -> None:
-    """0008 comes after 0011, 0014 after 0008, then 0015 and 0016."""
+    """0008 comes after 0011, 0013 after 0008, and the rest in order."""
     command.upgrade(base.alembic(), start)
-    fill(base, alerts=start in ("0008", "0014", "0015", "0016"))
+    fill(base, alerts=start in ("0008", *NEWER))
     if start != "0007":
         sign_ins(base)
     before = rows(base)

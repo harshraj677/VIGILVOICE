@@ -44,7 +44,9 @@ SPOKEN = {KN: ("coercion", "If you testify I will break your arm"), EN: ("threat
 def judge(window: Window) -> str:
     return json.dumps({"summary": SUMMARY, "findings": [
         {"category": kind, "specificity": "high", "immediacy": "days", "certainty": "medium",
-         "explicitness": "explicit", "explanation": WHY[kind], "innocent_reading": DOUBT,
+         "explicitness": "explicit", "explanation": WHY[kind],
+         "alternatives": [{"segment_id": f"s{x.segment_id}", "quote": quote,
+                           "reading": DOUBT}],
          "evidence": [{"segment_id": f"s{x.segment_id}", "quote": quote, "translation": english}]}
         for x in window.lines for quote, (kind, english) in SPOKEN.items() if quote in x.text]},
         ensure_ascii=False)
@@ -97,12 +99,18 @@ async def report(tab: Tab) -> str:
 
 
 async def fits(tab: Tab) -> None:
-    """Nothing is wider than the screen."""
-    wide = await tab.js("""[...document.querySelectorAll('main *')].filter(e => e.checkVisibility()
-        && !e.closest('.sr-only') && e.getBoundingClientRect().right > innerWidth + 1
-        && !e.closest('.overflow-x-auto, [data-slot=table-container]'))
-        .slice(0, 5).map(e => e.outerHTML.slice(0, 160))""")
-    assert wide == [] and await tab.js("document.documentElement.scrollWidth <= innerWidth"), wide
+    """Nothing is wider than the screen, once the charts have taken their new size."""
+    for _ in range(30):
+        wide = await tab.js("""[...document.querySelectorAll('main *')].filter(e => e.checkVisibility()
+            && !e.closest('.sr-only') && e.getBoundingClientRect().right > innerWidth + 1
+            && !e.closest('.overflow-x-auto, [data-slot=table-container]'))
+            .slice(0, 5).map(e => e.outerHTML.slice(0, 160))""")
+        if wide == [] and await tab.js("document.documentElement.scrollWidth <= innerWidth"):
+            return
+        # A chart follows its box when a frame is drawn. A busy headless Chrome may draw none by itself.
+        await tab.command("Page.captureScreenshot", format="jpeg", quality=1)
+        await asyncio.sleep(0.1)
+    raise AssertionError(f"wider than the screen: {wide}")
 
 
 async def asked_for(db: Database) -> None:
@@ -336,8 +344,9 @@ def test_an_alert_is_read_in_kannada_too(
         assert MEANS[WHY["threat"]] in page
         assert "ಸಂಭವನೀಯ ಬೆದರಿಕೆ" in page and MEANS[DOUBT] in page and "ಹೆಚ್ಚು" in page
         await press(tab, "ಪುರಾವೆ ತೆರೆಯಿರಿ")
-        page = await tab.until(MAIN, MEANS[EN])
-        assert EN in page and "ಮೂಲ ಪದಗಳು, ಇಂಗ್ಲಿಷ್" in page
+        await tab.until(MAIN, MEANS[EN])  # the queue may have it before the evidence is open
+        page = await tab.until(MAIN, "ಮೂಲ ಪದಗಳು, ಇಂಗ್ಲಿಷ್")
+        assert EN in page and MEANS[EN] in page
         assert await tab.js("document.querySelector('li mark, li [role=button]').firstChild"
                             ".textContent") == EN
         await picture(tab, "kannada-alert")

@@ -60,7 +60,9 @@ def found(window: Window) -> str:
              KN: ("coercion", "I will break your arm")}
     return json.dumps({**({"summary": SUMMARY} if window.full else {}), "findings": [
         {"category": kind, "specificity": "high", "immediacy": "days", "certainty": "high",
-         "explicitness": "explicit", "explanation": WHY, "innocent_reading": CALM,
+         "explicitness": "explicit", "explanation": WHY,
+         "alternatives": [{"segment_id": f"s{x.segment_id}", "quote": quote,
+                           "reading": CALM}],
          "evidence": [{"segment_id": f"s{x.segment_id}", "quote": quote, "translation": english}]}
         for x in window.lines for quote, (kind, english) in kinds.items() if quote in x.text]},
         ensure_ascii=False)
@@ -455,7 +457,7 @@ def test_detection_comes_first_and_the_daily_limit_holds(
     assert speaks.asked == [] and kannada(client, call)["reason"] == "limit_spent"
     want(client, call)
     due_now(db)
-    speak(cfg, speaks, before=lambda w: w.block("rate", 60))
+    speak(cfg, speaks, before=lambda w: w.block(w.seats[0], "rate", 60))
     assert speaks.asked == [] and kannada(client, call)["reason"] == "detection_paused:rate"
     want(client, call)
     due_now(db)
@@ -604,17 +606,17 @@ def test_a_live_call_that_goes_on_is_translated_as_it_grows(
     assert [[n.text for n in part] for part in speaks.asked[1:]] == [[HI]]
 
 
-def test_migration_0015_reverses_and_leaves_the_findings() -> None:
+def test_migration_0018_reverses_and_leaves_the_findings() -> None:
     for scratch in make_database():
-        command.upgrade(scratch.alembic(), "0014")
+        command.upgrade(scratch.alembic(), "0017")
         call, _ = call_with(scratch, [("inmate", "Synthetic.", "en")])
         before = query(scratch.owner, CATALOG)
-        command.upgrade(scratch.alembic(), "0015")
+        command.upgrade(scratch.alembic(), "0018")
         query(scratch.owner, "INSERT INTO report_translations(call_id,language,prison_id) "
               "VALUES (:c,'kn','prison-a'),(:c,'hi','prison-a')", c=call)
         with pytest.raises(Exception, match="report_translations_language"):
             query(scratch.owner, "INSERT INTO report_translations(call_id,language,prison_id) "
                   "VALUES (:c,'xx','prison-a')", c=call)
-        command.downgrade(scratch.alembic(), "0014")
+        command.downgrade(scratch.alembic(), "0017")
         assert query(scratch.owner, CATALOG) == before
         assert query(scratch.owner, "SELECT count(*) FROM calls") == [(1,)]

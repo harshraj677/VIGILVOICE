@@ -31,7 +31,7 @@ from starlette.requests import HTTPConnection
 from . import audit, auth, authorization, file_names, posture
 from .auth import Officer
 from .db import transaction
-from .detection import Category
+from .detection import FoundCategory
 from .errors import ApiError
 from .heartbeat import latest
 from .live import ApiLive, monitoring
@@ -40,6 +40,7 @@ from .models import (Alert, ApprovedContact, Call, Inmate, LiveSession, Transcri
 from .models import Officer as OfficerRow
 from .names import marks, pattern, says
 from .provider import explain
+from .providers import model_of, switched_on
 
 log = logging.getLogger(__name__)
 ZONE = "Asia/Kolkata"
@@ -284,7 +285,7 @@ async def calls(request: Request, source: Source | None = None,
                 last: date | None = Query(None, alias="to"),
                 transcribed: bool = False, number: str | None = Query(None, max_length=36),
                 q: str | None = Query(None, max_length=100),
-                category: Category | None = None, waiting: bool = False,
+                category: FoundCategory | None = None, waiting: bool = False,
                 limit: int = Query(50, ge=1, le=100), cursor: str | None = None,
                 officer: Officer = allow(*REVIEWERS)) -> dict[str, Any]:
     """Live calls and recordings of this prison, newest first. `q`: the beginning of a call
@@ -700,9 +701,12 @@ async def settings(request: Request,
         "settings": {
             "environment": cfg.app_env, "developmentSignIn": cfg.dev_auth,
             "passwordSignIn": hasattr(auth, "signed_in"),
-            "recordedTranscription": getattr(cfg, "gemini_file_enabled", None),
-            "liveTranscription": cfg.gemini_live_enabled, "liveModel": cfg.gemini_live_model,
-            "detection": cfg.detection_enabled, "detectionModel": cfg.detection_model,
+            "recordedTranscription": switched_on(cfg, "file"),
+            "recordedModel": model_of(cfg, "file"),
+            "liveTranscription": switched_on(cfg, "live"), "liveModel": model_of(cfg, "live"),
+            "detection": switched_on(cfg, "detection"),
+            "detectionModel": model_of(cfg, "detection"),
+            "fallbackProvider": cfg.ai_fallback_provider or None,
             "maxUploadMb": cfg.max_upload_bytes // (1024 * 1024),
             "maxCallMinutes": cfg.live_max_minutes,
             "sessionIdleMinutes": getattr(cfg, "session_idle_minutes", None)},
@@ -889,15 +893,15 @@ async def health(request: Request, officer: Officer = allow(*ANYONE)) -> dict[st
                     else "No heartbeat, and no work in the last 5 minutes.")
         return service(name, state, f"{said} {more}".strip(), at)
 
-    file_on = getattr(cfg, "gemini_file_enabled", None)
+    file_on = switched_on(cfg, "file")
     waiting = f"{w['uploads']} waiting." if w["uploads"] else "None waiting."
     if not file_on:
-        upload = service("Upload worker", "offline" if file_on is False else "unknown",
-                         f"Transcription of recordings is {'switched off' if file_on is False else 'not part of this version'}. {waiting}",
+        upload = service("Upload worker", "offline",
+                         f"Transcription of recordings is switched off. {waiting}",
                          w["upload_at"])
     else:
         upload = worker("Upload worker", "upload", w["upload_at"], 0, w["upload_failed"], waiting)
-    if not cfg.detection_enabled:
+    if not switched_on(cfg, "detection"):
         detection = service("Detection worker", "offline", "Switched off in the settings.",
                             w["detected_at"])
     else:
@@ -909,7 +913,7 @@ async def health(request: Request, officer: Officer = allow(*ANYONE)) -> dict[st
     else:
         voices = worker("Voice emotion worker", "emotion", w["heard_at"], w["heard_late"],
                         w["heard_failed"])
-    if not cfg.gemini_live_enabled:
+    if not switched_on(cfg, "live"):
         speech = service("Live transcription", "offline", "Switched off in the settings.",
                          w["stream_at"])
     elif w["stream_failed"] or w["stream_ok"]:
@@ -920,7 +924,7 @@ async def health(request: Request, officer: Officer = allow(*ANYONE)) -> dict[st
         speech = service("Live transcription", "unknown", "Not used in the last 5 minutes.",
                          w["stream_at"])
     capture = latest(cfg.state_path, "live", cfg.worker_stale_s)
-    if cfg.gemini_live_enabled and capture and capture.fault and capture.alive(
+    if switched_on(cfg, "live") and capture and capture.fault and capture.alive(
             datetime.now(UTC), cfg.worker_stale_s):
         speech = service("Live transcription", "degraded", explain(capture.fault), w["stream_at"])
     return {"checkedAt": iso(datetime.now(UTC)), "services": [

@@ -7,20 +7,21 @@ the API may only note the request, and the worker then adds a new `run` of jobs,
 earlier ones and what they cost stay on record. No existing row changes its meaning: what
 was found before has no such details, and says so.
 
-0012 and 0013 are proposals (backend/proposals) that are not approved. This one does not
-need them. When they are adopted, set their `down_revision` to follow it.
+It is kept beside `detections.details` of 0013. The worker may already rewrite the explanation
+and the names of the model (0013 and 0014).
+
+It was 0014 on its branch until main had migrations with that number.
 """
 
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import ARRAY, TIMESTAMP
 
-revision = "0014"
-down_revision = "0008"  # the last one, although its number is lower
+revision = "0017"
+down_revision = "0016"
 
 API, WORKER = "vigilvoice_api", "vigilvoice_worker"
 FOUND = ("explicitness", "target", "time_reference", "uncertainty", "review_steps")
-RETOLD = "explanation, innocent_reading, provider, model_name, prompt_version"
 WINDOW = "detection_jobs_window_key"
 
 
@@ -44,11 +45,11 @@ def upgrade() -> None:
     op.add_column(d, sa.Column("review_steps", ARRAY(sa.Text), nullable=False,
                                server_default=sa.text("'{}'::text[]")))
     check(d, "explicitness", "explicitness IN ('explicit','implied','unclear')")
-    check(d, "details", "length(target) BETWEEN 1 AND 200 AND length(time_reference) BETWEEN 1 "
+    check(d, "named", "length(target) BETWEEN 1 AND 200 AND length(time_reference) BETWEEN 1 "
                         "AND 200 AND length(uncertainty) BETWEEN 1 AND 1000 "
                         "AND cardinality(review_steps) <= 4")
     # Row-level security (0007) still limits the worker to findings that await review.
-    op.execute(f"GRANT UPDATE ({', '.join(FOUND)}, {RETOLD}) ON {d} TO {WORKER}")
+    op.execute(f"GRANT UPDATE ({', '.join(FOUND)}) ON {d} TO {WORKER}")
 
     op.add_column(e, sa.Column("translation", sa.Text))
     op.add_column(e, sa.Column("translation_unsure", sa.Boolean, nullable=False,
@@ -81,7 +82,7 @@ def downgrade() -> None:
     op.execute(f"DROP POLICY {e}_worker_translate ON {e}")
     op.drop_column(e, "translation_unsure")
     op.drop_column(e, "translation")
-    op.execute(f"REVOKE UPDATE ({', '.join(FOUND)}, {RETOLD}) ON {d} FROM {WORKER}")
+    op.execute(f"REVOKE UPDATE ({', '.join(FOUND)}) ON {d} FROM {WORKER}")
     for name in FOUND:
         op.drop_column(d, name)
     op.execute(f"REVOKE UPDATE (summary, limits) ON {j} FROM {WORKER}")

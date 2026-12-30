@@ -2,13 +2,14 @@
 import { useState } from "react";
 import { Ask } from "@/components/ask";
 import { Busy, Empty, ErrorNote, Facts, Loading, PageHeader, Panel, Unavailable } from "@/components/bits";
+import { CodeWords } from "@/components/code-words";
 import { ServiceHealth } from "@/components/health";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { alerts, auth, dashboard } from "@/lib/api/endpoints";
 import type { Account, Role } from "@/lib/api/types";
-import { when, words } from "@/lib/format";
+import { providerLabel, when, words } from "@/lib/format";
 import type { Phrase } from "@/lib/i18n";
 import { Said, useWords } from "@/lib/language";
 import { reviews } from "@/lib/rules";
@@ -32,6 +33,7 @@ export default function Administration() {
         {admin && <Accounts />}
         {admin && <People />}
         {(admin || me.role === "supervisor") && <Settings />}
+        {reviews(me.role) && <CodeWords />}
         {!admin && <Reviewers />}
         <div className="grid items-start gap-4 lg:grid-cols-2">
           <Panel title={t("Your sign-in")}>
@@ -96,7 +98,7 @@ function Settings() {
     <div className="grid items-start gap-4 lg:grid-cols-2">
       <Panel title={t("How the system is set up")} note={t("Read only. An operator changes these on the server.")}>
         {got.error ? <ErrorNote error={got.error} retry={got.reload} /> : !s ? <Loading rows={3} /> : <Facts items={[[t("Environment"), l(words(String(s.environment)))], [t("Password sign-in"), l(yes(s.passwordSignIn))], [t("Development sign-in"), l(yes(s.developmentSignIn))], [t("Signed out when idle for"), s.sessionIdleMinutes === null ? t("Not part of this version") : t("{n} min", { n: Number(s.sessionIdleMinutes) })],
-          [t("Transcription of recordings"), l(yes(s.recordedTranscription))], [t("Live transcription"), l(yes(s.liveTranscription))], [t("Live speech model"), String(s.liveModel)], [t("AI detection"), l(yes(s.detection))], [t("Detection model"), String(s.detectionModel)], [t("Largest upload"), `${s.maxUploadMb} MB`], [t("Longest call"), t("{n} min", { n: Number(s.maxCallMinutes) })]]} />}
+          [t("Transcription of recordings"), l(yes(s.recordedTranscription))], [t("Recording speech model"), s.recordedModel ? String(s.recordedModel) : t("Not known")], [t("Live transcription"), l(yes(s.liveTranscription))], [t("Live speech model"), String(s.liveModel)], [t("AI detection"), l(yes(s.detection))], [t("Detection model"), String(s.detectionModel)], [t("Fallback AI provider"), s.fallbackProvider ? providerLabel(String(s.fallbackProvider).toLowerCase()) : l("None")], [t("Largest upload"), `${s.maxUploadMb} MB`], [t("Longest call"), t("{n} min", { n: Number(s.maxCallMinutes) })]]} />}
       </Panel>
       {got.data?.security && <Panel title={t("Security controls")} note={t("What this service can see of itself. It is not a security approval.")} flush>
         <Table className="max-md:text-xs [&_td]:whitespace-normal [&_th]:whitespace-normal"><TableHeader><TableRow><TableHead className="pl-4">{t("Control")}</TableHead><TableHead>{t("State")}</TableHead><TableHead className="pr-4">{t("What it means")}</TableHead></TableRow></TableHeader>

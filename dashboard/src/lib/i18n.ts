@@ -24,6 +24,7 @@ const TEMPLATES: readonly Phrase[] = [
   "More than {n} alerts. Choose a shorter period.", "{n} waiting.", "{n} overdue.", "{n} failed in the last 5 minutes.",
   "{n} sessions failed in the last 5 minutes.", "Answered in {n} ms.", "{n} sending heartbeats.", "Google refused the API key ({n}). Check {setting}, then start the worker again.",
   "Google refused the API key. Check {setting}, then start the worker again.", "Transcription of recordings is not set up. Set {setting} and {other}, then start the worker again.",
+  "Sarvam refused the API key. Check {setting}, then start the worker again.", "Every monitored call is recorded to disk ({setting}).",
 ];
 const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // {setting} stands for the name of a setting, which no screen may hold itself (test_m08_config.py).

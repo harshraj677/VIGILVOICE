@@ -8,6 +8,7 @@ import { useWords } from "@/lib/language";
 import { useListWords } from "@/lib/list-words";
 import { reviews } from "@/lib/rules";
 import { useOfficer } from "@/lib/session";
+import { versionProblem } from "@/lib/version";
 import { chime, unlockSound } from "@/lib/sound";
 import { useLoad } from "@/lib/use-load";
 
@@ -24,6 +25,8 @@ interface Live {
   setSound: (on: boolean) => void;
   health: LiveHealth | null;
   healthError: ApiError | null;
+  /** What an operator must restart, or null. */
+  outdated: string | null;
   officers: Assignee[];
   nameOf: (officerId: string) => string;
 }
@@ -154,10 +157,12 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   const people = useLoad(on ? `officers:${me.staffNo}` : null, (signal) => alerts.assignees(signal));
   const checks = useLoad(on ? "health" : null, (signal) => live.health(signal));
   const { reload: checkHealth } = checks;
+  const version = useLoad(`version:${epoch}`, (signal) => live.version(signal));
+  const { reload: checkVersion } = version;
   useEffect(() => {
-    const timer = setInterval(checkHealth, 30_000);
+    const timer = setInterval(() => { checkHealth(); checkVersion(); }, 30_000);
     return () => clearInterval(timer);
-  }, [checkHealth]);
+  }, [checkHealth, checkVersion]);
 
   // Browsers allow sound only after a click or a key.
   useEffect(() => {
@@ -182,8 +187,9 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       if (on) chime(false);
     },
     health: checks.error ? null : checks.data, healthError: checks.error,
+    outdated: versionProblem(version.data, version.error?.status, lang),
     nameOf: (id) => officers.find((o) => o.officerId === id)?.name ?? t("Officer {id}", { id: id.slice(0, 8) }),
-  }), [connection, epoch, subscribe, notices, sound, officers, checks.data, checks.error, t]);
+  }), [connection, epoch, subscribe, notices, sound, officers, checks.data, checks.error, version.data, version.error, lang, t]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 

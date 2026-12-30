@@ -26,7 +26,7 @@ from test_detection_flow import OTHER_PRISON, SUP, THREAT, Scripted, call_with, 
 from test_live import CATALOG
 from vigilvoice.config import Settings
 from vigilvoice.db import API_ROLE, WORKER_ROLE, make_app_engine, make_sessions
-from vigilvoice.emotion import (CALIBRATION, CLASSES, RATE, Heard, ModelProblem, Scores, Sound,
+from vigilvoice.emotion import (CALIBRATION, CLASSES, RATE, Emotion, Heard, ModelProblem, Scores, Sound,
                                 calibrated, hear, is_english, judge, load)
 from vigilvoice.emotion_worker import EmotionWorker, Line, WorkerVoices, cut
 from vigilvoice.storage import audio_store
@@ -164,11 +164,17 @@ def test_every_line_is_cut_from_its_own_side(tmp_path: Path) -> None:
 def test_the_words_and_the_voice_are_compared_for_every_category() -> None:
     from vigilvoice.detection import CATEGORIES
     assert set(EXPECTED) == set(CATEGORIES)
-    assert fit_of("threat", ["calm", "anger"]).fit == "fits"
-    assert fit_of("threat", ["happiness"]).fit == "other_emotion"
-    assert fit_of("threat", ["calm", None]).fit == "calm"
-    assert fit_of("threat", [None]).fit == fit_of("threat", []).fit == "unclear"
-    assert fit_of("distress", ["sadness"]).fit == "fits"
+
+    def fit(category: str, heard: list[Emotion | None]) -> str | None:
+        found = fit_of(category, heard)
+        return found.fit if found else None
+
+    assert fit("code_word", ["anger"]) is None  # said, and nothing more is claimed
+    assert fit("threat", ["calm", "anger"]) == "fits"
+    assert fit("threat", ["happiness"]) == "other_emotion"
+    assert fit("threat", ["calm", None]) == "calm"
+    assert fit("threat", [None]) == fit("threat", []) == "unclear"
+    assert fit("distress", ["sadness"]) == "fits"
 
 
 # The worker, and what an officer sees
@@ -334,17 +340,17 @@ def test_switched_off_or_without_a_recording_it_says_so(
     assert reported(client, call).json()["voice"]["state"] == "off"
 
 
-def test_migration_0016_reverses() -> None:
+def test_migration_0019_reverses() -> None:
     for scratch in make_database():
-        command.upgrade(scratch.alembic(), "0015")
+        command.upgrade(scratch.alembic(), "0018")
         call_with(scratch, [("inmate", "Synthetic.", "en")])
         before = query(scratch.owner, CATALOG)
-        command.upgrade(scratch.alembic(), "0016")
+        command.upgrade(scratch.alembic(), "0019")
         query(scratch.owner, "INSERT INTO voice_emotions(transcript_id,prison_id) "
               "SELECT id, prison_id FROM transcripts")
         with pytest.raises(Exception, match="voice_emotions_model"):
             query(scratch.owner, "UPDATE voice_emotions SET status='done', finished_at=now()")
-        command.downgrade(scratch.alembic(), "0015")
+        command.downgrade(scratch.alembic(), "0018")
         assert query(scratch.owner, CATALOG) == before
         assert query(scratch.owner, "SELECT count(*) FROM transcripts") == [(1,)]
 

@@ -1,5 +1,35 @@
 # Threat detection: results on invented conversations
 
+## Version 3 of the prompt (both versions joined), 73 conversations, 30 December 2026
+
+`v3` joins the two versions that were both called `v2`: the report and translations from
+`feature/ui-police-portal`, and the threat combinations from `main`.
+
+**Model `gemini-3.1-flash-lite`, not the configured `gemini-3.5-flash-lite`**, with the sides of the call known, one run.
+**These are 73 short, typed, invented conversations. They are not real-world accuracy.** The same authors wrote the
+conversations, the labels and the prompt.
+
+| | Result |
+|---|---|
+| Answered | 72 of 73 |
+| Concerning conversations with no finding (false negatives) | **0 of 41** |
+| Harmless conversations flagged (false positives) | **0 of 27** |
+| Every category as labelled | 71 of 72 |
+| Findings dropped because a quote was not in the transcript | 0 |
+| Hindi, Kannada and mixed quotes that came with a translation | 28 of 30 |
+
+- **Not answered:** `neutral_farm_kn`, a harmless Kannada talk about coconuts. The service ran out of time in all three
+  tries, in two runs. The test counts this as a failure. In the system such a job is tried again and then marked for a
+  person (`needs_review`).
+- **Another category:** `threat_mixed` came back as coercion, high, in place of a threat.
+- **A fault this found.** In the first run the model wrote the quotes of two conversations in Roman letters ("Suresh ko
+  bol dena") although the line is in Hindi or Kannada. They did not match the transcript, so a threat and a case of
+  coercion were dropped. Another wording of the prompt cured one of them and led to a false alarm on a joke. So the prompt
+  stayed, and the code now finds the line's own words (`romanised` in `detection.py`). The table is the run after that.
+  The rule was made with these two conversations, so the run does not show how well it does on others.
+
+The results further down are those of the two versions apart.
+
 ## The configured model, 30 December 2026: not measured, its allowance is spent
 
 `gemini-3.5-flash-lite` with prompt version 2 was asked once, at 00:37 IST on 30 December, with an invented
@@ -12,7 +42,7 @@ Measured without Google on the same day, with a FAKE model that needs 0.2 s for 
 a live alert that arises while a recording is analysed came after 0.6 s, and after 3.0 s with the version before
 (one run each, on one computer).
 
-## Version 2 of the prompt, 49 conversations, 29 December 2026, late evening
+## Version 2 of the prompt (reports and translations), 49 conversations, 29 December 2026, late evening
 
 **Model `gemini-3.1-flash-lite`, not the configured `gemini-3.5-flash-lite`**, whose free allowance for the day
 (500 requests) was spent. These results say nothing certain about the configured model with this prompt.
@@ -58,6 +88,37 @@ prevented. Not corrected: the "time mentioned" can be a place (once, "in court" 
 **Acted speech through the whole system** (four files made with macOS voices, `gemini-transcribe-1`): the threats in
 English, Hindi and Kannada and a hidden phone in English were found, with the time of the words. "Our team killed
 them" and "a bomb of a cake" were not flagged. Synthetic voices are clearer than a prison telephone.
+
+## Prompt v2 (threat combinations, on `main`): 49 cases, four runs, 29 December, evening
+
+*Model `gemini-3.5-flash-lite`, temperature 0.*
+
+24 cases were added and labelled after the prompt was written and before any run of it: threats with
+and without a weapon in Hindi, Kannada, English, Roman Hindi, Roman Kannada and mixtures, weapons
+in neutral talk, and unclear remarks. The prompt's wording on what to flag did not change after.
+**One case is an acted recording as it was transcribed; the rest are invented. No native speaker
+of Kannada has reviewed them. This is not real-world accuracy.**
+
+| Run | Answered | Matching the label | Harmless flagged | Not matching |
+|---|---|---|---|---|
+| 1 | 49 of 49 | 47 | **0 of 17** | `threat_mixed`; `distress_kn` (miscopied quote) |
+| 2 | 45 | 44 | **0 of 17** | `threat_mixed` |
+| 3 | 47 | 46 | **0 of 17** | `threat_mixed` |
+| 4 | 45 | 44 | **0 of 17** | `threat_mixed` |
+
+- "Matching" for the new weapon cases also asks for the weapon as an indicator and at least `high`.
+- `threat_mixed` is the old disagreement: called coercion, and flagged `high`.
+- Requests without an answer got `503` or `429` from Google, after retries. The test fails when any
+  request does, so runs 2 to 4 are reported as failed by pytest.
+- **The acted recording that v1 played down** (`medium`, "angry exaggeration") was `high` in all four
+  runs, with the weapon quoted and no harmless reading.
+- **A fault found by these runs:** the model miscopies Kannada letters, and the quote check then
+  drops a true finding. In one test, 4 of 8 answers about the Kannada warning were lost. A letter
+  from another Indian script is now put right, and the window is asked about again after any other
+  mismatch. With the letters put right, 23 of 24 single answers to two Kannada cases were accepted;
+  asking again is for the rest. In run 4 the demo pair gave the same category 3 of 3 times each.
+- Severity still moves between `medium` and `high` for hints such as the Kannada warning.
+- 3 to 22 s per request, median about 6.5 s.
 
 ## Version 1 of the prompt
 

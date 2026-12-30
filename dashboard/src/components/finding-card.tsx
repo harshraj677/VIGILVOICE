@@ -19,7 +19,7 @@ import { useTranslated } from "@/lib/report-language";
 import { useAction } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
 
-const EDGE: Record<Severity, string> = { critical: "border-l-risk-critical", high: "border-l-risk-high", medium: "border-l-risk-medium", low: "border-l-risk-low" };
+const EDGE: Record<Severity, string> = { critical: "border-l-risk-critical", high: "border-l-risk-high", medium: "border-l-risk-medium", low: "border-l-risk-low", info: "border-l-border" };
 const PRECISION: Record<Timing, Phrase> = { word: "time of these words", provider: "time of the whole line", estimated: "estimated time of the whole line" };
 const SOON = { now: "Within a day", days: "At a later time", none: "No time given" } as const;
 const DETAIL = { high: "Names who, where, when or how", some: "Some detail", none: "None" } as const;

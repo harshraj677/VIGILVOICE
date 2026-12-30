@@ -51,6 +51,9 @@ most 235 s (`SPLIT_SECONDS`), with word times and speaker labels. Without both, 
 worker checks and converts each waiting recording, leaves it `queued`, and exits with
 code 1. **On a free-tier key Google may use the audio: synthetic or acted audio only.**
 
+**Sarvam AI** can do this instead of Gemini, and live speech and detection too: `AI_PROVIDER=SARVAM` and
+`SARVAM_API_KEY`. See [AI providers](docs/AI_PROVIDERS.md).
+
 ## Sign in
 
 Real sign-in (migration 0009) needs a password, set by an operator:
@@ -100,7 +103,7 @@ curl.exe -X POST http://127.0.0.1:8000/v1/recordings/CALL_ID/reprocess -H "x-dev
 
 ## Live monitoring
 
-**Live calls produce words only with Gemini configured.** It was tested against
+**Live calls produce words only with Gemini or [Sarvam](docs/AI_PROVIDERS.md) configured.** Gemini was tested against
 Google on 29 December 2026 with synthetic English, Hindi and Kannada speech (results in
 [live transcription](docs/LIVE_TRANSCRIPTION.md)). Without it, every line is a gap. Use synthetic or acted
 audio only. APIs, events and limits are in [live monitoring](docs/LIVE_MONITORING.md);

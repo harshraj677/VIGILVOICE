@@ -106,6 +106,24 @@ class LiveRecorder:
         file.flush()
 
 
+class NoRecorder:
+    """In the place of LiveRecorder where LIVE_RECORDING_ENABLED is false: keeps nothing."""
+
+    failed = False
+
+    def __init__(self) -> None:
+        self.stop = asyncio.Event()
+
+    async def open(self) -> None:
+        pass
+
+    def write(self, side: str, start_ms: int, pcm: bytes) -> None:
+        pass
+
+    async def run(self) -> None:
+        await self.stop.wait()
+
+
 def complete(store: LocalAudioStore, call_id: UUID) -> Recording | None:
     """Finish the file of a call that is over. Safe to repeat, and after a crash at any
     point. None: no audio was recorded."""

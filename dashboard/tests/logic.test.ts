@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { toError, withQuery } from "@/lib/api/client";
-import type { Alert, LiveEvent, Line, Monitoring } from "@/lib/api/types";
-import { istDay, monitoringView, position, timeSpan } from "@/lib/format";
-import { EventGate, addLine, bringsWords, noticesAfter, retryDelay, sounds, type Notice } from "@/lib/live-core";
+import type { Alert, LiveEvent, Line, LiveSession, Monitoring } from "@/lib/api/types";
+import { CONTRACT, versionProblem } from "@/lib/version";
+import { partsView, providerReason, silenceView, stageView } from "@/lib/pipeline";
+import { callLength, callView, eventLabel, failureText, indicatorLabel, isStandIn, innocentNote, istDay, monitoringView, position, statusLabel, timeSpan, transcriptionView, waitingText } from "@/lib/format";
+import { EventGate, addLine, bringsWords, heardAfter, noticesAfter, retryDelay, sounds, type Heard, type Notice } from "@/lib/live-core";
 import { alertRules, incidentRules, mayOpen } from "@/lib/rules";
 import { rowsOf } from "@/lib/stats";
 
@@ -78,6 +80,48 @@ describe("monitoring", () => {
   });
 });
 
+const call = (s: Partial<LiveSession>): LiveSession => ({
+  sessionId: "a", callId: "a", status: "active", monitored: true, inmateId: "i", createdAt: "2026-12-30T06:00:00Z", expiresAt: "2026-12-30T06:30:00Z",
+  notice: { inmate: null, outside: null }, captureStartedAt: "2026-12-30T06:00:10Z", endedAt: null, endReason: null, transcription: "ok", monitoring: "monitored",
+  failure: null, failedAt: null, missingAudio: [], inmate: null, contact: null, participants: [], transcribedBy: [], alerts: { total: 0, pending: 0 }, ...s });
+
+describe("several calls at once", () => {
+  it("tells monitored, disconnected, failed and completed calls apart", () => {
+    const left = [{ side: "inmate" as const, connected: false, joins: 1 }, { side: "outside" as const, connected: true, joins: 1 }];
+    expect(callView(call({})).label).toBe("Monitored");
+    expect(callView(call({ participants: left }))).toMatchObject({ label: "Disconnected", detail: expect.stringContaining("Prisoner left") });
+    expect(callView(call({ monitoring: "failed", failure: "worker_lost", participants: left }))).toMatchObject({ label: "Failed", detail: expect.stringContaining("live worker stopped") });
+    expect(callView(call({ status: "ending", monitoring: "ended", participants: left })).label).toBe("Ending");
+    expect(callView(call({ status: "ended", monitoring: "ended", endReason: "party_left", participants: left }))).toMatchObject({ label: "Completed", detail: expect.stringContaining("hung up") });
+    expect(callView(call({ status: "ended", monitoring: "ended", endReason: "ended_by_officer", captureStartedAt: null })).label).toBe("Ended, never monitored");
+    expect(callView(call({ status: "waiting", monitoring: "pending", participants: [{ side: "inmate", connected: false, joins: 0 }] })).label).toBe("Not monitored yet");
+  });
+  it("never lets the words of one call reach another", () => {
+    const say = (callId: string, channel: string, text: string, type = "transcript.final"): LiveEvent => ({ type, callId, channel, text });
+    let all: Record<string, Heard[]> = {};
+    for (const e of [say("a", "inmate", "hel", "transcript.partial"), say("b", "inmate", "other"), say("a", "inmate", "hello"), say("a", "outside", "yes"), { type: "alert.created", callId: "b" }, { type: "transcript.final", callId: "b" }]) all = heardAfter(all, e);
+    expect(all).toEqual({ a: [{ side: "inmate", text: "hello", interim: false }, { side: "outside", text: "yes", interim: false }], b: [{ side: "inmate", text: "other", interim: false }] });
+  });
+  it("counts a call from its start to its end", () => {
+    expect(callLength(call({}), Date.parse("2026-12-30T06:01:05Z"))).toBe("1:05");
+    expect(callLength(call({ endedAt: "2026-12-30T06:00:30Z" }), Date.now())).toBe("0:30");
+    expect(callLength(call({}), 0)).toBe("0:00"); // this computer's clock may be behind
+  });
+  it("names the provider and marks a stand-in", () => {
+    const by = (model: string) => [{ side: "inmate" as const, provider: "google", model, state: "open", error: null }];
+    expect(transcriptionView(call({ transcribedBy: by("gemini-transcribe-live-1") }))).toMatchObject({ by: "Google Gemini", state: "Working", standIn: false });
+    expect(transcriptionView(call({ transcribedBy: by("stand-in-speech"), transcription: "down" }))).toMatchObject({ standIn: true, tone: "bad" });
+    expect(transcriptionView(call({ transcription: "off" })).state).toBe("Not started");
+    expect([isStandIn("stand-in-judge"), isStandIn("gemini-3.5-flash-lite"), isStandIn(undefined)]).toEqual([true, false, false]);
+  });
+  it("says why a call broke or ended", () => {
+    expect(eventLabel({ type: "session.error", code: "no_audio" })).toBe("Error: No audio arrived from one side");
+    expect(eventLabel({ type: "session.participant_left", side: "outside" })).toBe("Outside party disconnected");
+    expect(eventLabel({ type: "transcript.final" })).toBeNull();
+    expect(["open", "acknowledged", "resolved"].map(statusLabel)).toEqual(["Pending review", "Acknowledged", "Reviewed"]);
+  });
+});
+
 describe("what an officer is offered", () => {
   const a = (status: Alert["status"], assignedTo: string | null = "me") => ({ status, assignedTo });
   const monitor = { id: "me", role: "monitor" } as const;
@@ -127,6 +171,20 @@ describe("pages by role", () => {
   });
 });
 
+describe("recordings that wait or failed", () => {
+  it("says what a queued recording waits for", () => {
+    expect(waitingText("ffmpeg_missing")).toMatch(/ffmpeg.*Tell an administrator/);
+    expect(waitingText("something_new")).toMatch(/^Something new\./);
+    expect(waitingText(null)).toMatch(/Waiting for its turn/);
+  });
+  it("prefers the reason that says more", () => {
+    expect(failureText("unreadable_audio", null)).toMatch(/could not be read/);
+    expect(failureText("transcription_failed", "rejected_audio")).toMatch(/refused this audio/);
+    expect(failureText("transcription_failed", "all_parts_failed")).toBe("All parts failed.");
+    expect(failureText(null, null)).toBe("No reason was recorded.");
+  });
+});
+
 describe("answers from the backend", () => {
   it("reads both kinds of error", () => {
     expect(toError(409, { detail: "Taken", code: "alert_closed" })).toMatchObject({ status: 409, message: "Taken", code: "alert_closed" });
@@ -139,4 +197,56 @@ describe("answers from the backend", () => {
     expect(withQuery("/x", { status: ["a", "b"], cursor: null, q: "", n: 0 })).toBe("/x?status=a&status=b&n=0");
   });
   it("formats positions", () => { expect([0, 61_000, 3_723_000, null].map(position)).toEqual(["0:00", "1:01", "1:02:03", "–:––"]); });
+});
+
+describe("the harmless reading of a finding", () => {
+  it("is shown as supported only when the call was quoted for it", () => {
+    expect(innocentNote({ innocentReading: "A play.", innocentReadingSupported: true, foundBy: "model" })).toBeNull();
+    expect(innocentNote({ innocentReading: "Angry exaggeration." })).toContain("quoted nothing"); // before prompt v2
+    expect(innocentNote({ innocentReading: null, foundBy: "model" })).toContain("no words in the transcript");
+    expect(innocentNote({ innocentReading: null, foundBy: "rules" })).toContain("Not assessed");
+  });
+  it("names every indicator, and new ones too", () => {
+    expect(indicatorLabel("weapon")).toBe("Weapon");
+    expect(indicatorLabel("some_new_kind")).toBe("Some new kind");
+  });
+});
+
+describe("what each part of a call is doing", () => {
+  const side = (stage: string, reason: string | null = null, lastSoundAt: string | null = "2026-12-30T06:00:00Z") =>
+    ({ side: "inmate" as const, stage, reason, lastSoundAt, onBridge: true, lastBridgeAudioAt: null, framesReceived: 1, audioMs: 20, framesDiscarded: 0, untranscribedMs: 0, waitingMs: 0, lastAudioAt: null, lastWordsAt: null });
+  const part = (state: string, more = {}) => ({ bridge: { state: "unknown", exchange: null }, room: "connected", sides: [side("transcribing")], detection: { state, waiting: 0, failed: 0, lastFinishedAt: null, reason: null, ...more } });
+  it("says why words are missing", () => {
+    expect(stageView(side("provider_unavailable", "no_key"))).toMatchObject({ label: "Provider unavailable", tone: "bad", detail: expect.stringContaining("No AI provider key") });
+    expect(silenceView({ sides: [side("receiving_audio"), side("provider_unavailable", "auth:401")] })).toContain("refused the key");
+    expect(silenceView({ sides: [side("waiting_for_authorisation")] })).toContain("monitoring notice");
+    expect(providerReason("something_new:500")).toBe("Something new.");
+  });
+  it("does not call audio without words transcribed", () => {
+    expect(stageView(side("receiving_audio")).label).toBe("Receiving audio");
+    expect(stageView(side("receiving_audio", null, null)).detail).toContain("only silence");
+    expect(stageView(side("unheard_of"))).toMatchObject({ label: "Not known", tone: "wait" });
+  });
+  it("never shows a part as working unless it reported so", () => {
+    const states = (state: string, more = {}) => Object.fromEntries(partsView(part(state, more)));
+    expect(states("running")["AI detection"]!.tone).toBe("good");
+    expect(states("running", { failed: 2 })["AI detection"]!.tone).toBe("bad");
+    for (const s of ["offline", "switched_off", "no_key", "unknown"]) expect(states(s)["AI detection"]!.tone).not.toBe("good");
+    expect(states("running")["SIP bridge"]!.label).toBe("Not known");
+  });
+  it("tells an exact match from an AI finding", () => {
+    expect(innocentNote({ innocentReading: null, foundBy: "dictionary" })).toContain("usual sense");
+  });
+});
+
+describe("whether the service fits this screen", () => {
+  const v = (more = {}) => ({ contract: CONTRACT, build: "a", startedAt: "", services: {}, outdated: [], ...more });
+  it("names what must be restarted, and says nothing when all fit", () => {
+    expect(versionProblem(v())).toBeNull();
+    expect(versionProblem(null, 404)).toContain("Restart the API");
+    expect(versionProblem(v({ contract: CONTRACT - 1 }))).toContain("older than this screen");
+    expect(versionProblem(v({ contract: CONTRACT + 1 }))).toContain("Reload the page");
+    expect(versionProblem(v({ outdated: ["live", "bridge"] }))).toContain("Live worker, SIP bridge");
+    expect(versionProblem(null, 0)).toBeNull();
+  });
 });

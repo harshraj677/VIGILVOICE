@@ -4,8 +4,9 @@
 
 It joins a room only for a monitored call whose notice is recorded on both
 sides. A private call is never joined. The two sides are recorded as they arrive
-(live_recording.py), whatever happens to the transcription. If capture or the
-recording fails, the call is ended and the failure recorded; it is never resumed.
+(live_recording.py), whatever happens to the transcription, unless LIVE_RECORDING_ENABLED is
+false. If capture or the recording fails, the call is ended and the failure recorded; it is
+never resumed.
 """
 
 import asyncio
@@ -20,14 +21,13 @@ from livekit import rtc
 
 from .config import Settings
 from .db import WORKER_ROLE, make_app_engine, make_sessions, verify
-from .gemini_live import GeminiLiveTranscriber, gemini_configured
 from .live import WorkerLive
-from .live_pipeline import (RATE, Health, LiveResult, LiveTranscriber, PendingLiveTranscriber,
-                            SidePipeline)
-from .live_recording import LiveRecorder, complete
+from .live_pipeline import RATE, Health, LiveResult, LiveTranscriber, SidePipeline, loud
+from .live_recording import LiveRecorder, NoRecorder, complete
 from .livekit_service import (AGENT, SIDES, LiveKitRooms, Rooms, check_url, configured,
                               room_token)
 from .models import LiveSession
+from .providers import make_live, model_of, usable
 from .recording_crypto import Damaged, KeyProblem
 from .storage import audio_store as audio_store
 
@@ -36,6 +36,7 @@ PACKETS_EVERY_S = 0.5
 PACKETS_LATE_S = 2.0  # a silent microphone still sends a packet every 0.4 s
 LEASE_S = 20
 TICK_S = 1.0
+REPORT_S = 2.0  # how often the counters for the officer's screen are saved
 ROOM_GRACE = timedelta(seconds=15)
 STORE_TRIES = 10  # a tick apart; then the call is closed without its recording
 
@@ -48,12 +49,14 @@ class DatabaseSink:
         self.states: dict[str, Health] = {}
 
     async def partial(self, side: str, result: LiveResult) -> None:
-        await self.repo.partial(self.call_id, side, result.start_ms, result.text)
+        await self.repo.partial(self.call_id, side, result.start_ms, result.text,
+                                result.language)
 
     async def final(self, side: str, result: LiveResult) -> None:
         await self.repo.add_segment(
             self.call_id, side, result.start_ms, result.end_ms, result.text.strip(),
-            result.language, self.transcriber.provider, self.transcriber.model_name,
+            result.language, result.provider or self.transcriber.provider,
+            result.model_name or self.transcriber.model_name,
             result.timing, result.stream_id, result.seq)
 
     async def gap(self, side: str, start_ms: int, end_ms: int, reason: str) -> None:
@@ -87,7 +90,9 @@ class Ingest:
             rate_limit_s=cfg.live_rate_limit_s, max_streams=cfg.live_max_streams)
             for side in SIDES}
         self.stop = asyncio.Event()
-        self.recorder = LiveRecorder(audio_store(cfg), live.call_id)
+        self.recorder: LiveRecorder | NoRecorder = (
+            LiveRecorder(audio_store(cfg), live.call_id) if cfg.live_recording_enabled
+            else NoRecorder())
         self.room = rtc.Room()
         self._tracks: dict[str, asyncio.Task[None]] = {}
         self.failed: str | None = None
@@ -95,6 +100,9 @@ class Ingest:
         self._heard: dict[str, float] = {}  # side -> when audio last arrived
         self._present: dict[str, float] = {}  # side -> since when
         self._arrived: dict[str, float] = {}  # side -> when a packet last arrived
+        self._audio_at: dict[str, datetime] = {}  # the same as _heard, by the clock
+        self._sound_at: dict[str, datetime] = {}  # and when it was more than quiet
+        self._left_out: dict[str, int] = {}  # frames that came while the other was not there
 
     @property
     def recording_failed(self) -> bool:
@@ -167,8 +175,11 @@ class Ingest:
                 at = monotonic()
                 # Silence from a muted microphone, or made up for a lost one, is not audio.
                 if not self._muted(side) and at - self._arrived[side] < PACKETS_LATE_S:
-                    self._heard[side] = at
+                    self._heard[side], self._audio_at[side] = at, datetime.now(UTC)
+                    if loud(data):
+                        self._sound_at[side] = self._audio_at[side]
                 if self._alone(side):
+                    self._left_out[side] = self._left_out.get(side, 0) + 1
                     continue
                 start_ms = pipeline.push(data, self.elapsed_ms())
                 if start_ms is not None:
@@ -178,6 +189,26 @@ class Ingest:
             await stream.aclose()
             await self.repo.track_ended(row, max(self.elapsed_ms(), 0), received,
                                         pipeline.invalid_frames - invalid)
+
+    async def _report(self) -> None:
+        for side, p in self.pipelines.items():
+            state, reason = p.provider_state()
+            await self.repo.side_status(
+                self.call_id, side, frames=p.frames, audio_ms=p.audio_ms,
+                discarded_frames=p.invalid_frames + self._left_out.get(side, 0),
+                untranscribed_ms=p.lost_ms, waiting_ms=p.waiting_ms,
+                last_audio_at=self._audio_at.get(side), last_sound_at=self._sound_at.get(side),
+                provider_state=state, provider_reason=reason)
+
+    async def _reports(self) -> None:
+        """For the officer's screen only: a failure here never ends a call."""
+        while True:
+            try:
+                await self._report()
+            except Exception as e:
+                log.warning("call %s: its counters were not saved: %s", self.call_id,
+                            type(e).__name__)
+            await asyncio.sleep(REPORT_S)
 
     @staticmethod
     def _close(task: "asyncio.Task[None]") -> None:
@@ -221,6 +252,7 @@ class Ingest:
         recording = asyncio.create_task(self.recorder.run())
         recording.add_done_callback(self._ended)
         pipelines: list[asyncio.Task[None]] = []
+        reports: asyncio.Task[None] | None = None
         try:
             token = room_token(self.cfg, str(self.call_id), AGENT, publish=False)
             await asyncio.wait_for(self.room.connect(
@@ -233,6 +265,7 @@ class Ingest:
                 task = asyncio.create_task(pipeline.run())
                 task.add_done_callback(self._ended)
                 pipelines.append(task)
+            reports = asyncio.create_task(self._reports())
             for participant in self.room.remote_participants.values():
                 for publication in participant.track_publications.values():
                     if participant.identity in SIDES \
@@ -250,6 +283,14 @@ class Ingest:
             try:
                 await asyncio.wait_for(asyncio.gather(*pipelines, return_exceptions=True), 30)
             finally:
+                if reports:
+                    reports.cancel()
+                    await asyncio.gather(reports, return_exceptions=True)
+                try:
+                    await self._report()  # the final counts
+                except Exception as e:
+                    log.warning("call %s: its last counters were not saved: %s", self.call_id,
+                                type(e).__name__)
                 await self.room.disconnect()
         if self.failed:
             raise RuntimeError(self.failed)
@@ -357,7 +398,8 @@ class Supervisor:
         entry = self.running.get(call_id)
         if entry is None:
             if live.capture_started_at is None:
-                if live.status == "ready" and await self.repo.claim(call_id, self.owner, LEASE_S):
+                full = 0 < self.cfg.live_max_calls <= len(self.running)
+                if live.status == "ready" and not full and await self.repo.claim(call_id, self.owner, LEASE_S):
                     [fresh] = [s for s, _ in await self.repo.open_sessions()
                                if s.call_id == call_id]
                     ingest = self.make(fresh)
@@ -451,13 +493,13 @@ async def main() -> None:
     await verify(engine)
     rooms = LiveKitRooms(cfg)
     repo = WorkerLive(make_sessions(engine))
-    transcriber: LiveTranscriber = PendingLiveTranscriber()
-    if gemini_configured(cfg):
-        transcriber = GeminiLiveTranscriber(cfg, repo)
+    transcriber = make_live(cfg, repo)
+    if names := usable(cfg, "live"):
         log.warning("live transcription: %s. Send synthetic or acted audio only",
-                    cfg.gemini_live_model)
+                    ", then ".join(model_of(cfg, "live", n) for n in names))
     else:
-        log.warning("transcription is not connected: calls are marked with gaps")
+        log.warning("transcription is not connected (%s): calls are marked with gaps",
+                    getattr(transcriber, "why", "unknown"))
     try:
         await Supervisor(cfg, repo, rooms, transcriber).run(asyncio.Event())
     finally:

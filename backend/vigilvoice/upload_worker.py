@@ -1,9 +1,10 @@
 """Process uploaded recordings: python -m vigilvoice.upload_worker [--once]
 
-Checks and prepares each recording, then transcribes it part by part. Every paid request
-is counted in the database before it is made. While the setup is at fault (no key, a
-refused key, an unknown model, no ffmpeg) calls stay queued, System health says why, and
-the worker goes on running: it looks again a few times, further and further apart.
+Checks and prepares each recording, then transcribes it part by part with the provider
+chosen in the settings (providers.py). Every paid request is counted in the database before it
+is made. While the setup is at fault (no provider, a refused key, an unknown model, no ffmpeg)
+calls stay queued, System health and the call's page say why, and the worker goes on running:
+it looks again a few times, further and further apart.
 """
 
 import argparse
@@ -19,19 +20,18 @@ from uuid import UUID
 from .assembly import check_words
 from .config import Settings
 from .db import WORKER_ROLE, make_app_engine, make_sessions, verify
-from .heartbeat import fault
+from .heartbeat import fault, set_problem
 from .models import Transcript
 from .processing import (AudioDecodeError, Part, ToolMissing, convert, cut, find_silences,
                          plan_parts)
-from .provider import Refusals, explain
+from .provider import Refusals, explain, named
 from .queue import Job, JobQueue, make_queue
 from .records import WAITING, CallRecord, WorkerCalls
+from .providers import make_file_transcribers
 from .recording_crypto import Damaged, KeyProblem
 from .storage import LocalAudioStore, audio_store
-from .gemini_file import GeminiFileTranscriber, file_configured
-from .transcribe import (InvalidResponse, PendingTranscriber, RateLimited, RejectedAudio,
-                         ServiceUnavailable, Transcriber, TranscriberNotConfigured,
-                         TransientError)
+from .transcribe import (InvalidResponse, RateLimited, RejectedAudio, ServiceUnavailable,
+                         Transcriber, TranscriberNotConfigured, TransientError)
 from .transcripts import OPEN, Limits, WorkerTranscripts
 from .upload import sniff
 
@@ -42,6 +42,7 @@ Outcome = Literal["done", "failed", "blocked", "waiting", "skipped"]
 POLL_S = 10
 RATE_MAX_S = 3600.0
 IDLE_BLOCKED_S = 3600.0
+FALLBACK_FROM = 3  # the attempt at a part from which the other provider is asked
 TEMP_PREFIX = "vigilvoice-work-"  # worker copies; cleanup.py removes any left by a crash
 
 
@@ -56,12 +57,15 @@ class StopPass(Exception):
 class Worker:
     def __init__(self, cfg: Settings, store: LocalAudioStore, calls: WorkerCalls,
                  queue: JobQueue, transcriber: Transcriber,
-                 transcripts: WorkerTranscripts) -> None:
+                 transcripts: WorkerTranscripts, fallback: Transcriber | None = None) -> None:
         self.cfg, self.store, self.calls = cfg, store, calls
         self.queue, self.transcriber, self.transcripts = queue, transcriber, transcripts
+        self.fallback = fallback
+        self.refused = False  # the first provider refused us in this pass
         self.pause_s = 0.0  # set when the provider asks us to slow down
         self.rate_limits = 0  # in a row
-        self.problem = ""  # what blocks every call, as a code of provider.py
+        self.problem: str | None = None  # why the last pass was blocked, for heartbeat.py
+        self.cause = ""  # the same as a code of provider.py, for System health
 
     async def _convert(self, record: CallRecord, folder: str) -> tuple[Path, float]:
         cfg = self.cfg
@@ -76,7 +80,7 @@ class Worker:
             raise AudioDecodeError("original_hash_mismatch") from None
         except KeyProblem as e:  # nothing is wrong with the recording
             log.error("%s", e)
-            self.problem = "no_recording_key"
+            self.problem = self.cause = "no_recording_key"
             raise StopPass("blocked") from None
         if actual != record.audio_sha256:
             raise AudioDecodeError("original_hash_mismatch")
@@ -102,19 +106,28 @@ class Worker:
         if claim is None:
             return
         attempt, limits = claim.attempt, self.transcripts.limits
+        transcriber = self.transcriber
+        if self.fallback and (self.refused or attempt >= FALLBACK_FROM):
+            transcriber = self.fallback
 
         async def failed(code: str, retry: bool) -> None:
             log.warning("call %s part %d attempt %d: %s", run.call_id, index, attempt, code)
             await self.transcripts.part_failed(run.id, index, attempt, code, retry)
 
         try:
-            result = await asyncio.wait_for(self.transcriber.transcribe(audio),
+            result = await asyncio.wait_for(transcriber.transcribe(audio),
                                             self.cfg.transcription_timeout_s)
             check_words(result.words, length_ms)
         except (ServiceUnavailable, TranscriberNotConfigured) as e:
-            self.problem = str(e) if isinstance(e, ServiceUnavailable) else "no_transcriber"
-            log.error("the transcription service refused the request: %s", explain(self.problem))
+            self.cause = (named(str(e), transcriber.provider) if isinstance(e, ServiceUnavailable)
+                          else "no_transcriber")
+            log.error("the transcription service refused the request: %s", explain(self.cause))
             await self.transcripts.release(run.id, index, attempt)
+            if self.fallback and transcriber is self.transcriber:
+                log.warning("asking %s instead", self.fallback.provider)
+                self.refused = True
+                return await self._send(run, index, audio, length_ms)
+            self.problem = "service_refused"
             raise StopPass("blocked") from None
         except RateLimited as e:
             # The first wait is the one asked for. After that it doubles, up to an hour.
@@ -136,8 +149,9 @@ class Worker:
         except Exception as e:  # the type only: a message may quote content
             await failed(f"error_{type(e).__name__}"[:60], True)
         else:
-            self.rate_limits, self.problem = 0, ""
-            await self.transcripts.succeeded(run.id, index, attempt, result)
+            self.rate_limits, self.problem, self.cause = 0, None, ""
+            await self.transcripts.succeeded(run.id, index, attempt, result,
+                                             transcriber.provider, transcriber.model_name)
 
     async def _transcribe(self, record: CallRecord, run: Transcript) -> Outcome:
         """Make whatever requests are due. Convert the audio only if one is."""
@@ -176,7 +190,7 @@ class Worker:
                 await self._convert(record, folder)
             await self.calls.set_waiting(record.id, "queued")
             log.warning("call %s waits: transcription is not connected", record.id)
-            self.problem = "no_transcriber"
+            self.problem, self.cause = "transcription_off", "no_transcriber"
             return "blocked"
         run = await self.transcripts.open_or_latest(
             record.id, record.prison_id, self.transcriber.provider, self.transcriber.model_name,
@@ -214,8 +228,8 @@ class Worker:
             raise
         except ToolMissing as e:
             log.error("%s", e)
-            self.problem = "no_tool"
             await self.calls.set_waiting(record.id, "queued")
+            self.problem, self.cause = "ffmpeg_missing", "no_tool"
             raise StopPass("blocked") from None
         except AudioDecodeError as e:
             log.error("call %s failed: %s", record.id, e)
@@ -261,21 +275,24 @@ async def run(worker: Worker, once: bool,
     worker that ends would take the rest of the application with it."""
     refusals = Refusals()
     while True:
-        worker.pause_s, worker.problem = 0, ""
+        worker.pause_s, worker.problem, worker.refused, worker.cause = 0, None, False, ""
         outcomes = await worker.run_once()
+        # Work that went through shows that an earlier problem is over. An empty pass does not.
+        if worker.problem or outcomes:
+            set_problem(worker.cfg.state_path, "upload", worker.problem)
         if "blocked" in outcomes:
             wait = refusals.next_wait()
-            log.error("transcription cannot run. %s", explain(worker.problem))
+            log.error("transcription cannot run. %s", explain(worker.cause))
             if once:
                 return 1
-            fault("upload", worker.problem or "blocked")
+            fault("upload", worker.cause or "blocked")
             if wait == float("inf"):
                 log.error("no more requests are made until this worker is started again")
                 while True:  # still alive: the heartbeat goes on, with the fault
                     await sleep(IDLE_BLOCKED_S)
             await sleep(wait)
             continue
-        if outcomes and worker.problem == "" and {"done", "failed"} & set(outcomes):
+        if outcomes and not worker.cause and {"done", "failed"} & set(outcomes):
             refusals.clear()
             fault("upload", None)
         if once:
@@ -291,10 +308,12 @@ async def main(once: bool) -> int:
     engine = make_app_engine(cfg.worker_database_url, WORKER_ROLE)
     await verify(engine)
     sessions = make_sessions(engine)
+    first, *others = make_file_transcribers(cfg)
+    log.info("transcription of recordings: %s",
+             ", then ".join(t.model_name for t in (first, *others)))
     worker = Worker(cfg, audio_store(cfg), WorkerCalls(sessions),
-                    make_queue(cfg.redis_url, cfg.state_path),
-                    GeminiFileTranscriber(cfg) if file_configured(cfg) else PendingTranscriber(),
-                    WorkerTranscripts(sessions, limits(cfg)))
+                    make_queue(cfg.redis_url, cfg.state_path), first,
+                    WorkerTranscripts(sessions, limits(cfg)), others[0] if others else None)
     if not cfg.redis_url:
         await worker.requeue_waiting()
     try:

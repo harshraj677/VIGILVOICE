@@ -29,7 +29,7 @@ from .config import Settings
 from .detection import InvalidOutput, ProviderFailure, Reply, asked, failure, inline
 
 PROMPT_VERSION = "v2"
-Language = Literal["kn", "hi"]  # as migration 0015 and the dashboard's i18n.ts
+Language = Literal["kn", "hi"]  # as migration 0018 and the dashboard's i18n.ts
 NOTE, QUOTE = "note", "quote"
 
 

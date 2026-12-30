@@ -24,8 +24,8 @@ from pathlib import Path
 
 from .check import api_problems, database_problems, notes, worker_problems
 from .config import Settings
-from .detection import detection_configured
 from .livekit_service import configured
+from .providers import usable
 
 BACKEND = Path(__file__).parent.parent
 ROOT = BACKEND.parent
@@ -43,9 +43,9 @@ def plan(cfg: Settings) -> list[str]:
     kinds = []
     if configured(cfg):
         kinds.append("live")
-    if detection_configured(cfg):
+    if usable(cfg, "detection"):
         kinds.append("detection")
-    if getattr(cfg, "gemini_file_enabled", False) and cfg.gemini_api_key.get_secret_value():
+    if usable(cfg, "file"):
         kinds.append("upload")
     return kinds
 

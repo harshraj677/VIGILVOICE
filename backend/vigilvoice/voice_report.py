@@ -59,8 +59,11 @@ class FindingVoice(Part):
     emotions: list[Emotion]
 
 
-def fit_of(category: str, heard: list[Emotion | None]) -> FindingVoice:
-    """Do the words and the voice point the same way? Any one line is enough for `fits`."""
+def fit_of(category: str, heard: list[Emotion | None]) -> FindingVoice | None:
+    """Do the words and the voice point the same way? Any one line is enough for `fits`.
+    None: a word of the prison's own list, which says nothing about how it should sound."""
+    if category not in EXPECTED:
+        return None
     emotions = list(dict.fromkeys(e for e in heard if e))
     if any(e in EXPECTED[category] for e in emotions):
         fit: Fit = "fits"
