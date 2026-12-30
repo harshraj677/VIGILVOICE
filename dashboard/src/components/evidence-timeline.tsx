@@ -24,7 +24,7 @@ export function EvidenceTimeline({ report, now, length, onPick }: {
         {rows.map((row) => (
           <li key={row.category} className="grid items-center gap-x-3 sm:grid-cols-[9rem_minmax(0,1fr)]">
             <span className="min-w-0 text-sm break-words">{l(categoryShort(row.category))}</span>
-            <span className="relative block h-7">
+            <span className="relative mx-[9px] block h-6">
               <span aria-hidden className="absolute inset-x-0 top-1/2 h-px bg-border" />
               {now !== null && <span aria-hidden className="absolute inset-y-0 w-0.5 bg-primary" style={{ left: `${Math.min(100, (now / total) * 100)}%` }} />}
               {row.spots.map((s, i) => (

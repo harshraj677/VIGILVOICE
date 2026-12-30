@@ -101,6 +101,13 @@ export const recordings = {
     if (r.status === 401) signedOut();
     throw toError(r.status, await r.json().catch(() => null));
   },
+  /** The whole recording, to draw its waveform. */
+  async sound(c: string, signal?: S): Promise<Response> {
+    const r = await fetch(`/v1/recordings/${id(c)}/audio`, { headers: authHeaders(), signal, cache: "no-store" });
+    if (r.ok) return r;
+    if (r.status === 401) signedOut();
+    throw toError(r.status, await r.json().catch(() => null));
+  },
   /** XMLHttpRequest because fetch reports no upload progress. */
   upload(form: FormData, key: string, onProgress: (share: number) => void): Promise<{ callId: string; status: string }> {
     return new Promise((resolve, reject) => {

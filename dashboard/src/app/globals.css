@@ -41,6 +41,13 @@
   --risk-high: #e06a10;
   --risk-medium: #d9ad1f;
   --risk-low: #8a94a6;
+  /* The waveform, from left to right. No red, orange, yellow or grey: those are severities. As #rrggbb, which blend() reads. */
+  --wave-1: #b52bc4;
+  --wave-2: #7a45d6;
+  --wave-3: #3f74ee;
+  --wave-4: #5656b8;
+  --wave-from: #d3d2f7;
+  --wave-to: #ece6f0;
 }
 
 @theme inline {
@@ -71,6 +78,8 @@
   --color-navy-text: var(--navy-text);
   --color-bar: var(--bar);
   --color-saffron: var(--saffron);
+  --color-wave-from: var(--wave-from);
+  --color-wave-to: var(--wave-to);
   --color-gold: var(--gold);
   --color-gold-soft: var(--gold-soft);
   --color-gold-ink: var(--gold-ink);

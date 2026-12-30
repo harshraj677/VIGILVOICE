@@ -6,6 +6,7 @@ import { Busy, ErrorNote, Facts, SeverityTag, SourceTag, StatusTag, TextLink } f
 import { AiText, NotTranslated, Title } from "@/components/language-bar";
 import { MarkedLine } from "@/components/marked-line";
 import { Button } from "@/components/ui/button";
+import { VoiceFit } from "@/components/voice";
 import { alerts } from "@/lib/api/endpoints";
 import type { Alert, AlertPreview, ReportFinding, ReportLine, ReportQuote, Severity, Timing } from "@/lib/api/types";
 import { categoryLabel, languageLabel, position, severityLabel, speakerLabel, words } from "@/lib/format";
@@ -124,6 +125,7 @@ export function FindingCard({ finding: f, alert, picked, onPlay, onLine, changed
           <div><Head p="Why the AI flagged it" /><p className="mt-1 break-words"><AiText>{f.contextual_explanation}</AiText></p></div>
           <div><Head p="How it could be innocent" /><p className="mt-1 break-words"><AiText>{f.alternative_interpretation}</AiText></p></div>
         </div>
+        {f.voice && <div className="border-t pt-4"><Head p="How the voice sounded" /><VoiceFit voice={f.voice} className="mt-1" /></div>}
         <div className="border-t pt-4">
           <Head p="How serious it may be" />
           <p className="mt-1 mb-3 break-words"><AiText>{f.severity_reason}</AiText></p>

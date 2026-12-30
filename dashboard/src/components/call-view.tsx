@@ -9,12 +9,14 @@ import { EvidenceTimeline } from "@/components/evidence-timeline";
 import { FindingCard } from "@/components/finding-card";
 import { AiText, BothLanguages, LanguageStatus, LanguageToggle, Title } from "@/components/language-bar";
 import { TranscriptView } from "@/components/transcript";
+import { VoicePanel } from "@/components/voice";
 import { Button } from "@/components/ui/button";
 import { alerts, recordings } from "@/lib/api/endpoints";
 import type { CallReport } from "@/lib/api/types";
 import { categoryShort, languageLabel, position } from "@/lib/format";
 import type { Phrase } from "@/lib/i18n";
 import { useLiveEvent } from "@/lib/live";
+import { flagsOf } from "@/lib/marks";
 import { useWords } from "@/lib/language";
 import { CallTranslation } from "@/lib/report-language";
 import { useAction, useLoad } from "@/lib/use-load";
@@ -36,7 +38,10 @@ export function CallView({ callId }: { callId: string }) {
   const play = playback.playFrom;
   const show = (findingId: string) => {
     setPicked(findingId);
-    document.getElementById(`finding-${findingId}`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+    const card = document.getElementById(`finding-${findingId}`), player = document.getElementById("player");
+    // The player stays at the top on a wide screen, and its height depends on what was found.
+    if (card && player) card.style.scrollMarginTop = `${(getComputedStyle(player).position === "sticky" ? player.offsetHeight + parseFloat(getComputedStyle(player).top) : 0) + 12}px`;
+    card?.scrollIntoView({ block: "start", behavior: "smooth" });
   };
   const pick = (ms: number, findingId: string, endMs?: number) => { play?.(ms, endMs); show(findingId); };
   const toLine = (segmentId: string) => page.current?.querySelector(`[data-line="${segmentId}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -51,13 +56,14 @@ export function CallView({ callId }: { callId: string }) {
   useEffect(() => { arrive(); }, [r, wanted]);
 
   const others = own.data?.alerts.filter((a) => !r?.findings.some((f) => f.alert_id === a.alertId)) ?? [];
+  const flags = useMemo(() => flagsOf(r), [r]);
   const version = useMemo(() => (r ? JSON.stringify([r.conversation_summary, r.overall_risk_reason, r.uncertainty_notes, r.findings]) : null), [r]);
   return (
     <CallTranslation callId={callId} version={version}>
     <div ref={page} lang={lang} className="space-y-4">
       {report.error ? <ErrorNote error={report.error} retry={report.reload} /> : !r ? <Panel flush><Loading rows={3} label={t("Loading the report")} /></Panel> : <Overview report={r} onPick={show} changed={refresh} />}
-      <Panel className="z-10 lg:sticky lg:top-22 print:hidden">
-        <AudioPlayer callId={callId} playback={playback} track={r ? (now, length) => <EvidenceTimeline report={r} now={now} length={length} onPick={pick} /> : undefined} />
+      <Panel id="player" className="z-10 lg:top-22 print:hidden lg:[@media(min-height:44rem)]:sticky">
+        <AudioPlayer callId={callId} playback={playback} flags={flags} track={r ? (now, length) => <EvidenceTimeline report={r} now={now} length={length} onPick={pick} /> : undefined} />
       </Panel>
       {r && r.findings.length > 0 && (
         <section aria-labelledby="findings" className="space-y-3">
@@ -65,6 +71,7 @@ export function CallView({ callId }: { callId: string }) {
           {r.findings.map((f) => <FindingCard key={f.finding_id} finding={f} alert={own.data?.alerts.find((a) => a.alertId === f.alert_id) ?? null} picked={picked === f.finding_id} onPlay={play ? (ms, id, endMs) => { play(ms, endMs); setPicked(id); } : undefined} onLine={toLine} changed={refresh} />)}
         </section>
       )}
+      {r?.voice && <VoicePanel voice={r.voice} length={(r.duration ?? 0) * 1000} onPlay={play} onLine={toLine} />}
       {others.length > 0 && <Panel title={t("Other alerts from this call")} flush><AlertTable alerts={others} compact /></Panel>}
       {r && <Reliance report={r} />}
       <TranscriptView callId={callId} report={r} onTime={play} onQuote={pick} onChanged={refresh} />

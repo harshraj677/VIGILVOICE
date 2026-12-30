@@ -6,7 +6,8 @@ import { MarkedLine } from "@/components/marked-line";
 import { Input } from "@/components/ui/input";
 import { dashboard, live, recordings } from "@/lib/api/endpoints";
 import { ApiError } from "@/lib/api/client";
-import type { CallReport, Gap, Line } from "@/lib/api/types";
+import { VoiceTag } from "@/components/voice";
+import type { CallReport, Gap, Line, VoiceLine } from "@/lib/api/types";
 import { categoryLabel, languageLabel, position, sideLabel, when, words } from "@/lib/format";
 import { useLiveEvent } from "@/lib/live";
 import { useWords } from "@/lib/language";
@@ -45,9 +46,9 @@ export function LineTime({ ms, approximate, onTime }: { ms: number; approximate?
 
 type Row = { at: number; line: Line } | { at: number; gap: Gap };
 const EDGE = { critical: "shadow-[inset_4px_0_0_var(--risk-critical)]", high: "shadow-[inset_4px_0_0_var(--risk-high)]", medium: "shadow-[inset_4px_0_0_var(--risk-medium)]", low: "shadow-[inset_4px_0_0_var(--risk-low)]" };
-export function Lines({ lines, gaps = [], marks, find = "", onTime, onQuote, approximate }: {
+export function Lines({ lines, gaps = [], marks, voices, find = "", onTime, onQuote, approximate }: {
   lines: Line[]; gaps?: Gap[];
-  marks?: Map<string, Mark[]>; find?: string; onTime?: (ms: number) => void; onQuote?: (ms: number, findingId: string, endMs?: number) => void; approximate?: boolean;
+  marks?: Map<string, Mark[]>; /** How each line sounded. A calm voice is not named. */ voices?: Map<string, VoiceLine>; find?: string; onTime?: (ms: number) => void; onQuote?: (ms: number, findingId: string, endMs?: number) => void; approximate?: boolean;
 }) {
   const { t, l } = useWords();
   const rows = useMemo<Row[]>(() => [
@@ -66,6 +67,7 @@ export function Lines({ lines, gaps = [], marks, find = "", onTime, onQuote, app
         const { line } = row;
         const quotes = marks?.get(line.id) ?? [];
         const mark = worst(quotes);
+        const emotion = voices?.get(line.id)?.emotion;
         return (
           <li key={line.id} data-line={line.id} className={cn("grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 px-4 py-2 sm:grid-cols-[4.5rem_8rem_minmax(0,1fr)]", mark && EDGE[mark.severity])}>
             <LineTime ms={line.startMs} approximate={approximate} onTime={onTime} />
@@ -73,6 +75,7 @@ export function Lines({ lines, gaps = [], marks, find = "", onTime, onQuote, app
             <div className="max-sm:col-start-2">
               <p lang={line.language ?? undefined} className="break-words"><MarkedLine text={line.text} marks={quotes} find={find} onPlay={onQuote} /></p>
               {mark && <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground"><SeverityTag severity={mark.severity} />{[...new Set(quotes.map((q) => l(categoryLabel(q.category))))].join(", ")}</p>}
+              {emotion && emotion !== "calm" && <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground"><VoiceTag emotion={emotion} />{t("in the voice")}</p>}
             </div>
           </li>
         );
@@ -110,10 +113,12 @@ export function TranscriptView({ callId, report, onTime, onQuote, onChanged }: {
   });
   const analysis = useLoad(`analysis:${callId}:${status.data?.callStatus}`, (signal) => recordings.analysis(callId, signal));
   const marks = useMemo(() => marksOf(report), [report]);
+  const voices = useMemo(() => new Map(report?.voice?.lines.map((v) => [v.segment_id, v])), [report]);
   const about = useLoad(`about:${callId}:${version}`, (signal) => dashboard.call(callId, signal));
   // "Analyse again" is pressed in the report above, which then waits for this to see the end.
   const running = report?.analysis === "in_progress";
-  const busy = waiting || running || analysis.data?.analysis === "in_progress";
+  const listening = analysis.data?.voice === "in_progress" || (analysis.data?.voice === "not_started" && !waiting && analysis.data.callStatus !== "failed");
+  const busy = waiting || running || listening || analysis.data?.analysis === "in_progress";
   const { reload: again } = status;
   const { reload: analysisAgain } = analysis;
   const moved = useEffectEvent(() => onChanged?.());
@@ -125,7 +130,7 @@ export function TranscriptView({ callId, report, onTime, onQuote, onChanged }: {
     const timer = setInterval(() => { missed(); again(); analysisAgain(); }, 4000);
     return () => clearInterval(timer);
   }, [busy, again, analysisAgain]);
-  const state = `${status.data?.callStatus}:${analysis.data?.analysis}`;
+  const state = `${status.data?.callStatus}:${analysis.data?.analysis}:${analysis.data?.voice}`;
   useEffect(() => { moved(); }, [state]);
   useLiveEvent((e) => {
     if (e.callId !== callId) return;
@@ -179,7 +184,7 @@ export function TranscriptView({ callId, report, onTime, onQuote, onChanged }: {
                   <Select hideLabel label={t("Lines")} value={only} onChange={setOnly} options={[["", t("All lines")], ["flagged", t("Lines with findings")]]} />
                   <p role="status" className="py-2 text-sm text-muted-foreground">{filtered ? t("{n} of {m} lines", { n: shown.length, m: data.lines.length }) : tn(data.lines.length, "{n} line", "{n} lines")}</p>
                 </div>
-                {shown.length ? <div className="max-h-[70vh] overflow-y-auto py-2" tabIndex={0} role="region" aria-label={t("Transcript lines")}><Lines lines={shown} gaps={filtered ? [] : data.gaps} marks={marks} find={query} onTime={onTime} onQuote={onQuote} approximate={rough} /></div>
+                {shown.length ? <div className="max-h-[70vh] overflow-y-auto py-2" tabIndex={0} role="region" aria-label={t("Transcript lines")}><Lines lines={shown} gaps={filtered ? [] : data.gaps} marks={marks} voices={voices} find={query} onTime={onTime} onQuote={onQuote} approximate={rough} /></div>
                   : <Empty title={t("No line matches")}>{t("Try fewer letters, or show both sides.")}</Empty>}
               </>
             )}

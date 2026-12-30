@@ -1,5 +1,6 @@
 // Where a quote stands in its line, and how a line is cut up to show it.
 import { SEVERITIES, type CallReport, type Severity } from "@/lib/api/types";
+import type { Flag } from "@/lib/waveform";
 
 export interface Mark { start: number; end: number; severity: Severity; findingId: string; category: string; ms: number; /** Missing when only the time of the whole line is known. */ endMs?: number }
 export interface Piece { text: string; marks: Mark[]; found: boolean }
@@ -19,6 +20,10 @@ export function pieces(text: string, marks: Mark[], find = "", known: { start: n
 }
 export const worst = <T extends { severity: Severity }>(marks: T[]): T | undefined =>
   [...marks].sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity))[0];
+
+/** When the flagged words of a report were said. One called a false alarm is no longer marked. */
+export const flagsOf = (report: CallReport | null): Flag[] => (report?.findings ?? []).filter((f) => f.verdict !== "officer_false_alarm")
+  .flatMap((f) => f.evidence.map((q) => ({ ms: q.start_time * 1000, endMs: q.end_time * 1000, severity: f.risk_severity, category: f.threat_category, quote: q.evidence_text })));
 
 /** Where playing a quote stops. An estimated time is too rough to cut the sound off. */
 export const quoteEnd = (q: { end_time: number; timing: string }) => (q.timing === "estimated" ? undefined : Math.round(q.end_time * 1000));

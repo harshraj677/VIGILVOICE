@@ -52,7 +52,7 @@ export interface Finding {
   review: { outcome: "concern" | "no_concern"; reviewedBy: string; reviewedAt: string | null; note: string | null } | null;
   createdAt: string;
 }
-export interface AlertDetail extends Alert { notice: string; finding: Finding | null; transcriptId: string | null; incidentIds: string[] }
+export interface AlertDetail extends Alert { notice: string; finding: Finding | null; voice?: FindingVoice | null; transcriptId: string | null; incidentIds: string[] }
 export interface Quote {
   segmentId: string; quote: string; channel: string | null; startMs: number; endMs: number;
   language: string | null; timing: Timing; translation: string | null; translationUnsure: boolean;
@@ -115,7 +115,16 @@ export interface Analysis {
   callId: string; monitored: boolean; callStatus: string;
   analysis: "not_analysed" | "not_started" | "in_progress" | "incomplete" | "done";
   detections: { pendingReview: number; reviewed: number };
+  voice?: VoiceState;
 }
+/** How a voice sounded, by a model on the backend's own computer. No severity depends on it. */
+export type Emotion = "anger" | "fear" | "distress" | "sadness" | "disgust" | "happiness" | "surprise" | "calm";
+export type VoiceState = "off" | "no_recording" | "not_started" | "in_progress" | "done" | "failed";
+export interface VoiceLine {
+  segment_id: string; speaker_id: string | null; start_time: number; end_time: number;
+  emotion: Emotion | null; /** Why there is none. */ unsure: "short" | "quiet" | "mixed" | null; confidence: number; scores: Record<string, number>; flagged: boolean;
+}
+export interface FindingVoice { fit: "fits" | "other_emotion" | "calm" | "unclear"; emotions: Emotion[] }
 
 /** The intelligence report of a call. Its fields have the names of the specification; times are seconds. */
 export interface ReportQuote {
@@ -131,6 +140,7 @@ export interface ReportFinding {
   mentioned_target: string | null; time_reference: string | null;
   evidence: ReportQuote[]; context_before: ReportLine[]; context_after: ReportLine[];
   contextual_explanation: string; alternative_interpretation: string; uncertainty_notes: string[]; recommended_review_actions: string[];
+  voice?: FindingVoice | null;
 }
 export interface CallReport {
   notice: string; recording_id: string; transcript_id: string | null; transcript_version: number | null;
@@ -138,6 +148,7 @@ export interface CallReport {
   conversation_summary: string | null; overall_risk: Severity | null; overall_risk_reason: string; requires_human_review: boolean;
   threat_categories: { category: AlertCategory; findings: number; highest_severity: Severity }[];
   findings: ReportFinding[]; uncertainty_notes: string[]; recommended_review_actions: string[]; quotes_left_out: number;
+  voice?: { state: VoiceState; error: string | null; model: string | null; lines: VoiceLine[] };
 }
 
 /** Anything from the event feed. Unknown types are ignored. */

@@ -21,11 +21,11 @@ export function PageHeader({ title, children, actions }: { title: string; childr
   );
 }
 
-export function Panel({ title, note, actions, children, className, flush }: {
-  title?: React.ReactNode; note?: React.ReactNode; actions?: React.ReactNode; children: React.ReactNode; className?: string; flush?: boolean;
+export function Panel({ id, title, note, actions, children, className, flush }: {
+  id?: string; title?: React.ReactNode; note?: React.ReactNode; actions?: React.ReactNode; children: React.ReactNode; className?: string; flush?: boolean;
 }) {
   return (
-    <section className={cn("min-w-0 overflow-clip rounded-lg border bg-card shadow-[0_1px_3px_rgb(13_58_117/0.08)] print:break-inside-avoid", className)}>
+    <section id={id} className={cn("min-w-0 overflow-clip rounded-lg border bg-card shadow-[0_1px_3px_rgb(13_58_117/0.08)] print:break-inside-avoid", className)}>
       {title && (
         <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 bg-linear-to-r from-navy to-bar px-4 py-2 text-white print:bg-none print:text-foreground">
           <h2 className="font-semibold [&_span]:text-inherit">{title}</h2>

@@ -9,6 +9,7 @@ import { AiText, LanguageBar } from "@/components/language-bar";
 import { MarkedLine } from "@/components/marked-line";
 import { LineTime } from "@/components/transcript";
 import { Button } from "@/components/ui/button";
+import { VoiceFit } from "@/components/voice";
 import { alerts } from "@/lib/api/endpoints";
 import type { Evidence } from "@/lib/api/types";
 import { assessmentLabel, categoryLabel, languageLabel, position, shortId, sideLabel, timeSpan, when, words } from "@/lib/format";
@@ -54,6 +55,8 @@ export function AlertView({ alertId, onChanged }: { alertId: string; onChanged: 
   for (const q of evidence?.evidence ?? []) {
     if (q.mark) marks.set(q.segmentId, [...(marks.get(q.segmentId) ?? []), { ...q.mark, severity: a.severity, findingId: a.detectionId!, category: a.category, ms: q.startMs, endMs: q.timing === "estimated" ? undefined : q.endMs }]);
   }
+  // Until the evidence is open, only the time of the alert as a whole is known.
+  const flags = a.closure?.assessment === "false_alarm" ? [] : evidence ? evidence.evidence.map((q) => ({ ms: q.startMs, endMs: q.endMs, severity: a.severity, category: a.category, quote: q.quote })) : a.startMs !== null && a.endMs !== null ? [{ ms: a.startMs, endMs: a.endMs, severity: a.severity, category: a.category }] : [];
   const translated = evidence?.evidence.filter((q) => q.translation) ?? [];
 
   return (
@@ -91,6 +94,7 @@ export function AlertView({ alertId, onChanged }: { alertId: string; onChanged: 
             <p className="mt-1 mb-3 break-words"><AiText>{f.severityReason}</AiText></p>
             <Facts items={[[t("AI certainty"), l(words(f.certainty))], [t("Said"), l(f.explicitness ? words(f.explicitness) : "Not assessed")], [t("Specific detail"), l(words(f.specificity))], [t("Time mentioned"), f.timeReference ?? t("None noted")], [t("Who or what is named"), f.target ?? t("None noted")], [t("How soon"), t(f.immediacy === "none" ? "No time given" : f.immediacy === "now" ? "Within a day" : "At a later time")], [t("Heard from"), f.channels.map((c) => l(sideLabel(c))).join(", ") || t("Not identified")], [t("Languages"), f.languages.map((x) => languageLabel(x, lang)).join(", ") || t("Not identified")], [t("Model"), f.model.name]]} />
           </div>
+          {a.voice && <div className="mt-4 border-t pt-4"><h3 className="text-sm font-semibold">{t("How the voice sounded")}</h3><VoiceFit voice={a.voice} className="mt-1" /></div>}
           {f.uncertainty && <p className="mt-3 text-sm"><span className="font-semibold">{t("Uncertain:")}</span> <AiText>{f.uncertainty}</AiText></p>}
           {f.reviewSteps.length > 0 && <div className="mt-3 text-sm"><h3 className="font-semibold">{t("What to check")}</h3><ul className="mt-1 list-disc space-y-1 pl-5">{f.reviewSteps.map((x) => <li key={x} className="break-words"><AiText>{x}</AiText></li>)}</ul></div>}
           {f.transcriptIncomplete && <p className="mt-3 rounded-md bg-gold-soft px-3 py-2 text-sm text-gold-ink">{t("Part of this call was not transcribed, so words that change the meaning may be missing.")}</p>}
@@ -116,7 +120,7 @@ export function AlertView({ alertId, onChanged }: { alertId: string; onChanged: 
           ) : <div className="p-4"><Button onClick={readEvidence} disabled={reading.busy}>{reading.busy && <Busy />}{t("Open evidence")}</Button></div>}
           {lang === "en" ? translated.length > 0 && <div className="border-t p-4"><h3 className="text-sm font-semibold">{t("In English, by machine")}</h3><ul className="mt-1 space-y-1">{translated.map((q, i) => <li key={i}>{q.translation}{q.translationUnsure && <span className="text-sm text-muted-foreground"> ({t("uncertain")})</span>}</li>)}</ul></div>
             : evidence && <ul className="space-y-3 border-t p-4">{evidence.evidence.map((q, i) => <li key={i}><p className="text-sm text-muted-foreground">{timeSpan(q, lang)}. {t("Original words, {language}", { language: languageLabel(q.language, lang) })}</p><p className="font-semibold break-words" lang={q.language ?? undefined}><q>{q.quote}</q></p><QuoteMeaning quote={q.quote} language={q.language} english={q.translation} unsure={q.translationUnsure} segmentId={q.segmentId} mark={q.mark} /></li>)}</ul>}
-          <div className="border-t p-4"><AudioPlayer callId={a.callId} playback={playback} /></div>
+          <div className="border-t p-4"><AudioPlayer callId={a.callId} playback={playback} flags={flags} /></div>
         </Panel>
       )}
 
