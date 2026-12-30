@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { Ask } from "@/components/ask";
 import { Between, Busy, CallTag, Empty, ErrorNote, Facts, Loading, PageHeader, Panel, Select, StandInTag, ToneTag, Unavailable } from "@/components/bits";
 import { CallAlerts, CallLog, CallName, EndCall, OpenCalls, over, useCallView, useNow } from "@/components/live-calls";
+import { CallStatus, usePipeline } from "@/components/call-status";
 import { Lines, MachineNote, useFollow } from "@/components/transcript";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,11 +15,12 @@ import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ApiError } from "@/lib/api/client";
 import { alerts, dashboard, live } from "@/lib/api/endpoints";
-import type { Gap, Line, LiveSessionDetail, Side } from "@/lib/api/types";
-import { useFindings } from "@/lib/calls";
-import { callLength, plural, reasonLabel, shortId, sideLabel, timeOfDay, transcriptionView, when } from "@/lib/format";
+import type { Gap, Line, LiveSessionDetail, Pipeline, Provisional, Side } from "@/lib/api/types";
+import { useFindings, type Flag } from "@/lib/calls";
+import { callLength, languageLabel, plural, reasonLabel, shortId, sideLabel, timeOfDay, transcriptionView, when, type MonitoringView } from "@/lib/format";
 import { useLive, useLiveEvent, useRefreshOnReconnect } from "@/lib/live";
 import { addLine, heardAfter, type Heard } from "@/lib/live-core";
+import { noticedLabel, silenceView, stageView } from "@/lib/pipeline";
 import { useAction, useLoad, usePages } from "@/lib/use-load";
 
 export default function LivePage() {
@@ -109,6 +111,7 @@ function Call({ id }: { id: string }) {
   const now = useNow(Boolean(s && s.status !== "ended"));
   const finished = !s || s.status === "ended";
   useEffect(() => { if (finished) return; const t = setInterval(reload, 15_000); return () => clearInterval(t); }, [finished, reload]);
+  const pipeline = usePipeline(id, !finished);
   const back = <Button asChild variant="ghost" size="sm" className="mb-2"><Link href="/live"><ArrowLeft />All calls</Link></Button>;
   if (!s) return <>{back}{session.error ? <ErrorNote error={session.error} retry={reload} /> : <Panel flush><Loading rows={6} /></Panel>}</>;
 
@@ -128,7 +131,7 @@ function Call({ id }: { id: string }) {
         {act.error && <ErrorNote error={act.error} />}
         <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
           <div className="min-w-0 space-y-4 xl:order-1">
-            {!s.monitored ? <Unavailable title="Private call">There is no transcript, no audio and no listening. The contact is privileged, or their entry on record leaves it unclear.</Unavailable> : <Captions id={id} session={s} />}
+            {!s.monitored ? <Unavailable title="Private call">There is no transcript, no audio and no listening. The contact is privileged, or their entry on record leaves it unclear.</Unavailable> : <Captions id={id} session={s} pipeline={pipeline.data} />}
           </div>
           <div className="space-y-4 xl:order-2">
             {s.monitored && !over(s) && (
@@ -138,6 +141,7 @@ function Call({ id }: { id: string }) {
                     {s.notice[side] ? <span className="text-sm text-good">Heard at {timeOfDay(s.notice[side])}</span> : <Button size="sm" variant="outline" disabled={act.busy} onClick={act1(() => live.notice(id, side))}>Record notice</Button>}</li>))}</ul>
               </Panel>
             )}
+            <CallStatus session={s} got={pipeline} />
             {s.monitored && !over(s) && <Listen id={id} session={s} />}
             <Panel title="Call details"><Facts items={[["Call ID", <span key="id" className="font-mono text-xs">{id}</span>], ["Started", when(s.createdAt)], ["Capture started", s.captureStartedAt ? when(s.captureStartedAt) : "Not started"], ["Transcription", speech.state], ["Transcribed by", s.transcribedBy.length ? s.transcribedBy.map((t) => <span key={t.side} className="block">{sideLabel(t.side)}: {t.model}{t.state === "failed" && !over(s) ? " (session lost)" : ""}</span>) : "Nobody yet"],
               ...s.participants.map((p) => [sideLabel(p.side), p.connected ? over(s) ? "On the line until the end" : "Connected" : p.joins ? "Left the call" : "Not joined"] as [string, string]), ...(s.endedAt ? [["Ended", when(s.endedAt)], ["End reason", s.endReason ? reasonLabel(s.endReason) : "Not recorded"]] as [string, string][] : [])]} /></Panel>
@@ -149,11 +153,33 @@ function Call({ id }: { id: string }) {
   );
 }
 
-function Captions({ id, session }: { id: string; session: LiveSessionDetail }) {
+const SIDES: Side[] = ["inmate", "outside"];
+type Interim = [string, { text: string; startMs: number; language: string | null; provisional: Provisional[] }];
+/** One side's own panel, or the whole conversation when it has no title. */
+function SideWords({ title, state, lines, gaps, flags, start, interim }: {
+  title: string | null; state: Pick<MonitoringView, "label" | "detail" | "tone"> | null; lines: Line[]; gaps: Gap[]; flags?: Map<string, Flag>; start: string | null; interim: Interim[];
+}) {
+  const { box, follow, onScroll, jump } = useFollow(`${lines.length}:${interim.map(([, p]) => p.text.length).join()}`);
+  return (
+    <section aria-label={title ?? "Conversation"} className="relative min-w-0">
+      {title && <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/50 px-4 py-2"><h3 className="font-semibold">{title}</h3>{state && <ToneTag view={state} />}{state && (state.tone === "bad" || state.tone === "wait") && <p className="w-full text-sm text-muted-foreground">{state.detail}</p>}</div>}
+      <div ref={box} onScroll={onScroll} tabIndex={0} role="region" aria-label={title ? `Words of: ${title}` : "All words"} className="h-[28rem] overflow-y-auto py-2">
+        {!lines.length && !gaps.length && !interim.length && <p className="px-4 py-6 text-sm text-muted-foreground">No words from this side.</p>}
+        <Lines lines={lines} gaps={gaps} flags={flags} approximate start={start} narrow={Boolean(title)} />
+        {interim.map(([side, p]) => <p key={side} className={`grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 px-4 py-2 text-muted-foreground italic ${title ? "" : "sm:grid-cols-[4.5rem_8rem_minmax(0,1fr)]"}`}><span className="text-xs font-semibold not-italic">Interim</span>{!title && <span className="text-sm font-semibold not-italic">{sideLabel(side)}</span>}<span lang={p.language ?? undefined} className="max-sm:col-start-2">{p.text}…{p.language && <span className="block text-xs not-italic">{languageLabel(p.language)}</span>}
+          {p.provisional.map((n) => <span key={`${n.kind}:${n.words}`} data-provisional={n.kind} className="mt-1 block rounded-md bg-gold-soft px-2 py-0.5 text-sm text-gold-ink not-italic">Provisional: {noticedLabel(n.kind)}, “{n.words}”. Waiting for the final words.</span>)}</span></p>)}
+      </div>
+      {!follow && <Button size="sm" className="absolute right-5 bottom-3 shadow" onClick={jump}>Jump to latest</Button>}
+    </section>
+  );
+}
+
+function Captions({ id, session, pipeline }: { id: string; session: LiveSessionDetail; pipeline: Pipeline | null }) {
   const saved = useLoad(`live-text:${id}`, (signal) => live.transcript(id, signal));
   const [fresh, setFresh] = useState<Line[]>([]);
+  const [mixed, setMixed] = useState(false);
   const [gaps, setGaps] = useState<Gap[]>([]);
-  const [partial, setPartial] = useState<Record<string, { text: string; startMs: number }>>({});
+  const [partial, setPartial] = useState<Record<string, Interim[1]>>({});
   const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const findings = useFindings(id);
   const speech = transcriptionView(session);
@@ -166,14 +192,14 @@ function Captions({ id, session }: { id: string; session: LiveSessionDetail }) {
     const clear = () => setPartial((p) => { const next = { ...p }; delete next[side]; return next; });
     if (e.type === "transcript.partial" && e.text) {
       const text = e.text;
-      setPartial((p) => ({ ...p, [side]: { text, startMs: e.startMs ?? 0 } }));
+      setPartial((p) => ({ ...p, [side]: { text, startMs: e.startMs ?? 0, language: e.language ?? null, provisional: e.provisional ?? [] } }));
       clearTimeout(timers.current[side]);
       timers.current[side] = setTimeout(clear, 10_000); // no longer current
     }
     if (e.type === "transcript.final") {
       clear();
       if (e.text === undefined || e.segmentId === undefined) saved.reload();
-      else setFresh((l) => addLine(l, { id: String(e.segmentId), index: Number.MAX_SAFE_INTEGER, startMs: e.startMs ?? 0, endMs: e.endMs ?? 0, channel: e.channel ?? null, language: e.language ?? null, text: e.text! }));
+      else setFresh((l) => addLine(l, { id: String(e.segmentId), index: Number.MAX_SAFE_INTEGER, startMs: e.startMs ?? 0, endMs: e.endMs ?? 0, channel: e.channel ?? null, language: e.language ?? null, text: e.text!, timing: e.timing }));
     }
     if (e.type === "transcript.gap") setGaps((g) => [...g, { startMs: e.startMs ?? 0, endMs: e.endMs ?? null, channel: e.channel, reason: e.reason }]);
     if (e.type.startsWith("alert.")) raised.reload();
@@ -182,22 +208,26 @@ function Captions({ id, session }: { id: string; session: LiveSessionDetail }) {
   const known = new Set((saved.data?.gaps ?? []).map((g) => `${g.channel}:${g.startMs}`));
   const allGaps = [...(saved.data?.gaps ?? []), ...gaps.filter((g) => !known.has(`${g.channel}:${g.startMs}`))];
   const interim = over(session) ? [] : Object.entries(partial);
-  const { box, follow, onScroll, jump } = useFollow(`${lines.length}:${interim.map(([, p]) => p.text.length).join()}`);
+  const unknown = [...lines, ...interim.map(([channel]) => ({ channel }))].some((l) => !SIDES.includes(l.channel as Side));
+  const silenceTitle = pipeline?.sides.some((s) => s.stage === "provider_unavailable") ? "Nothing is being transcribed" : "No words yet";
   const empty = !lines.length && !allGaps.length && !interim.length;
   return (
     <>
       {raised.error && !raised.data && <ErrorNote error={raised.error} retry={raised.reload} />}
       {raised.data && raised.data.alerts.length > 0 && <CallAlerts list={raised.data.alerts} findings={findings.data?.findings} error={raised.error ?? findings.error} onChanged={raised.reload} />}
       <Panel title={over(session) ? "Transcript" : "Live transcript"} note={<MachineNote estimated />} flush
-        actions={<span className="flex flex-wrap items-center gap-2"><StandInTag model={session.transcribedBy.find((t) => t.model)?.model} /><ToneTag view={{ label: `${speech.by ? `${speech.by}: ` : ""}${speech.state}`, tone: speech.tone }} /></span>}>
+        actions={<span className="flex flex-wrap items-center gap-2"><StandInTag model={session.transcribedBy.find((t) => t.model)?.model} /><Button size="sm" variant="outline" aria-pressed={mixed} onClick={() => setMixed(!mixed)}>{mixed ? "Show side by side" : "Show as one conversation"}</Button><ToneTag view={{ label: `${speech.by ? `${speech.by}: ` : ""}${speech.state}`, tone: speech.tone }} /></span>}>
         {saved.error && <div className="p-4"><ErrorNote error={saved.error} retry={saved.reload} /></div>}
-        {saved.loading ? <Loading /> : empty ? <Empty title={over(session) ? "No words were transcribed" : "Nothing said yet"}>{over(session) ? "There is nothing to read for this call." : "Words appear a few seconds after they are spoken, once capture is confirmed."}</Empty> : (
-          <div className="relative">
-            <div ref={box} onScroll={onScroll} tabIndex={0} role="log" aria-label="Transcript lines" aria-live="off" className="h-[28rem] overflow-y-auto py-2">
-              <Lines lines={lines} gaps={allGaps} flags={findings.data?.flags} approximate />
-              {interim.map(([side, p]) => <p key={side} className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 px-4 py-2 text-muted-foreground italic sm:grid-cols-[4.5rem_8rem_minmax(0,1fr)]"><span className="text-xs font-semibold not-italic">Interim</span><span className="text-sm font-semibold not-italic">{sideLabel(side)}</span><span className="max-sm:col-start-2">{p.text}…</span></p>)}
-            </div>
-            {!follow && <Button size="sm" className="absolute right-5 bottom-3 shadow" onClick={jump}>Jump to latest</Button>}
+        {saved.loading ? <Loading /> : empty ? <Empty title={over(session) ? "No words were transcribed" : silenceTitle}>{over(session) ? "There is nothing to read for this call." : silenceView(pipeline)}</Empty> : (
+          <div role="log" aria-label="Transcript lines" aria-live="off" className={mixed ? "" : "grid divide-y lg:grid-cols-2 lg:divide-x lg:divide-y-0"}>
+            {(mixed ? [null] : unknown ? [...SIDES, ""] : SIDES).map((side) => {
+              const mine = (channel: string | null | undefined) => side === null || (side === "" ? !SIDES.includes(channel as Side) : channel === side);
+              const state = pipeline?.sides.find((x) => x.side === side);
+              return (
+                <SideWords key={side ?? "all"} title={side === null ? null : sideLabel(side)} state={state && !over(session) ? stageView(state) : null}
+                  lines={lines.filter((l) => mine(l.channel))} gaps={allGaps.filter((g) => mine(g.channel) || (!g.channel && side !== ""))} flags={findings.data?.flags} start={session.captureStartedAt} interim={interim.filter(([c]) => mine(c))} />
+              );
+            })}
           </div>
         )}
       </Panel>

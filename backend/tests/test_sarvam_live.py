@@ -9,8 +9,10 @@ import asyncio
 import json
 import logging
 import struct
+import wave
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -61,7 +63,10 @@ class FakeRealtime:
             return
         number = len(self.pieces)
         self.pieces.append([])
-        await ws.send(json.dumps({"event": "session.begin", "request_id": f"sv-{number}"}))
+        begin: dict[str, Any] = {"event": "session.begin", "request_id": f"sv-{number}"}
+        if self.mode == "8k":
+            begin["config"] = {"sample_rate": 8000, "encoding": "linear16"}
+        await ws.send(json.dumps(begin))
         position, index, sound = 0, 0, []  # type: ignore[var-annotated]
 
         async def answer() -> None:
@@ -104,6 +109,7 @@ class FakeRealtime:
                 sound.append(position)
                 if len(sound) == 3:
                     await ws.send(json.dumps({"event": "transcript.partial", "text": "partial",
+                                              "language": "kn-IN",
                                               "speech_start_s": sound[0] / 1000}))
             position += len(raw) // 32
             if sound and position - sound[-1] - 100 >= 500:
@@ -168,6 +174,7 @@ def test_two_sides_with_the_times_sarvam_gave(
     # One stream of audio, each piece sent once: not repeated uploads.
     assert sum(map(len, fake.pieces)) == sum(map(len, TALK.values())) // (PIECE * 2)
     asked = {k: v[0] for k, v in fake.queries[0].items()}
+    assert (asked["stream_type"], asked["model"]) == ("fast", "saaras:v4")
     assert (asked["model"], asked["mode"], asked["language_code"], asked["return_timestamps"]) \
         == ("saaras:v4", "verbatim", "auto", "true")
     assert KEY not in caplog.text
@@ -245,6 +252,47 @@ def test_an_answer_that_is_not_understood_ends_the_session(
     sink, _ = through(worker, fake, speaking(live_cfg), sid, {"inmate": TALK["inmate"]})
     assert lines(db) == [] and sink.gaps  # said to be missing, never silently
     assert streams(db)[0][2] == "transient:JSONDecodeError"
+
+
+def test_a_session_for_another_sound_format_is_refused(
+        api: TestClient, db: Database, rooms: FakeRooms, live_cfg: Settings,  # noqa: F811
+        worker: Worker) -> None:  # noqa: F811
+    fake = FakeRealtime()
+    fake.mode = "8k"  # 16 kHz sound read as 8 kHz would give wrong words
+    sid = capturing(api, db, rooms, worker)
+    sink, _ = through(worker, fake, speaking(live_cfg), sid, {"inmate": TALK["inmate"]})
+    assert lines(db) == [] and sink.gaps and not any(fake.pieces)
+
+
+def test_a_chunk_knows_its_end_from_its_length() -> None:
+    chunk = AudioChunk(400, tone(440, 250))
+    assert chunk.end_ms == 650
+    assert [(p.start_ms, p.end_ms) for p in chunk.pieces()] == [(400, 500), (500, 600), (600, 650)]
+
+
+def test_the_check_tool_sends_every_sound_once_and_in_order(
+        tmp_path: Path, live_cfg: Settings, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+        capsys: pytest.CaptureFixture[str]) -> None:
+    """The tool's own code against the local stand-in. The real service: run the tool."""
+    from tools import sarvam_check
+    said = tone(440, 1000) + silence(700)
+    with wave.open(str(tmp_path / "en.wav"), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(said)
+    fake = FakeRealtime()
+
+    async def go() -> bool:
+        async with fake.serving():
+            monkeypatch.setattr(sarvam_check, "SarvamLiveTranscriber",
+                                lambda cfg, records: SarvamLiveTranscriber(cfg, records, fake.url))
+            return await sarvam_check.speech(speaking(live_cfg), tmp_path / "en.wav")
+
+    assert asyncio.run(go())
+    assert b"".join(fake.pieces[0]) == said + bytes(64000)  # the quiet the tool adds
+    out = capsys.readouterr().out
+    assert "sound sent: 3.7 s of 3.7 s" in out and "tone 440" in out and KEY not in out
 
 
 class Second:

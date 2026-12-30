@@ -324,6 +324,7 @@ class LivePartial(Base):
     prison_id: Mapped[str]
     start_ms: Mapped[int]
     text: Mapped[str]
+    language: Mapped[str | None]
     updated_at: Mapped[datetime] = mapped_column(server_default=sql_text("clock_timestamp()"))
 
 
@@ -659,3 +660,64 @@ class IncidentHistory(Base):
     note: Mapped[str | None]
     detail: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class CodeWord(Base):
+    """A phrase that this prison's officers know to be used as code: see code_words.py."""
+
+    __tablename__ = "code_words"
+    __table_args__ = (
+        UniqueConstraint("id", "prison_id", name="code_words_id_prison_key"),
+        UniqueConstraint("prison_id", "phrase_key", name="code_words_phrase_key"),
+        _officer_fk("code_words", "created_by"), _officer_fk("code_words", "updated_by"))
+    id: Mapped[uuid.UUID] = uuid_pk()
+    prison_id: Mapped[str]
+    phrase: Mapped[str]
+    phrase_key: Mapped[str]  # as `norm` writes it: one entry for each phrase
+    aliases: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'"))
+    language: Mapped[str]
+    meaning: Mapped[str]
+    severity: Mapped[str] = mapped_column(server_default=text("'medium'"))
+    active: Mapped[bool] = mapped_column(server_default=text("true"))
+    created_by: Mapped[uuid.UUID]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_by: Mapped[uuid.UUID]
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class CodeWordHistory(Base):
+    __tablename__ = "code_word_history"
+    __table_args__ = (
+        ForeignKeyConstraint(["code_word_id", "prison_id"],
+                             ["code_words.id", "code_words.prison_id"],
+                             name="code_word_history_word_fkey"),
+        ForeignKeyConstraint(["officer_id", "prison_id"], ["officers.id", "officers.prison_id"],
+                             name="code_word_history_officer_fkey"),
+        Index("code_word_history_word_idx", "code_word_id", "id"))
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    code_word_id: Mapped[uuid.UUID]
+    prison_id: Mapped[str]
+    officer_id: Mapped[uuid.UUID]
+    action: Mapped[str]
+    detail: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class LiveSideStatus(Base):
+    """What the live worker receives from one side. Counters and times, no sound or words."""
+
+    __tablename__ = "live_side_status"
+    __table_args__ = (PrimaryKeyConstraint("call_id", "side"), _session_fk("live_side_status"))
+    call_id: Mapped[uuid.UUID]
+    side: Mapped[str]
+    prison_id: Mapped[str]
+    frames: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+    audio_ms: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+    discarded_frames: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+    untranscribed_ms: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+    waiting_ms: Mapped[int] = mapped_column(server_default=text("0"))
+    last_audio_at: Mapped[datetime | None]
+    last_sound_at: Mapped[datetime | None]
+    provider_state: Mapped[str]
+    provider_reason: Mapped[str | None]
+    updated_at: Mapped[datetime] = mapped_column(server_default=sql_text("clock_timestamp()"))

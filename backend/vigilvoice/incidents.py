@@ -19,13 +19,13 @@ from . import audit
 from .alerts import EVENTS, assignee, missing, not_yours, notify, now
 from .auth import Officer
 from .db import Sessions, transaction
-from .detection import CATEGORIES, SEVERITIES
+from .detection import FOUND_CATEGORIES, SEVERITIES
 from .errors import ApiError
 from .models import Alert, AlertHistory, DetectionEvidence, Incident, IncidentAlert, IncidentHistory
 from .records import lock
 
 INCIDENT_STATUSES = ("open", "in_progress", "resolved", "closed")
-INCIDENT_CATEGORIES = (*CATEGORIES, "help_request", "other")
+INCIDENT_CATEGORIES = (*FOUND_CATEGORIES, "help_request", "other")
 MOVES = {"open": ("in_progress", "resolved", "closed"),
          "in_progress": ("resolved", "closed"),
          "resolved": ("in_progress", "closed"), "closed": ()}

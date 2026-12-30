@@ -8,7 +8,7 @@ import { alerts, dashboard, live, recordings } from "@/lib/api/endpoints";
 import { ApiError } from "@/lib/api/client";
 import type { Gap, Line } from "@/lib/api/types";
 import { useFindings, type Flag } from "@/lib/calls";
-import { categoryLabel, failureText, languageLabel, plural, position, sideLabel, waitingText, when, words } from "@/lib/format";
+import { categoryLabel, failureText, languageLabel, plural, position, sideLabel, timeOfDay, waitingText, when, words } from "@/lib/format";
 import { useLiveEvent } from "@/lib/live";
 import { useLoad } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
@@ -41,8 +41,9 @@ export function LineTime({ ms, approximate, onTime }: { ms: number; approximate?
 }
 
 type Row = { at: number; line: Line } | { at: number; gap: Gap };
-export function Lines({ lines, gaps = [], flags, find = "", onTime, approximate }: {
+export function Lines({ lines, gaps = [], flags, find = "", onTime, approximate, start, narrow }: {
   lines: Line[]; gaps?: Gap[]; flags?: Map<string, Flag> | null; find?: string; onTime?: (ms: number) => void; approximate?: boolean;
+  /** When capture began: lines then also show the time of day. */ start?: string | null; /** One side only, in half the width. */ narrow?: boolean;
 }) {
   const rows = useMemo<Row[]>(() => [
     ...lines.map((line) => ({ at: line.startMs, line })), ...gaps.map((gap) => ({ at: gap.startMs, gap })),
@@ -60,12 +61,14 @@ export function Lines({ lines, gaps = [], flags, find = "", onTime, approximate 
         const { line } = row;
         const flag = flags?.get(line.id);
         return (
-          <li key={line.id} className={cn("grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 px-4 py-2 sm:grid-cols-[4.5rem_8rem_minmax(0,1fr)]", flag && "bg-gold-soft shadow-[inset_4px_0_0_var(--gold)]")}>
-            <LineTime ms={line.startMs} approximate={approximate} onTime={onTime} />
-            <span className={cn("text-sm font-semibold", line.channel === "outside" ? "text-gold-ink" : line.channel === "inmate" ? "text-primary" : "text-muted-foreground")}>{line.speaker ?? sideLabel(line.channel)}</span>
+          <li key={line.id} className={cn("grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 px-4 py-2", !narrow && "sm:grid-cols-[4.5rem_8rem_minmax(0,1fr)]", flag && "bg-gold-soft shadow-[inset_4px_0_0_var(--gold)]")}>
+            {start ? <span className="text-sm text-muted-foreground tabular-nums" title={`${position(line.startMs)} into the call`}>{line.timing === "provider" ? "" : "≈ "}{timeOfDay(new Date(Date.parse(start) + line.startMs).toISOString())}</span>
+              : <LineTime ms={line.startMs} approximate={approximate} onTime={onTime} />}
+            {!narrow && <span className={cn("text-sm font-semibold", line.channel === "outside" ? "text-gold-ink" : line.channel === "inmate" ? "text-primary" : "text-muted-foreground")}>{line.speaker ?? sideLabel(line.channel)}</span>}
             <div className="max-sm:col-start-2">
               <p lang={line.language ?? undefined} className="break-words"><Marked text={line.text} find={find} /></p>
-              {flag && <p className="mt-1 flex flex-wrap items-center gap-2 text-sm"><FlagIcon className="size-3.5" aria-hidden /><SeverityTag severity={flag.severity} />{categoryLabel(flag.category)} {flag.standIn ? "(test stand-in)" : "(AI finding)"}</p>}
+              {start && <p className="text-xs text-muted-foreground">{narrow && `${sideLabel(line.channel)}. `}Final, {line.language ? languageLabel(line.language) : "language not identified"}</p>}
+              {flag && <p className="mt-1 flex flex-wrap items-center gap-2 text-sm"><FlagIcon className="size-3.5" aria-hidden /><SeverityTag severity={flag.severity} />{categoryLabel(flag.category)} {flag.listed ? "(exact match)" : flag.standIn ? "(test stand-in)" : "(AI finding)"}</p>}
             </div>
           </li>
         );

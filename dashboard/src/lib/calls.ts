@@ -22,7 +22,7 @@ export function useUploads() {
   return { uploads, add };
 }
 
-export interface Flag { category: string; severity: Severity; standIn: boolean }
+export interface Flag { category: string; severity: Severity; standIn: boolean; listed?: boolean }
 /** The findings of one call by id, and which saved lines they quote, by segment id. */
 export function useFindings(callId: string | null) {
   const found = useLoad(callId && `flags:${callId}`, async (signal) => {
@@ -30,7 +30,7 @@ export function useFindings(callId: string | null) {
     const full = await Promise.all(rows.map((d) => detections.get(d.detectionId, signal)));
     const flags = new Map<string, Flag>();
     const findings = new Map<string, Finding & { evidence: Quote[] }>(full.map((d) => [d.detectionId, d]));
-    for (const d of full) for (const q of d.evidence) flags.set(q.segmentId, { category: d.category, severity: d.severity, standIn: isStandIn(d.model.name) });
+    for (const d of full) for (const q of d.evidence) flags.set(q.segmentId, { category: d.category, severity: d.severity, standIn: isStandIn(d.model.name), listed: d.foundBy === "dictionary" });
     return { flags, findings };
   });
   useLiveEvent((e) => { if (e.callId === callId && e.type.startsWith("alert.")) found.reload(); });

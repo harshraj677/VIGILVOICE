@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { Ask } from "@/components/ask";
 import { Busy, Empty, ErrorNote, Facts, Loading, PageHeader, Panel, Unavailable } from "@/components/bits";
+import { CodeWords } from "@/components/code-words";
 import { ServiceHealth } from "@/components/health";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,6 +30,7 @@ export default function Administration() {
         {admin && <Accounts />}
         {admin && <People />}
         {(admin || me.role === "supervisor") && <Settings />}
+        {reviews(me.role) && <CodeWords />}
         {!admin && <Reviewers />}
         <div className="grid items-start gap-4 lg:grid-cols-2">
           <Panel title="Your sign-in">

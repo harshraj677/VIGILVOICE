@@ -17,15 +17,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import audit
 from .alerts import CLOSED, EVENTS, follow_finding, raise_alert
+from .code_words import CATEGORY, MODEL, PROVIDER, VERSION, Entry, Match, entry_of, explanation
 from .config import Settings
 from .db import Sessions, transaction
 from .detection import SEVERITIES, Analysis, Checked, Classifier, Gap, Line, Reply, Window
-from .models import (Alert, Call, Detection, DetectionEvidence, DetectionJob, LiveEvent, Transcript,
+from .models import (Alert, Call, CodeWord, Detection, DetectionEvidence, DetectionJob, LiveEvent, Transcript,
                      TranscriptSegment)
 from .records import lock
 
 ACTOR = "system:detection-worker"
 LOCK = 8  # with the call ID: one writer of a call's findings at a time
+ALWAYS = ("distress",)  # raises an alert however mild
 OVERLAP = 40  # lines shared by neighbouring windows of a long call
 FINISHED = ("done", "failed", "needs_review")
 
@@ -179,6 +181,88 @@ class WorkerDetections:
                       tuple(Gap(c, a, b) for c, a, b in sorted(gaps, key=lambda g: g[1])),
                       complete=run.status != "partial")
 
+    async def code_words(self, prison_id: str) -> list[Entry]:
+        """The list of this prison only, as it is now."""
+        async with transaction(self.sessions) as s:
+            return [entry_of(r) for r in await s.scalars(select(CodeWord).where(
+                CodeWord.prison_id == prison_id, CodeWord.active).order_by(CodeWord.id))]
+
+    async def unmatched(self, after: int) -> list[Job]:
+        """Jobs whose lines were not yet compared with the list, whoever will analyse them."""
+        async with transaction(self.sessions) as s:
+            rows = await s.scalars(select(DetectionJob).where(
+                DetectionJob.id > after, DetectionJob.status.in_(("queued", "running")))
+                .order_by(DetectionJob.id).limit(50))
+            return [Job(r.id, r.call_id, r.prison_id, r.transcript_id, r.kind, r.first_index,
+                        r.last_index, r.attempts, r.invalid_outputs, r.error_code) for r in rows]
+
+    async def matched(self, job: Job, window: Window, matches: list[Match]) -> int:
+        """Store words of the list that were said, each line once. Returns how many new
+        findings. Safe to repeat, and for windows that share lines."""
+        lines = {x.segment_id: x for x in window.lines}
+        by_word: dict[str, list[Match]] = {}
+        for m in matches:
+            by_word.setdefault(m.entry.id, []).append(m)
+        merge, new = int(self.cfg.detection_merge_s * 1000), 0
+        async with transaction(self.sessions) as s:
+            await lock(s, LOCK, str(job.call_id))
+            word = Detection.details["codeWordId"].astext
+            for word_id, said in by_word.items():
+                known = set(await s.scalars(select(DetectionEvidence.segment_id).join(
+                    Detection, Detection.id == DetectionEvidence.detection_id).where(
+                    Detection.call_id == job.call_id, word == word_id)))
+                for m in (m for m in said if m.segment_id not in known):
+                    line, entry = lines[m.segment_id], m.entry
+                    await lock(s, EVENTS, job.prison_id)
+                    found = await s.scalar(select(Detection).where(
+                        Detection.call_id == job.call_id, word == word_id,
+                        Detection.status == "pending_review",
+                        ~select(Alert.id).where(Alert.detection_id == Detection.id,
+                                                Alert.status.in_(CLOSED)).exists(),
+                        Detection.start_ms <= line.end_ms + merge,
+                        Detection.end_ms >= line.start_ms - merge).limit(1).with_for_update())
+                    fresh = found is None
+                    if found is None:
+                        found = Detection(
+                            call_id=job.call_id, prison_id=job.prison_id,
+                            transcript_id=job.transcript_id, job_id=job.id, last_job_id=job.id,
+                            category=CATEGORY, severity=entry.severity, specificity="none",
+                            immediacy="none", certainty="high", explanation=explanation(entry),
+                            innocent_reading="The words may have been meant in their usual sense.",
+                            start_ms=line.start_ms, end_ms=line.end_ms, channels=[line.channel],
+                            languages=[line.lang] if line.lang else [], incomplete=False,
+                            provider=PROVIDER, model_name=MODEL, prompt_version=VERSION,
+                            details={"source": "dictionary", "codeWordId": word_id,
+                                     "phrase": entry.phrase, "meaning": entry.meaning})
+                        s.add(found)
+                    else:
+                        found.start_ms = min(found.start_ms, line.start_ms)
+                        found.end_ms = max(found.end_ms, line.end_ms)
+                        found.channels = sorted({*found.channels, line.channel})
+                        found.languages = sorted({*found.languages,
+                                                  *([line.lang] if line.lang else [])})
+                        found.times_seen += 1
+                        found.updated_at = await _now(s)
+                    await s.flush()
+                    s.add(DetectionEvidence(
+                        detection_id=found.id, prison_id=job.prison_id, segment_id=line.segment_id,
+                        job_id=job.id, quote=m.quote, channel=line.channel, start_ms=line.start_ms,
+                        end_ms=line.end_ms, lang=line.lang, timing=line.timing))
+                    await s.flush()
+                    if not fresh:
+                        await follow_finding(s, found, ACTOR)
+                        continue
+                    await audit.append(s, ACTOR, "detection_created", f"call:{job.call_id}",
+                                       {"detectionId": str(found.id), "category": CATEGORY,
+                                        "severity": entry.severity, "codeWordId": word_id})
+                    await raise_alert(s, found, ACTOR)
+                    new += 1
+        return new
+
+    def _alerts(self, category: str, severity: str) -> bool:
+        return category in ALWAYS or SEVERITIES.index(severity) >= SEVERITIES.index(
+            self.cfg.alert_min_severity)
+
     async def _settle(self, s: AsyncSession, job: DetectionJob, status: str,
                       code: str | None, **values: Any) -> None:
         now = await _now(s)  # before any change: a query here would flush half of it
@@ -290,7 +374,8 @@ class WorkerDetections:
                                {"detectionId": str(found.id), "category": f.category,
                                 "severity": f.severity, "jobId": job.id,
                                 "model": job.model_name, "promptVersion": job.prompt_version})
-            await raise_alert(s, found, ACTOR)  # Module 4: asks a person to look
+            if self._alerts(f.category, f.severity):
+                await raise_alert(s, found, ACTOR)  # Module 4: asks a person to look
             return 1
         added = await self._evidence(s, job, same, f)
         raised = SEVERITIES.index(f.severity) > SEVERITIES.index(same.severity)
@@ -320,6 +405,8 @@ class WorkerDetections:
                                 "severityBefore": before if raised else "",
                                 "promptVersion": same.prompt_version if explained else ""})
         await follow_finding(s, same, ACTOR)
+        if raised and self._alerts(same.category, same.severity):
+            await raise_alert(s, same, ACTOR)  # if it was too mild for one until now
         return 0
 
     async def _evidence(self, s: AsyncSession, job: DetectionJob, found: Detection,

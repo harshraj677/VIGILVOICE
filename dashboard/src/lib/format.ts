@@ -66,13 +66,13 @@ const LABELS: Record<string, string> = {
   threat: "Possible threat", abuse: "Possible abuse", coercion: "Possible coercion",
   planned_violence: "Possible planned violence", escape: "Possible escape planning",
   prohibited_activity: "Possible prohibited activity", distress: "Possible distress, check on wellbeing",
-  help_request: "Help requested", other: "Other",
+  help_request: "Help requested", code_word: "Listed code word said", other: "Other",
 };
 export const categoryLabel = (c: string) => LABELS[c] ?? words(c);
 /** For charts and filters, where "possible" would repeat on every line. */
 export const categoryShort = (c: string) =>
   ({ threat: "Threat", abuse: "Abuse", coercion: "Coercion", planned_violence: "Planned violence", escape: "Escape planning",
-    prohibited_activity: "Prohibited activity", distress: "Distress", help_request: "Help request", other: "Other" })[c] ?? words(c);
+    prohibited_activity: "Prohibited activity", distress: "Distress", help_request: "Help request", code_word: "Code word", other: "Other" })[c] ?? words(c);
 export const severityLabel = (s: Severity) => words(s);
 export const statusLabel = (s: string) =>
   ({ open: "Pending review", resolved: "Reviewed", dismissed: "Reviewed, false alarm" })[s] ?? words(s);
@@ -89,6 +89,7 @@ const INDICATORS: Record<string, string> = {
 export const indicatorLabel = (kind: string) => INDICATORS[kind] ?? words(kind);
 /** What the officer reads under "How it could be innocent". A reading is shown as supported only if the transcript was quoted for it. */
 export function innocentView(f: Pick<Finding, "innocentReading" | "innocentReadingSupported" | "foundBy">): string {
+  if (f.foundBy === "dictionary") return f.innocentReading ?? "The words may have been meant in their usual sense.";
   if (f.innocentReading) return f.innocentReadingSupported ? f.innocentReading : `${f.innocentReading} (The AI quoted nothing from the call for this.)`;
   if (f.foundBy === "rules") return "Not assessed. Word patterns raised this, and the AI model did not. Read the lines around it.";
   return "The AI found no words in the transcript that support a harmless reading. Listen to the call and judge for yourself.";
@@ -154,7 +155,7 @@ export function transcriptionView(s: Pick<LiveSession, "monitored" | "transcript
       : s.transcription === "ok" ? ["Working", "good"] as const
         : s.transcription === "degraded" ? ["Interrupted, trying again", "wait"] as const
           : s.transcription === "down" ? ["Not working: words are missing", "bad"] as const
-            : by ? ["Connecting", "wait"] as const : ["Not started", "quiet"] as const;
+            : s.transcribedBy.length ? ["Connecting", "wait"] as const : ["Not started", "quiet"] as const;
   return { by, state, standIn, tone };
 }
 

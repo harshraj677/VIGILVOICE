@@ -109,10 +109,11 @@ function CallAlert({ a, f, onChanged }: { a: Alert; f: (Finding & { evidence: Qu
   const take = () => void act.run(async () => { try { await alerts.acknowledge(a.alertId); } finally { onChanged(); } });
   return (
     <li data-alert={a.category} className="px-4 py-3">
-      <div className="flex flex-wrap items-center gap-2"><SeverityTag severity={a.severity} /><StatusTag status={a.status} />{a.source === "ai" && !a.closure && !isStandIn(f?.model.name) && <SourceTag kind="machine" />}<StandInTag model={f?.model.name} /><span className="ml-auto text-sm text-muted-foreground tabular-nums">at {position(a.startMs)}</span></div>
+      <div className="flex flex-wrap items-center gap-2"><SeverityTag severity={a.severity} /><StatusTag status={a.status} />{f?.foundBy === "dictionary" ? <SourceTag kind="dictionary" /> : a.source === "ai" && !a.closure && !isStandIn(f?.model.name) && <SourceTag kind="machine" />}<StandInTag model={f?.model.name} /><span className="ml-auto text-sm text-muted-foreground tabular-nums">at {position(a.startMs)}</span></div>
       <h3 className="mt-1.5 font-semibold">{categoryLabel(a.category)}</h3>
       {f && <>
         <p className="text-sm text-muted-foreground">{f.explanation}</p>
+        {f.foundBy !== "dictionary" && <p className="mt-1 text-sm">AI certainty of the words: {f.certainty}</p>}
         {f.indicators && f.indicators.length > 0 && <ul aria-label="What was found together" className="mt-2 flex flex-wrap gap-1.5">{f.indicators.map((k) => <li key={k} className="rounded-md bg-muted px-2 py-0.5 text-sm">{indicatorLabel(k)}</li>)}</ul>}
         <ul aria-label="Words it rests on" className="mt-2 space-y-1">{f.evidence.map((q, i) => (
           <li key={i} className="border-l-4 border-gold bg-gold-soft px-3 py-1 text-sm"><span className="font-semibold">{sideLabel(q.channel)}, {position(q.startMs)}: </span><q lang={q.language ?? undefined}>{q.quote}</q></li>))}</ul>

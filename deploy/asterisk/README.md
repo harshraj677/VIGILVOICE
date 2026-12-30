@@ -233,6 +233,9 @@ it sends the sound to that provider**, as in any monitored call: use acted speec
    .\.venv\Scripts\python -m vigilvoice.sip_bridge --officer TEST-001 --session SESSION_ID
    ```
 
+   If the API runs without `DEV_AUTH`, add `--password-file FILE` with that officer's password, or the bridge stops
+   with `401`. For an API on another port, add `--api http://127.0.0.1:PORT`.
+
 3. Dial `700` on `1001` and on `1002`. The bridge prints `joined` with the call, the side and the SIP Call-ID.
    With one phone, let the other side be a tone:
    `python -m vigilvoice.dev_publish --officer TEST-001 --session SESSION_ID --side outside --seconds 60`.

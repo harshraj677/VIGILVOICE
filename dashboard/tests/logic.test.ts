@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { toError, withQuery } from "@/lib/api/client";
 import type { Alert, LiveEvent, Line, LiveSession, Monitoring } from "@/lib/api/types";
+import { CONTRACT, versionProblem } from "@/lib/version";
+import { partsView, providerReason, silenceView, stageView } from "@/lib/pipeline";
 import { callLength, callView, eventLabel, failureText, indicatorLabel, isStandIn, innocentView, istDay, monitoringView, position, statusLabel, transcriptionView, waitingText } from "@/lib/format";
 import { EventGate, addLine, heardAfter, noticesAfter, retryDelay, sounds, type Heard, type Notice } from "@/lib/live-core";
 import { alertRules, incidentRules, mayOpen } from "@/lib/rules";
@@ -189,5 +191,44 @@ describe("the harmless reading of a finding", () => {
   it("names every indicator, and new ones too", () => {
     expect(indicatorLabel("weapon")).toBe("Weapon");
     expect(indicatorLabel("some_new_kind")).toBe("Some new kind");
+  });
+});
+
+describe("what each part of a call is doing", () => {
+  const side = (stage: string, reason: string | null = null, lastSoundAt: string | null = "2026-12-30T06:00:00Z") =>
+    ({ side: "inmate" as const, stage, reason, lastSoundAt, onBridge: true, lastBridgeAudioAt: null, framesReceived: 1, audioMs: 20, framesDiscarded: 0, untranscribedMs: 0, waitingMs: 0, lastAudioAt: null, lastWordsAt: null });
+  const part = (state: string, more = {}) => ({ bridge: { state: "unknown", exchange: null }, room: "connected", sides: [side("transcribing")], detection: { state, waiting: 0, failed: 0, lastFinishedAt: null, reason: null, ...more } });
+  it("says why words are missing", () => {
+    expect(stageView(side("provider_unavailable", "no_key"))).toMatchObject({ label: "Provider unavailable", tone: "bad", detail: expect.stringContaining("No AI provider key") });
+    expect(silenceView({ sides: [side("receiving_audio"), side("provider_unavailable", "auth:401")] })).toContain("refused the key");
+    expect(silenceView({ sides: [side("waiting_for_authorisation")] })).toContain("monitoring notice");
+    expect(providerReason("something_new:500")).toBe("Something new.");
+  });
+  it("does not call audio without words transcribed", () => {
+    expect(stageView(side("receiving_audio")).label).toBe("Receiving audio");
+    expect(stageView(side("receiving_audio", null, null)).detail).toContain("only silence");
+    expect(stageView(side("unheard_of"))).toMatchObject({ label: "Not known", tone: "wait" });
+  });
+  it("never shows a part as working unless it reported so", () => {
+    const states = (state: string, more = {}) => Object.fromEntries(partsView(part(state, more)));
+    expect(states("running")["AI detection"]!.tone).toBe("good");
+    expect(states("running", { failed: 2 })["AI detection"]!.tone).toBe("bad");
+    for (const s of ["offline", "switched_off", "no_key", "unknown"]) expect(states(s)["AI detection"]!.tone).not.toBe("good");
+    expect(states("running")["SIP bridge"]!.label).toBe("Not known");
+  });
+  it("tells an exact match from an AI finding", () => {
+    expect(innocentView({ innocentReading: null, foundBy: "dictionary" })).toContain("usual sense");
+  });
+});
+
+describe("whether the service fits this screen", () => {
+  const v = (more = {}) => ({ contract: CONTRACT, build: "a", startedAt: "", services: {}, outdated: [], ...more });
+  it("names what must be restarted, and says nothing when all fit", () => {
+    expect(versionProblem(v())).toBeNull();
+    expect(versionProblem(null, 404)).toContain("Restart the API");
+    expect(versionProblem(v({ contract: CONTRACT - 1 }))).toContain("older than this screen");
+    expect(versionProblem(v({ contract: CONTRACT + 1 }))).toContain("Reload the page");
+    expect(versionProblem(v({ outdated: ["live", "bridge"] }))).toContain("live worker, SIP bridge");
+    expect(versionProblem(null, 0)).toBeNull();
   });
 });

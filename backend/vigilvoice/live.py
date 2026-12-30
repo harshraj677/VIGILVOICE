@@ -21,7 +21,7 @@ from . import audit, authorization
 from .db import Sessions, transaction
 from .models import (Alert, ApprovedContact, Call, Inmate, LiveEvent, LivePartial, LiveParticipant,
                      TranscriptionStream,
-                     LiveSession, LiveTrack, LiveWorker, Transcript, TranscriptSegment)
+                     LiveSession, LiveSideStatus, LiveTrack, LiveWorker, Transcript, TranscriptSegment)
 from .records import lock
 
 log = logging.getLogger(__name__)
@@ -690,7 +690,8 @@ class WorkerLive:
                 await emit(s, live, "transcript.gap", channel=channel, startMs=start_ms,
                            endMs=end_ms, reason=reason)
 
-    async def partial(self, call_id: UUID, channel: str, start_ms: int, content: str) -> None:
+    async def partial(self, call_id: UUID, channel: str, start_ms: int, content: str,
+                      language: str | None = None) -> None:
         """Keep the newest interim line of a side. A final line or the end removes it."""
         async with transaction(self.sessions) as s:
             live = await s.get(LiveSession, call_id)
@@ -698,12 +699,24 @@ class WorkerLive:
                 return
             row = upsert(LivePartial).values(
                 call_id=call_id, channel=channel, prison_id=live.prison_id,
-                start_ms=start_ms, text=content[-1000:],  # the newest words
+                start_ms=start_ms, text=content[-1000:], language=language,  # newest words
                 updated_at=func.clock_timestamp())
             await s.execute(row.on_conflict_do_update(
                 index_elements=["call_id", "channel"], set_={
                     "start_ms": row.excluded.start_ms, "text": row.excluded.text,
+                    "language": row.excluded.language,
                     "updated_at": row.excluded.updated_at}))
+
+    async def side_status(self, call_id: UUID, side: str, **values: Any) -> None:
+        """The newest counters of one side. No event: screens read them when they need them."""
+        async with transaction(self.sessions) as s:
+            live = await s.get(LiveSession, call_id)
+            if live is None:
+                return
+            values["updated_at"] = func.clock_timestamp()
+            await s.execute(upsert(LiveSideStatus).values(
+                call_id=call_id, side=side, prison_id=live.prison_id, **values)
+                .on_conflict_do_update(index_elements=["call_id", "side"], set_=values))
 
     async def track_started(self, call_id: UUID, side: str, track_sid: str,
                             started_ms: int) -> int:

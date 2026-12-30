@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .alerts import CLOSED, HELP, PROCESS_LIMIT, SOURCES, STATUSES, ApiAlerts
 from .auth import Officer, require_alerts
-from .detection import CATEGORIES, SEVERITIES
+from .detection import FOUND_CATEGORIES, SEVERITIES
 from .detection_api import cursor_of
 from .detection_api import evidence as quote
 from .detection_api import line, marks
@@ -34,7 +34,7 @@ NOTICE = ("An alert asks a person to look at something. It is a preliminary indi
           "proof of anything, and no action follows from it automatically.")
 
 Severity = Literal[SEVERITIES]  # type: ignore[valid-type]
-AlertCategory = Literal[(*CATEGORIES, HELP)]  # type: ignore[valid-type]
+AlertCategory = Literal[(*FOUND_CATEGORIES, HELP)]  # type: ignore[valid-type]
 Status = Literal[STATUSES]  # type: ignore[valid-type]
 Source = Literal[SOURCES]  # type: ignore[valid-type]
 # PostgreSQL text cannot hold a null character.

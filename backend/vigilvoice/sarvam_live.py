@@ -76,7 +76,7 @@ class SarvamLiveTranscriber:
         self.url = f"{url}?" + urlencode({
             "language_code": one_language(cfg.live_language_codes, "auto"),
             "model": self.model_name, "mode": cfg.sarvam_stt_mode, "sample_rate": 16000,
-            "encoding": "linear16", "return_timestamps": "true",
+            "encoding": "linear16", "stream_type": cfg.sarvam_stream_type, "return_timestamps": "true",
             "timestamp_granularity": "word"})
         # Shared by every call this worker carries, so one fault is not paid for per call.
         self.blocked_until, self.blocked_kind = 0.0, ""
@@ -156,6 +156,10 @@ class SarvamLiveStream:
             first = self._event(await self._ws.recv())  # a bad key is told here, not before
         if first.get("event") != "session.begin":
             raise InvalidResponse("the session did not begin")
+        used = first.get("config")
+        if isinstance(used, dict) and (used.get("sample_rate", 16000), used.get(
+                "encoding", "linear16")) != (16000, "linear16"):
+            raise InvalidResponse("the session has another sound format")
         request_id = first.get("request_id")
         await self.owner.records.stream_started(
             self.stream_id, request_id if isinstance(request_id, str) else None)
@@ -206,9 +210,11 @@ class SarvamLiveStream:
         elif kind == "transcript.partial" and isinstance(event.get("text"), str):
             start = self._to_call(ms(event.get("speech_start_s")))
             start = max(self._answered_ms if start is None else start, 0)
+            language = event.get("language")
             self._results.append(LiveResult(
                 event["text"], False, start, max(self.sent_until, start),
-                timing="estimated", stream_id=self.stream_id))
+                language if isinstance(language, str) else None, timing="estimated",
+                stream_id=self.stream_id))
         elif kind == "transcript.final":
             if isinstance(index, int):
                 self._waiting.pop(index, None)

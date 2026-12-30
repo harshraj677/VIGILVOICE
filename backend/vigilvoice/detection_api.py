@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from .auth import Officer, require_reader
-from .detection import CATEGORIES, NO_ALTERNATIVE, PRIORITY, SEVERITIES
+from .detection import FOUND_CATEGORIES, NO_ALTERNATIVE, PRIORITY, SEVERITIES
 from .detection_store import ApiDetections
 from .errors import ApiError
 from .models import Detection, DetectionEvidence, DetectionJob, TranscriptSegment
@@ -107,7 +107,7 @@ def cursor_of(value: str | None) -> tuple[datetime, UUID] | None:
 @router.get("")
 async def listing(request: Request, limit: int = Query(50, ge=1, le=200),
                   cursor: str | None = None,
-                  category: Literal[CATEGORIES] | None = None,  # type: ignore[valid-type]
+                  category: Literal[FOUND_CATEGORIES] | None = None,  # type: ignore[valid-type]
                   severity: Literal[SEVERITIES] | None = None,  # type: ignore[valid-type]
                   status: Literal["pending_review", "reviewed"] | None = None,
                   call_id: UUID | None = Query(None, alias="callId"),

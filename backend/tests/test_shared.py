@@ -28,7 +28,7 @@ from vigilvoice.models import AuditLog
 from vigilvoice.verify_audit import verify_chain
 from vigilvoice.worker import run
 
-OPEN = {"/v1/ready", "/v1/auth/login", "/v1/auth/logout"}  # need no officer
+OPEN = {"/v1/ready", "/v1/version", "/v1/auth/login", "/v1/auth/logout"}  # need no officer
 OTHER = {"x-dev-officer": "MON-B"}
 
 
@@ -38,7 +38,8 @@ def routes(client: TestClient) -> list[tuple[str, str]]:
 
 
 def ask(client: TestClient, method: str, path: str, headers: dict[str, str] | None = None) -> Any:
-    for name in ("call_id", "alert_id", "incident_id", "detection_id", "officer_id"):
+    for name in ("call_id", "alert_id", "incident_id", "detection_id", "officer_id",
+                 "word_id"):
         path = path.replace("{" + name + "}", str(uuid4()))
     assert "{" not in path, path
     return client.request(method, path, headers=headers or {})

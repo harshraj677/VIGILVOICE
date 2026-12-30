@@ -9,6 +9,7 @@ import asyncio
 import io
 import math
 import re
+import json
 import socket
 import subprocess
 import sys
@@ -19,6 +20,7 @@ from array import array
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -32,7 +34,7 @@ from test_sip_pbx import HOST, Exchange, Phone, free_ports, run_exchange
 
 from vigilvoice import sip_bridge
 from vigilvoice.config import Settings
-from vigilvoice.sip_bridge import AUDIO, HANGUP, IDENTITY, Bridge, Stream
+from vigilvoice.sip_bridge import AUDIO, HANGUP, IDENTITY, Api, Bridge, Refused, Stream
 
 INMATE_HZ, OUTSIDE_HZ = 440, 880
 LOUD = 2000
@@ -410,3 +412,67 @@ def test_a_broken_connection_reads_as_a_hang_up() -> None:
         return [await sip_bridge.receive(reader), await sip_bridge.receive(reader)]
 
     assert asyncio.run(go()) == [(AUDIO, b"ab"), (HANGUP, b"")]
+
+
+@contextmanager
+def signed_in_api() -> Iterator[tuple[str, list[str], set[str]]]:
+    """An API as with DEV_AUTH off: only a session it gave out itself lets a request in."""
+    asked: list[str] = []
+    sessions: set[str] = set()
+
+    class Answers(BaseHTTPRequestHandler):
+        def log_message(self, *_: Any) -> None: ...
+
+        def answer(self) -> None:
+            body = self.rfile.read(int(self.headers.get("content-length", 0)))
+            asked.append(self.path)
+            cookie, status, said = "", 200, {}
+            if self.path == "/v1/auth/login":
+                if json.loads(body) == {"staffNo": "BRIDGE", "password": "right"}:
+                    cookie = f"vv_session=s{len(asked)}"
+                    sessions.add(cookie)
+                else:
+                    status, said = 401, {"detail": "wrong"}
+            elif self.path == "/dev" and self.headers.get("x-dev-officer") == "BRIDGE":
+                pass  # as with DEV_AUTH on
+            elif self.headers.get("cookie") not in sessions:
+                status, said = 401, {"detail": "Sign in again"}
+            self.send_response(status)
+            if cookie:
+                self.send_header("set-cookie", f"{cookie}; Path=/; HttpOnly")
+            self.end_headers()
+            self.wfile.write(json.dumps(said).encode())
+
+        do_GET = do_POST = answer
+
+    server = HTTPServer((HOST, 0), Answers)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://{HOST}:{server.server_port}", asked, sessions
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_the_bridge_signs_in_and_again_when_its_session_has_ended() -> None:
+    with signed_in_api() as (base, asked, sessions):
+        api = Api(base, "BRIDGE", "right")
+        api.ask("/a")
+        api.ask("/b")
+        assert asked == ["/v1/auth/login", "/a", "/b"]
+        sessions.clear()  # 15 minutes without a call
+        api.ask("/c")
+        assert asked[3:] == ["/c", "/v1/auth/login", "/c"]
+
+
+def test_a_refused_sign_in_says_so_without_the_password() -> None:
+    with signed_in_api() as (base, asked, _):
+        with pytest.raises(Refused, match="/v1/auth/login: 401 wrong"):
+            Api(base, "BRIDGE", "not-it").ask("/a")
+        assert asked == ["/v1/auth/login"]  # one try: more would lock the account
+        # Without a password there is only the header, which this API does not accept.
+        with pytest.raises(Refused, match="/a: 401 Sign in again"):
+            Api(base, "BRIDGE").ask("/a")
+        assert Api(base, "BRIDGE").ask("/dev") == {}
+    with pytest.raises(SystemExit):
+        Api("http://example.com", "BRIDGE", "right")

@@ -71,7 +71,8 @@ class DashboardDemo(Demo):
         lines = [x for c, people in zip(LINES, self.all_people, strict=True)
                  for x in ("--line", f"{LINES[c][0]}={people['inmateId']}")]
         self.start("bridge", sys.executable, "-m", "vigilvoice.sip_bridge", "--officer", STAFF,
-                   *lines, "--api", f"http://127.0.0.1:{API_PORT}")
+                   *lines, "--api", f"http://127.0.0.1:{API_PORT}",
+                   "--state-path", self.env["STATE_PATH"])
         self.until(20, lambda: "connected to the exchange" in self.log("bridge"),
                    "the bridge did not start", "bridge")
         self.dashboard()
@@ -236,6 +237,20 @@ async def check(demo: DashboardDemo, shots: Path | None) -> None:
             assert "Google Gemini: Working" in seen and "TEST STAND-IN" in seen, seen
         ok("each call has its own lines, on the right side, and none of the other's")
 
+        for side in ("inmate", "outside"):
+            await page_a.tab.until(f'[data-side="{side}"]', "Transcribing")
+        await page_a.tab.until("main", "2 of 2 phones on this call")
+        ok("the call's page shows the bridge, the room and words from each side")
+        await page_a.press("Listen to the call")
+        await page_a.tab.until("main", "Hearing both sides")
+        played = "[...document.querySelectorAll('audio')].map(a => a.currentTime)"
+        before = await page_a.tab.js(played)
+        await asyncio.sleep(1)
+        after = await page_a.tab.js(played)
+        ok("the officer's browser plays both sides", len(after) == 2 and all(
+            y > x for x, y in zip(before, after, strict=True)), (before, after))
+        await page_a.press("Stop listening")
+
         found = {"a": {"planned_violence": ("stab him", "Prisoner")},
                  "b": {"distress": ("cannot breathe", "Prisoner"),
                        "prohibited_activity": ("blue soap", "Outside party")}}
@@ -340,6 +355,26 @@ async def check(demo: DashboardDemo, shots: Path | None) -> None:
         await page_b.shot("6-failed")
         ok("a call whose worker dies is shown as failed, with the error", "Failed" in
            await page_b.text(), shown)
+
+        await ask("UPDATE officers SET role = 'supervisor' RETURNING 1")
+        await board.tab.open(f"http://localhost:{WEB_PORT}/admin")
+        await board.press("Add a code word")
+        for i, words_ in enumerate(("Mango box", "aam ki peti", "a phone brought in")):
+            await board.tab.js(f"""(() => {{ const e = document.querySelectorAll(
+                "[role=dialog] input, [role=dialog] textarea")[{i}]; e.id = "ask-{i}"; }})()""")
+            await board.fill(f"#ask-{i}", words_)
+        await board.tab.js("""(() => { const s = document.querySelector("[role=dialog] select");
+            Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set
+                .call(s, "mixed");
+            s.dispatchEvent(new Event("change", {bubbles: true})); })()""")
+        await board.press("Add", "[role=dialog]")
+        await board.tab.until('[data-code-word="Mango box"]', "a phone brought in")
+        await board.press("Switch off", '[data-code-word="Mango box"]')
+        await board.tab.until('[data-code-word="Mango box"]', "switched off")
+        await board.press("History", '[data-code-word="Mango box"]')
+        await board.tab.until("[role=dialog]", "Deactivated by")
+        await board.shot("7-code-words")
+        ok("a supervisor keeps the code words on the dashboard, with a history")
 
         broken = [p for t in browser.tabs for p in t.problems if "exceptionId" in p]
         ok("no page had a script error", not broken, broken)

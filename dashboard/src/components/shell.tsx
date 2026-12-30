@@ -138,7 +138,7 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
 const what = (n: Notice) => `${severityLabel(n.severity)}: ${categoryLabel(n.category)}${n.startMs === null ? "" : `, at ${position(n.startMs)}`} in call ${shortId(n.callId)}`;
 
 function Banners() {
-  const { notices, hideNotice, health, healthError, connection } = useLive();
+  const { notices, hideNotice, health, healthError, outdated, connection } = useLive();
   const critical = notices.filter((n) => n.severity === "critical");
   const high = notices.filter((n) => n.severity === "high");
   return (
@@ -146,6 +146,7 @@ function Banners() {
       {healthError
         ? <Strip>System health cannot be read, so live capture is not confirmed. {healthError.message}</Strip>
         : health && !health.captureAvailable && <Strip>Live capture is not running. Calls are not being monitored or transcribed.</Strip>}
+      {outdated && <Strip>{outdated}</Strip>}
       {health?.standIns && <p role="note" className="bg-navy px-4 py-2 text-sm font-medium text-white sm:px-6">TEST STAND-INS: transcripts and alerts here come from local test programs, not from Google Gemini or Sarvam AI. They say nothing about real AI results.</p>}
       {connection === "refused" && <Strip>Live alerts are not arriving. The backend refused the connection; open the alert list to check by hand.</Strip>}
       <div role="alert" className="sr-only">{critical[0] ? what(critical[0]) : ""}</div>

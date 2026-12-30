@@ -59,6 +59,10 @@ is stored; a transcript made by both is named `sarvam+google`.
 - **Sign-in:** header `api-subscription-key`, sent only to `api.sarvam.ai`.
 - **Live:** `wss://api.sarvam.ai/speech-to-text-realtime/ws`, one session per side, so speakers are told
   apart by channel. 100 ms pieces of 16 kHz PCM. Word times come from Sarvam and are turned into call times.
+  `SARVAM_STREAM_TYPE` is `fast` (default), `balanced` or `simulated`. A session that begins with another
+  sound format is refused. The language is asked for as `auto` and shown with interim and final words.
+- **Check it with your key:** `python -m tools.sarvam_check` streams the synthetic speech in `var/test-speech`
+  and judges six invented lines with the real service. Real calls are not used.
 - **Recorded:** `https://api.sarvam.ai/speech-to-text/job/v1` (create, upload, start, poll, download), with word
   times and speaker labels. The direct endpoint takes 30 s at most and has no speakers. The file waits in
   Sarvam's storage for the job. The original and its SHA-256 stay here, unchanged.

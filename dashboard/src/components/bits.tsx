@@ -47,6 +47,7 @@ export function SeverityTag({ severity }: { severity: Severity }) {
     high: ["bg-high-soft text-high ring-1 ring-high/40", AlertTriangle],
     medium: ["bg-gold-soft text-gold-ink ring-1 ring-gold/50", CircleAlert],
     low: ["bg-muted text-muted-foreground ring-1 ring-border", Info],
+    info: ["text-muted-foreground ring-1 ring-border", Info],
   } as const;
   const [style, Icon] = look[severity];
   return <span className={cn(tag, style)}><Icon className="size-3" aria-hidden />{severityLabel(severity)}</span>;
@@ -72,8 +73,8 @@ export const Between = ({ session: s }: { session: LiveSession }) => (
   </>
 );
 /** Marks what a machine produced and what a person decided. */
-export function SourceTag({ kind }: { kind: "machine" | "officer" }) {
-  return kind === "machine"
+export function SourceTag({ kind }: { kind: "machine" | "officer" | "dictionary" }) {
+  return kind === "dictionary" ? <span className={cn(tag, "border border-input")}>Exact match with the code word list</span> : kind === "machine"
     ? <span className={cn(tag, "border border-dashed border-input text-muted-foreground")}>AI finding, not verified</span>
     : <span className={cn(tag, "bg-good-soft text-good")}>Officer decision</span>;
 }

@@ -79,7 +79,7 @@ grows by adding phrases (`*` stands for any ending). It does three things:
 
 **Code words.** `CODE_WORDS_FILE` names a JSON file with words that mean something else in this prison, such as
 `{"blue soap": "a mobile phone"}`. `*` at the end of a word means any ending. Each one found is sent to the model as a
-hint with its meaning. A code word alone never makes a finding, and none are supplied: staff who know them must write
+hint with its meaning. A word from this file alone never makes a finding (one from the officers' own list, below, does), and none are supplied: staff who know them must write
 the list. The effect on a real model has not been measured. A file that cannot be read stops the worker from starting.
 
 **The Kannada and Roman phrases were not reviewed by a native speaker.**
@@ -100,6 +100,27 @@ call is monitored and the transcript belongs to it and is `processing`,
 `completed` or `partial`. A private call has no transcript at all (Modules 1
 and 2), so it cannot be analysed. When every whole-transcript job of a call is
 done, a call waiting in `analysing` becomes `complete`.
+
+## The officers' code words (migration 0015)
+
+Each prison keeps its own list on the dashboard (Administration, Code words): a phrase, other
+spellings and scripts of it, the language, what it is known to mean, and the severity of its
+alert. Supervisors change it; monitors read it. Every change keeps who, when, and the old and new
+value in `code_word_history`, which the application roles can only add to. The audit log names the
+entry but not the words.
+
+- **Exact.** The phrase or a listed alias must stand in a final line as whole words. Capitals and
+  punctuation do not count, spelling does. No model takes part, and it works while the AI provider
+  is down, as long as the detection worker runs.
+- **Marked as such.** The finding has the category `code_word` and the source `dictionary`. It
+  says that listed words were said, not that they were meant as code. An unlisted phrase is never
+  called a code word: what the AI suspects stays an AI finding with its own category.
+- **Once.** Windows that share lines do not repeat an alert. The word said again within
+  `DETECTION_MERGE_S` joins the finding, if that is still open.
+- The meaning of a word that was said is also sent to the model as a hint.
+
+`ALERT_MIN_SEVERITY` (`low` by default) keeps milder AI findings without raising an alert. Distress
+and code words always raise one.
 
 ## Checking a reply
 
@@ -311,3 +332,13 @@ synthetic or acted transcripts only.
 | `test_detection_real.py` | Gemini, the labelled cases, the worker and database with the real model | Nothing; skipped unless `VIGILVOICE_REAL_GEMINI=1` |
 
 Results of the real runs are in [THREAT_DETECTION_RESULTS.md](THREAT_DETECTION_RESULTS.md).
+
+## Interim words and severity `info`
+
+While someone still speaks, exact code words and a short list of harm, intimidation and weapon cues are marked
+beside the interim line on the Live page (`provisional.py`). These marks are not findings: nothing is stored, no
+alert is made. Cues are left out where the line speaks of a film, the news or a kitchen; a denied or quoted
+threat can still be marked, because no meaning is judged here. The AI judges
+only final lines, so one utterance cannot make two alerts.
+
+`info` is the lowest severity, for a finding whose level and certainty are both low (migration `0016`).

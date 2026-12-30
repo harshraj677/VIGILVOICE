@@ -3,10 +3,10 @@
 // backend/vigilvoice (upload, read_api, live_api, detection_api, alert_api, incident_api,
 // dashboard_api).
 
-export const SEVERITIES = ["critical", "high", "medium", "low"] as const;
+export const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
 export type Severity = (typeof SEVERITIES)[number];
 export const FINDING_CATEGORIES = [
-  "threat", "abuse", "coercion", "planned_violence", "escape", "prohibited_activity", "distress",
+  "threat", "abuse", "coercion", "planned_violence", "escape", "prohibited_activity", "distress", "code_word",
 ] as const;
 export type AlertCategory = (typeof FINDING_CATEGORIES)[number] | "help_request";
 export type IncidentCategory = AlertCategory | "other";
@@ -37,7 +37,7 @@ export interface Finding {
   /** Null when no words in the transcript support a harmless reading, or, in older findings, when none was given. */
   innocentReadingSupported?: boolean;
   interpretation?: string | null; indicators?: string[]; spokenLanguage?: string | null; scripts?: string[];
-  foundBy?: "model" | "rules"; reviewPriority?: "immediate" | "high" | "standard" | "routine";
+  foundBy?: "model" | "rules" | "dictionary"; reviewPriority?: "immediate" | "high" | "standard" | "routine";
   model: { provider: string; name: string; promptVersion: string };
   status: "pending_review" | "reviewed";
   review: { outcome: "concern" | "no_concern"; reviewedBy: string; reviewedAt: string | null; note: string | null } | null;
@@ -92,9 +92,28 @@ export interface LiveSessionDetail extends LiveSession {
 }
 export interface Line {
   id: string; index: number; startMs: number; endMs: number; channel: string | null;
-  speaker?: string | null; language: string | null; text: string;
+  speaker?: string | null; language: string | null; text: string; timing?: string;
 }
 export interface Gap { startMs: number; endMs: number | null; channel?: string | null; reason?: string | null }
+export interface SideStatus {
+  side: Side; stage: string; reason: string | null; session?: string | null; onBridge: boolean; lastBridgeAudioAt: string | null;
+  framesReceived: number; audioMs: number; framesDiscarded: number; untranscribedMs: number; waitingMs: number;
+  lastAudioAt: string | null; lastSoundAt: string | null; lastWordsAt: string | null;
+}
+export interface Delay { count: number; medianMs: number; maxMs: number }
+/** What was last observed of each part of a live call. */
+export interface Pipeline {
+  callId: string; checkedAt: string; bridge: { state: string; exchange: boolean | null }; room: string; sides: SideStatus[];
+  provider?: { name: string; model: string };
+  lastTranscriptEventAt: string | null;
+  detection: { state: string; waiting: number; failed: number; lastFinishedAt: string | null; reason: string | null };
+  delays: { lines: (Delay & { estimated: boolean }) | null; alerts: Delay | null }; recordsAudio: boolean;
+}
+export interface CodeWord {
+  codeWordId: string; phrase: string; aliases: string[]; language: string; meaning: string; severity: Severity;
+  active: boolean; createdBy: string; createdAt: string; updatedBy: string; updatedAt: string;
+}
+export interface CodeWordChange { action: string; officerId: string; detail: Record<string, unknown>; at: string }
 export interface LiveTranscript { status: string | null; segments: Line[]; gaps: Gap[]; nextAfterIndex: number }
 export interface LiveHealth { captureAvailable: boolean; workers: number; /** Local stand-ins answer instead of a real AI. */ standIns?: boolean; lastHeartbeatAt: string | null }
 
@@ -114,6 +133,11 @@ export interface Analysis {
   detections: { pendingReview: number; reviewed: number };
 }
 
+/** Noticed in an interim line: a word pattern or a listed code word. Never stored. */
+export interface Provisional { kind: string; words: string }
+/** Which code answers, and which services beside it run other code. */
+export interface Version { contract: number; build: string; startedAt: string; services: Record<string, boolean>; outdated: string[] }
+
 /** Anything from the event feed. Unknown types are ignored. */
 export interface LiveEvent {
   type: string; eventId?: number; callId?: string; at?: string;
@@ -121,6 +145,7 @@ export interface LiveEvent {
   status?: string; assignedTo?: string | null; change?: string; source?: string;
   channel?: string; text?: string; language?: string | null; segmentId?: string | number;
   startMs?: number; endMs?: number; reason?: string; code?: string; timing?: string;
+  provisional?: Provisional[];
   side?: Side; transcription?: string; missingAudio?: string[];
 }
 

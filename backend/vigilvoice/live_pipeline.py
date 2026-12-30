@@ -131,6 +131,9 @@ class PendingLiveTranscriber:
     model_name = "not-connected"
     ready = False
 
+    def __init__(self, why: str = "switched_off") -> None:
+        self.why = why  # switched_off or no_key: shown to the officer
+
     async def open(self, call_id: str, side: str, start_ms: int) -> LiveStream:
         raise ServiceUnavailable("live transcription is not connected")
 
@@ -158,6 +161,7 @@ class SidePipeline:
         self.max_streams, self.finish_s = max_streams, finish_s
         self.clock_ms: int | None = None  # where the next sample belongs
         self.invalid_frames = 0
+        self.frames = self.audio_ms = self.lost_ms = 0  # taken in, and reported as a gap
         self.streams_opened = 0
         self._buffer = bytearray()
         self._buffer_start = 0
@@ -176,6 +180,24 @@ class SidePipeline:
         self._closed: list[tuple[int, int, str]] = []
         self._health: Health | None = None
 
+    def provider_state(self) -> tuple[str, str | None]:
+        """How the provider stands for this side, and why. `open` says that a session is
+        there. It does not say that words come back: only the words themselves show that."""
+        if self._stopped:
+            if not self.transcriber.ready:
+                return "off", getattr(self.transcriber, "why", None)
+            return "stopped", self._stopped
+        if self._paused and self.clock() < self._paused[0]:
+            return "retrying", self._paused[1]
+        if self._health == "degraded":
+            return "retrying", None
+        return ("open" if self._stream is not None else "idle"), None
+
+    @property
+    def waiting_ms(self) -> int:
+        """Sound taken in and not yet sent."""
+        return self._queued_ms
+
     # Audio side
 
     def push(self, pcm: bytes, at_ms: int) -> int | None:
@@ -191,6 +213,8 @@ class SidePipeline:
             self._cut()
             self._queue.put_nowait((self.clock_ms, arrived_start, "audio_missing"))
             self.clock_ms = self._buffer_start = arrived_start
+        self.frames += 1
+        self.audio_ms += len(pcm) // BYTES_PER_MS
         start = self.clock_ms
         self.clock_ms += len(pcm) // BYTES_PER_MS
         self._buffer += pcm
@@ -426,6 +450,8 @@ class SidePipeline:
         """Join neighbouring losses, so an outage is one marker and not thousands."""
         if end_ms <= start_ms:
             return
+        if reason != "audio_missing":  # there was no sound to lose
+            self.lost_ms += end_ms - start_ms
         if self._gap and self._gap[2] == reason and start_ms - self._gap[1] <= SLACK_MS:
             self._gap = (self._gap[0], max(end_ms, self._gap[1]), reason)
             return

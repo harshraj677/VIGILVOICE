@@ -330,7 +330,7 @@ async def transcript(call_id: UUID, request: Request, after_index: int = Query(
             "status": run.status if run else None,
             "segments": [{"id": str(g.id), "index": g.segment_index, "startMs": g.start_time_ms,
                           "endMs": g.end_time_ms, "channel": g.channel, "language": g.lang,
-                          "text": g.text} for g in rows],
+                          "text": g.text, "timing": g.timing} for g in rows],
             "gaps": gaps, "nextAfterIndex": rows[-1].segment_index if rows else after_index}
 
 

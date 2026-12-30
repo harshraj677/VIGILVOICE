@@ -54,6 +54,9 @@ class Settings(BaseSettings):
     # Calls one live worker captures at a time; 0: no limit. With 1 and a worker for each call,
     # a worker that dies ends one call. A call that no worker has room for ends by itself.
     live_max_calls: int = Field(default=0, ge=0, le=100)
+    # false: no sound of a live call is written to disk, only its transcript. Nobody can then
+    # check a line by ear, and what was not transcribed cannot be recovered.
+    live_recording_enabled: bool = True
     capture_start_s: float = Field(default=15, gt=0)  # from the notice to audio being received
     audio_warn_s: float = Field(default=3, gt=0)  # a party without audio: unmonitored
     audio_timeout_s: float = Field(default=15, gt=0)  # then the call is ended
@@ -74,6 +77,8 @@ class Settings(BaseSettings):
     sarvam_file_enabled: bool = True
     # verbatim: words as spoken, for evidence. codemix writes English words in Latin letters.
     sarvam_stt_mode: Literal["verbatim", "transcribe", "codemix"] = "verbatim"
+    # fast: the first interim words soonest. simulated gives no interim words at all.
+    sarvam_stream_type: Literal["fast", "balanced", "simulated"] = "fast"
     sarvam_llm_max_tokens: int = Field(default=12_000, ge=1000, le=64_000)
     # Live speech-to-text. Off unless both are set. A free-tier key lets Google use
     # the audio to improve its products: synthetic or acted audio only.
@@ -95,6 +100,9 @@ class Settings(BaseSettings):
     # Stable, checked 29 Dec 2026, and the one tried for real. gemini-3.8-flash allows
     # 20 requests a day on the free tier and timed out when tried: see THREAT_DETECTION.md.
     detection_model: str = "gemini-3.5-flash-lite"
+    # Findings below this raise no alert, but are kept with the call. Distress and an officer's
+    # own code words always raise one.
+    alert_min_severity: Literal["info", "low", "medium", "high", "critical"] = "low"
     code_words_file: str = ""  # JSON, {"words": "what they mean here"}: hints for the model
     detection_timeout_s: float = Field(default=60, gt=0, le=600)
     detection_window_lines: int = Field(default=40, ge=5, le=200)  # live: the latest lines

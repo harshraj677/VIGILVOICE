@@ -27,9 +27,11 @@ PROMPT_VERSION = "v2"
 
 Category = Literal["threat", "abuse", "coercion", "planned_violence", "escape",
                    "prohibited_activity", "distress"]
-CATEGORIES: tuple[str, ...] = get_args(Category)
-Severity = Literal["low", "medium", "high", "critical"]
-SEVERITIES: tuple[str, ...] = ("low", "medium", "high", "critical")
+CATEGORIES: tuple[str, ...] = get_args(Category)  # what the model may say
+CODE_WORD = "code_word"  # an exact match with an officer's list, never the model's: code_words.py
+FOUND_CATEGORIES: tuple[str, ...] = (*CATEGORIES, CODE_WORD)
+Severity = Literal["info", "low", "medium", "high", "critical"]
+SEVERITIES: tuple[str, ...] = ("info", "low", "medium", "high", "critical")
 Level = Literal["none", "some", "high"]
 Immediacy = Literal["none", "days", "now"]
 Certainty = Literal["low", "medium", "high"]
@@ -40,7 +42,8 @@ Language = Literal["hindi", "kannada", "english", "hindi_english", "kannada_engl
 # What a finding says when the transcript supports no harmless reading. The API gives null.
 NO_ALTERNATIVE = "The transcript itself supports no harmless reading."
 # How soon a person should look. Follows severity, so it is not stored.
-PRIORITY = {"critical": "immediate", "high": "high", "medium": "standard", "low": "routine"}
+PRIORITY = {"critical": "immediate", "high": "high", "medium": "standard", "low": "routine",
+            "info": "routine"}
 VIOLENT = ("threat", "planned_violence", "coercion", "abuse")
 
 
@@ -183,11 +186,15 @@ class Window:
     lines: tuple[Line, ...]
     gaps: tuple[Gap, ...] = ()
     complete: bool = True  # False: the call is still going or the transcript is partial
+    # Words of the prison's own list that were said: line, words, meaning.
+    code_words: tuple[tuple[int, str, str], ...] = ()
 
     def payload(self) -> str:
         hints = [{"id": f"s{x.segment_id}", "kind": c.kind, "words": c.quote,
                   **({"meaning": c.meaning} if c.meaning else {})}
                  for x in self.lines for c in cues(x.text) if c.kind in HINTS]
+        hints = [{"id": f"s{i}", "kind": "code_word", "words": words, "meaning": meaning}
+                 for i, words, meaning in self.code_words] + hints
         return json.dumps({
             "lines": [{"id": f"s{x.segment_id}", "side": x.channel, "lang": x.lang,
                        "start_s": round(x.start_ms / 1000, 1), "text": x.text}
@@ -337,6 +344,8 @@ def severity(category: str, specificity: str, immediacy: str, certainty: str,
     if category != "distress" and (certainty == "low" or incomplete) \
             and SEVERITIES.index(level) > SEVERITIES.index(limit):
         return limit
+    if level == "low" and certainty == "low":
+        return "info"  # nothing specific, and unsure: kept with the call, no alert by default
     return level
 
 

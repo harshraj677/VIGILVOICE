@@ -180,7 +180,7 @@ On the branch `feature/sip-ai-multi-call`, which joins the SIP work with the Sar
 | Transcript lines and events of each call, by side | Works, with Gemini's adapter and with Sarvam's |
 | A provider that drops its sessions, or whose balance is spent | Reconnects, or turns to the other provider (`AI_FALLBACK_PROVIDER`). Nothing was lost or repeated in the test |
 | Alerts with severity, the words and their context, for the right call | Works. The same finding again does not raise a second alert |
-| Code words | New: a prison's own list (`CODE_WORDS_FILE`), sent to the model as hints. The prison has to supply it |
+| Code words | Each prison's own list, kept by supervisors on the dashboard (migration `0015`): exact matches raise an alert marked as such, and the meaning goes to the model as a hint. `CODE_WORDS_FILE` still gives hints only |
 | A worker that dies ends only its own call | New: `LIVE_MAX_CALLS=1` and one worker for each call |
 | Decisions | Every alert waits for an officer. Nothing acts on a finding |
 

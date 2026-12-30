@@ -49,7 +49,8 @@ call are integer milliseconds from the start of that call (`startMs`, `endMs`).
 ### Detection categories
 
 `threat`, `abuse`, `coercion`, `planned_violence`, `escape`, `prohibited_activity`,
-`distress`.
+`distress`. Also `code_word`: an exact match with the officers' list, never the model's word
+(`foundBy` is then `dictionary`).
 
 ### Channels (sides of a call)
 
@@ -139,7 +140,13 @@ converted, and wait as `queued`.
 | `POST /v1/live-sessions/{callId}/notice` | `{ side: "inmate" \| "outside" }` | Summary. The officer states that this side heard the notice. It does not prove it |
 | `POST /v1/live-sessions/{callId}/end` | | Summary. Safe to repeat |
 | `GET /v1/live-sessions/{callId}/events?after=&limit=` | | `{ events: [event] }`, the stored events of one call |
-| `GET /v1/live-sessions/{callId}/transcript?afterIndex=&limit=` | | `{ callId, machineTranscript, status, segments: [{ id, index, startMs, endMs, channel, language, text }], gaps, nextAfterIndex }`. `404` for a private call |
+| `GET /v1/live-sessions/{callId}/pipeline` | | What was last observed of each part: `{ callId, checkedAt, bridge, room, sides: [{ side, stage, reason, framesReceived, audioMs, framesDiscarded, untranscribedMs, lastAudioAt, lastWordsAt, ... }], lastTranscriptEventAt, detection, delays, recordsAudio }`. No words. See [LIVE_MONITORING.md](backend/docs/LIVE_MONITORING.md#what-each-part-is-doing) |
+| `GET /v1/version` | | Open. `{ contract, build, startedAt, services: { live, detection, bridge }, outdated }`: the version of the API, which parts run, and which run other code than the API. The dashboard warns when `contract` is not the one it was built for |
+| `GET /v1/code-words` | | `{ codeWords: [{ codeWordId, phrase, aliases, language, meaning, severity, active, createdBy, createdAt, updatedBy, updatedAt }], canChange }`. Monitors and supervisors |
+| `POST /v1/code-words` | `{ phrase, aliases, language, meaning, severity }` | `201` the entry. Supervisors only. `already_listed` 409 |
+| `POST /v1/code-words/{id}/update` | any of these, or `active` | The entry. Supervisors only |
+| `GET /v1/code-words/{id}/history` | | `{ history: [{ action, officerId, detail, at }] }` |
+| `GET /v1/live-sessions/{callId}/transcript?afterIndex=&limit=` | | `{ callId, machineTranscript, status, segments: [{ id, index, startMs, endMs, channel, language, text, timing }], gaps, nextAfterIndex }`. `404` for a private call |
 | `GET /v1/live/contacts` | | `{ contacts: [{ inmateId, prisonerNo, inmateName, contactId, relation, phoneEnd, private }] }`, verified contacts of this prison only. Audited |
 | `POST /v1/live/ws-tickets` | | `201 { ticket, expiresInSeconds }`, one use |
 | `GET /v1/live/health` | | `{ captureAvailable, workers, lastHeartbeatAt, storageFull, standIns }`. `standIns`: local test programs answer instead of a real AI (their model names contain `stand-in`) |

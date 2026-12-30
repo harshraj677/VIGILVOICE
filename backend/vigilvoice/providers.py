@@ -99,7 +99,7 @@ def make_live(cfg: Settings, records: StreamRecords) -> LiveTranscriber:
         SarvamLiveTranscriber(cfg, records) if n == "SARVAM"
         else GeminiLiveTranscriber(cfg, records) for n in usable(cfg, "live")]
     if not found:
-        return PendingLiveTranscriber()
+        return PendingLiveTranscriber("no_key" if switched_on(cfg, "live") else "switched_off")
     return FallbackLive(found[0], found[1], cfg.live_cooldown_s) if len(found) > 1 else found[0]
 
 

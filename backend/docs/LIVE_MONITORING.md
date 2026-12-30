@@ -265,9 +265,36 @@ more than that, these are needed and none of them is set up here:
   this computer only, on purpose;
 - on networks that block UDP, a TURN server.
 
+## What each part is doing
+
+`GET /v1/live-sessions/{id}/pipeline` (monitors and supervisors) says what was last observed of
+each side and part, without any words or sound. The live worker saves its counters about every
+2 seconds in `live_side_status` (migration `0015`): packets and milliseconds received, packets
+left out, sound that was not transcribed, the last audio, and the provider's state with a reason.
+
+| `stage` of a side | Means |
+|---|---|
+| `waiting_for_authorisation` | A notice is missing. No audio is taken |
+| `connecting`, `disconnected` | The party has not joined, or has left |
+| `no_audio` | On the line, but no sound came in the last seconds |
+| `receiving_audio` | Sound arrives; no words in the last 30 seconds |
+| `transcribing` | Sound arrives and words came back within 30 seconds |
+| `provider_unavailable` | Sound arrives and is not transcribed. `reason`: `no_key`, `switched_off`, `auth`, ... |
+| `reconnecting` | The provider failed and is tried again |
+| `unknown` | The worker has not reported for 8 seconds |
+
+`delays` is measured with the server's clock: from the end of the spoken line to its saving, and
+from the newest quoted line to the alert. `estimated` is true where the provider gives no line
+times, so the first figure then rests on our estimate of when the line was said.
+
+The bridge appears only if it was started with `--state-path` and the API's `STATE_PATH`.
+
 ## The recording
 
-Each monitored call becomes one stereo WAV (16 kHz, 16 bit, about 4 MB a minute): the
+With `LIVE_RECORDING_ENABLED=false` no sound of a live call is written to disk, and the rest of
+this section does not apply. Then nobody can check a line by ear.
+
+Otherwise each monitored call becomes one stereo WAV (16 kHz, 16 bit, about 4 MB a minute): the
 inmate left, the outside party right. It is written straight from the two tracks, so it is
 complete even where the transcript has gaps, and a line at `startMs` 12300 is heard
 12.3 seconds into the file.
@@ -333,8 +360,9 @@ unchanged: to them it is a party like any other. How to run it:
 phones belongs to an inmate, and a phone that dials joins the one call that inmate has open; two pairs
 can hold two calls. If the bridge dies, all its calls end. A live worker takes every call unless
 `LIVE_MAX_CALLS` limits it: with 1 and a worker for each call, a worker that dies ends one call, and a call
-that no worker has room for ends as `capture_not_started`. The bridge uses the development
-sign-in (`DEV_AUTH`), so it does not work in production: an extension is not yet tied to a prisoner
+that no worker has room for ends as `capture_not_started`. The bridge signs in as an
+officer with `--password-file`, or with the development sign-in (`DEV_AUTH`) without it. It is still for
+development only: an extension is not yet tied to a prisoner
 or a contact (G7). The SIP Call-ID is in the bridge's log only: keeping it in the database needs a
 migration that the team has to agree on. The notice is not spoken (M2-05); the officer records it.
 The way between the phone and Asterisk is not encrypted.

@@ -15,13 +15,15 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from time import monotonic
 from uuid import uuid4
 
+from .code_words import Match, find
 from .config import Settings
 from .db import WORKER_ROLE, make_app_engine, make_sessions, verify
-from .detection import (Analysis, Classifier, InvalidOutput, ProviderFailure, Reply, check)
+from .detection import (Analysis, Classifier, InvalidOutput, ProviderFailure, Reply, Window,
+                        check)
 from .detection_store import Job, WorkerDetections
 from .providers import make_classifiers
 
@@ -49,6 +51,7 @@ class DetectionWorker:
         self.cfg, self.store, self.classifier = cfg, store, classifier
         self.owner = f"detector-{uuid4().hex[:12]}"
         self.sleep, self.clock = sleep, clock
+        self.matched_until = 0  # the last job compared with the code words, since the start
         self.seats = [Seat(classifier), *([Seat(fallback)] if fallback else [])]
         self.over_budget = False
 
@@ -75,6 +78,7 @@ class DetectionWorker:
     async def run_once(self) -> bool:
         """Queue what is due and run one job. False when there was nothing to run."""
         await self.store.schedule()
+        await self.match_code_words()
         if not self.free():
             return False
         if await self.store.used_today() >= self.cfg.detection_daily_requests:
@@ -89,8 +93,28 @@ class DetectionWorker:
         await self.analyse(job)
         return True
 
-    async def analyse(self, job: Job) -> None:
+    async def _said(self, job: Job) -> tuple[Window, list[Match]]:
         window = await self.store.window(job)
+        words = await self.store.code_words(job.prison_id)
+        return window, find(words, ((x.segment_id, x.text) for x in window.lines))
+
+    async def match_code_words(self) -> None:
+        """Before any provider is asked, so that a match does not wait for one or depend on it."""
+        for job in await self.store.unmatched(self.matched_until):
+            self.matched_until = job.id
+            try:
+                window, matches = await self._said(job)
+                if matches:
+                    await self.store.matched(job, window, matches)
+            except Exception:  # the AI still looks; the job for the whole call compares again
+                log.exception("job %s: its lines were not compared with the code words", job.id)
+
+    async def analyse(self, job: Job) -> None:
+        window, matches = await self._said(job)
+        if matches:  # again, in case another worker made this job: a repeat adds nothing
+            await self.store.matched(job, window, matches)
+        window = replace(window, code_words=tuple(
+            (m.segment_id, m.quote, m.entry.meaning) for m in matches))
         if not window.lines:
             await self.store.save(job, self.owner, Analysis(), Reply(""))
             return
