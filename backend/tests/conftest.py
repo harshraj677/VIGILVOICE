@@ -121,7 +121,7 @@ def db(migrated: Database) -> Database:
     for table in ("incident_alerts", "incident_history", "incidents", "alert_history", "alerts",
                   "live_events", "officer_sessions", "officer_credentials",
                   "detection_evidence", "detections", "detection_jobs",
-                  "report_translations", "calls",
+                  "report_translations", "voice_emotions", "calls",
                   "approved_contacts", "inmates"):
         query(migrated.owner, f"DELETE FROM {table}")
     query(migrated.owner, "ALTER TABLE audit_log DISABLE TRIGGER USER")

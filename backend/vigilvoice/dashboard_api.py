@@ -844,6 +844,12 @@ async def health(request: Request, officer: Officer = allow(*ANYONE)) -> dict[st
             (SELECT max(finished_at) FROM detection_jobs) AS detected_at,
             (SELECT count(*) FROM detection_jobs WHERE status='failed'
                AND finished_at > now() - interval '5 minutes') AS detect_failed,
+            (SELECT max(finished_at) FROM voice_emotions) AS heard_at,
+            (SELECT count(*) FROM voice_emotions WHERE status='failed'
+               AND finished_at > now() - interval '5 minutes') AS heard_failed,
+            (SELECT count(*) FROM voice_emotions WHERE status IN ('queued','running')
+               AND greatest(next_attempt_at, coalesce(lease_until, next_attempt_at))
+                   < now() - interval '10 minutes') AS heard_late,
             (SELECT max(opened_at) FROM transcription_streams) AS stream_at,
             (SELECT count(*) FROM transcription_streams WHERE status='failed'
                AND opened_at > now() - interval '5 minutes') AS stream_failed,
@@ -897,6 +903,12 @@ async def health(request: Request, officer: Officer = allow(*ANYONE)) -> dict[st
     else:
         detection = worker("Detection worker", "detection", w["detected_at"], w["overdue"],
                            w["detect_failed"])
+    if not cfg.emotion_enabled:
+        voices = service("Voice emotion worker", "offline", "Switched off in the settings.",
+                         w["heard_at"])
+    else:
+        voices = worker("Voice emotion worker", "emotion", w["heard_at"], w["heard_late"],
+                        w["heard_failed"])
     if not cfg.gemini_live_enabled:
         speech = service("Live transcription", "offline", "Switched off in the settings.",
                          w["stream_at"])
@@ -920,4 +932,4 @@ async def health(request: Request, officer: Officer = allow(*ANYONE)) -> dict[st
                 else "It did not answer.", now if livekit else None),
         service("Live capture worker", "running" if workers else "offline",
                 f"{len(workers)} sending heartbeats." if workers else "No heartbeat.", beat),
-        speech, upload, detection]}
+        speech, upload, detection, voices]}

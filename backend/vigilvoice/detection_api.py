@@ -18,9 +18,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .auth import Officer, require_reader
 from .detection import CATEGORIES, SEVERITIES, assess, language_of, place
-from .detection_store import ApiDetections, line_of
+from .db import transaction
+from .detection_store import ApiDetections, line_of, shown_transcript
 from .errors import ApiError
 from .models import Call, Detection, DetectionEvidence, DetectionJob, TranscriptSegment
+from .voice_report import state_now
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/detections")
@@ -215,12 +217,15 @@ async def analysis(call_id: UUID, request: Request,
                    officer: Officer = Depends(require_reader)) -> dict[str, Any]:
     async with database():
         found = await repo(request).analysis(officer.prison_id, call_id)
-    if found is None:
-        raise ApiError(404, NOT_FOUND)
-    call, jobs, counts = found
+        if found is None:
+            raise ApiError(404, NOT_FOUND)
+        call, jobs, counts = found
+        async with transaction(request.app.state.sessions, officer.prison_id) as s:
+            voice = await state_now(s, call, await shown_transcript(s, call),
+                                    request.app.state.settings.emotion_enabled)
     states = {s: sum(j.status == s for j in jobs)
               for s in ("queued", "running", "done", "failed", "needs_review")}
     return {"callId": str(call_id), "monitored": call.monitored, "callStatus": call.status,
-            "analysis": overall(call, jobs), "jobs": [job(j) for j in jobs], "jobCounts": states,
+            "analysis": overall(call, jobs), "voice": voice, "jobs": [job(j) for j in jobs], "jobCounts": states,
             "detections": {"pendingReview": counts.get("pending_review", 0),
                            "reviewed": counts.get("reviewed", 0)}}

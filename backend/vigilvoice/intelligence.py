@@ -35,6 +35,7 @@ from .models import (Alert, Call, Detection, DetectionEvidence, ReportTranslatio
                      TranscriptSegment)
 from .translation import NOTE, Need
 from .translation_store import quote_need
+from .voice_report import FindingVoice, Voice, fit_of, voice_of
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/calls")
@@ -106,6 +107,7 @@ class Found(Part):
     alternative_interpretation: str
     uncertainty_notes: list[str]
     recommended_review_actions: list[str]
+    voice: FindingVoice | None = None  # how it sounded. It changes nothing above
 
 
 class CategoryCount(Part):
@@ -133,6 +135,7 @@ class Report(Part):
     uncertainty_notes: list[str]
     recommended_review_actions: list[str]
     quotes_left_out: int
+    voice: Voice
 
 
 def speaker(s: TranscriptSegment) -> str | None:
@@ -224,7 +227,8 @@ def risk(state: str, findings: list[Found]) -> tuple[Any, str]:
     return level, text + unfinished
 
 
-async def build(s: AsyncSession, call: Call) -> Report:
+async def build(s: AsyncSession, call: Call, listens: bool = False) -> Report:
+    """`listens`: whether the emotion worker is switched on."""
     run = await shown_transcript(s, call)
     every = await latest_jobs(s, call.id) if call.monitored else []
     jobs = [j for j in every if run is not None and j.transcript_id == run.id]
@@ -292,6 +296,13 @@ async def build(s: AsyncSession, call: Call) -> Report:
             g.threat_category for g in findings if g.threat_category != f.threat_category
             and g.verdict != "officer_false_alarm" and same_words(f, g)})
     findings.sort(key=lambda f: (-SEVERITIES.index(f.risk_severity), f.evidence[0].start_time))
+    voice = await voice_of(s, call, run, order, {q.segment_id for f in findings for q in f.evidence
+                                           if f.verdict != "officer_false_alarm"}, listens)
+    if voice.state == "done":
+        heard = {x.segment_id: x for x in voice.lines}
+        for f in findings:
+            f.voice = fit_of(f.threat_category, [heard[i].emotion for i in dict.fromkeys(
+                q.segment_id for q in f.evidence) if i in heard])
     level, reason = risk(state, findings)
     if run is None:
         reason = ("A private call is never analysed." if not call.monitored
@@ -342,7 +353,7 @@ async def build(s: AsyncSession, call: Call) -> Report:
         conversation_summary=summary, overall_risk=level, overall_risk_reason=reason,
         requires_human_review=any(f.verdict == "not_verified" for f in findings),
         threat_categories=groups, findings=findings, uncertainty_notes=notes,
-        recommended_review_actions=actions, quotes_left_out=left_out)
+        recommended_review_actions=actions, quotes_left_out=left_out, voice=voice)
 
 
 @router.get("/{call_id}/report", response_model=Report)
@@ -352,7 +363,7 @@ async def report(call_id: UUID, request: Request,
         call = await s.get(Call, call_id)
         if call is None:
             raise ApiError(404, NOT_FOUND)
-        made = await build(s, call)
+        made = await build(s, call, request.app.state.settings.emotion_enabled)
         # No content is returned unless this entry is saved.
         await audit.append(s, officer.id, "intelligence_report_open", f"call:{call_id}",
                            {"findings": len(made.findings), "transcriptId": made.transcript_id})

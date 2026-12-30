@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .alerts import CLOSED, HELP, PROCESS_LIMIT, SOURCES, STATUSES, ApiAlerts
 from .auth import Officer, require_alerts
+from .db import transaction
 from .detection import CATEGORIES, SEVERITIES
 from .detection_api import cursor_of
 from .detection_api import line, placed
@@ -27,6 +28,7 @@ from .errors import ApiError
 from .intelligence import previews
 from .models import Alert, AlertHistory, IncidentHistory
 from .translation import Language
+from .voice_report import of_detection
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/alerts")
@@ -208,8 +210,14 @@ async def detail(alert_id: UUID, request: Request,
                  officer: Officer = Depends(require_alerts)) -> dict[str, Any]:
     async with guarded(request, officer, f"alert:{alert_id}", "open") as alerts:
         found = await alerts.detail(officer, alert_id)
+        voice = None
+        if found.finding:
+            async with transaction(request.app.state.sessions, officer.prison_id) as s:
+                voice = await of_detection(s, found.finding)
     return {"notice": NOTICE, **summary(found.alert),
             "finding": finding_summary(found.finding) if found.finding else None,
+            # How it sounded. The severity does not depend on it.
+            "voice": voice.model_dump() if voice else None,
             "transcriptId": str(found.finding.transcript_id) if found.finding else None,
             # Where the words are. The words themselves are in /evidence.
             "evidence": [{"segmentId": str(e.segment_id), "channel": e.channel,

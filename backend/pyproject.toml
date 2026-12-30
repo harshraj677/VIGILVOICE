@@ -18,6 +18,8 @@ dependencies = [
   "websockets==17.4",
   "tzdata==2026.6; sys_platform == 'win32'",  # Windows has no time zones of its own
   "cryptography==51.0.1",
+  "numpy==2.6.0",
+  "onnxruntime==1.32.0",  # the emotion model, on this machine
 ]
 
 [project.optional-dependencies]
@@ -31,7 +33,7 @@ build-backend = "setuptools.build_meta"
 packages = ["vigilvoice"]
 
 [tool.setuptools.package-data]
-vigilvoice = ["web/*"]
+vigilvoice = ["web/*", "emotion_calibration.npz"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -42,5 +44,5 @@ strict = true
 python_version = "3.13"
 
 [[tool.mypy.overrides]]
-module = ["imageio_ffmpeg", "fakeredis"]
+module = ["imageio_ffmpeg", "fakeredis", "onnxruntime"]
 ignore_missing_imports = true

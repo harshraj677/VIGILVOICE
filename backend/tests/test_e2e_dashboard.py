@@ -261,6 +261,7 @@ def test_play_evidence_plays_the_quoted_words_and_stops(
             await asyncio.sleep(0.1)
         assert end is not None and stop - 0.05 <= end <= stop + 0.6, (end, stop)
         assert await tab.js("Math.min(...heard)") < first * 0.3 + 0.1  # from before the words
+        await wave_follows(tab, first, last)
         # Choosing the words in the transcript plays them too.
         await tab.js("window.ended = undefined")
         await tab.click("[data-line] [role=button]")
@@ -268,6 +269,56 @@ def test_play_evidence_plays_the_quoted_words_and_stops(
         assert await tab.js("!document.querySelector('audio').paused") is True
 
     visit(site, tmp_path, look)
+
+
+async def wave_follows(tab: Tab, first: int, last: int) -> None:
+    """The waveform is the recording's own sound. It moves while it plays, and has the colour of
+    the severity where the quote is: words `first` to `last`, of 300 ms each, in six seconds."""
+    for _ in range(100):
+        if await tab.js("document.querySelector('[data-waveform]').dataset.waveform") == "ready":
+            break
+        await asyncio.sleep(0.1)
+    else:
+        raise AssertionError("no waveform")
+    # Every bar crosses the middle row. Where, in seconds, has it exactly the colour of a severity?
+    marked = await tab.js("""(() => { const c = document.querySelector('[data-wave]');
+        const css = getComputedStyle(c), row = c.getContext('2d')
+            .getImageData(0, Math.floor(c.height / 2), c.width, 1).data;
+        const edge = 8 * devicePixelRatio, found = {};
+        for (const s of ['critical', 'high', 'medium', 'low']) {
+            const [r, g, b] = css.getPropertyValue(`--risk-${s}`).trim().match(/\\w\\w/g)
+                .map(x => parseInt(x, 16));
+            for (let x = 0; x < c.width; x++)
+                if (row[4 * x] === r && row[4 * x + 1] === g && row[4 * x + 2] === b)
+                    (found[s] ??= []).push((x - edge) * 6 / (c.width - 2 * edge));
+        }
+        return Object.entries(found); })()""")
+    assert len(marked) == 1  # one finding
+    severity, coloured = marked[0]
+    assert abs(coloured[0] - first * 0.3) < 0.1 and abs(coloured[-1] - (last + 1) * 0.3) < 0.1
+    seen = await tab.js("""(async () => {
+        const a = document.querySelector('audio'), c = document.querySelector('[data-wave]');
+        const seen = [], pictures = new Set(); a.pause(); a.currentTime = 0; await a.play();
+        while (a.currentTime < 3.2 && !a.ended) {
+            await new Promise(done => setTimeout(done, 60));
+            seen.push([a.currentTime, c.dataset.wave, document.querySelector('[data-now]').innerText]);
+            pictures.add(c.toDataURL());
+        }
+        a.pause(); return {seen, pictures: pictures.size} })()""")
+    for at, colour, words in seen["seen"]:
+        if first * 0.3 + 0.3 < at < (last + 1) * 0.3:  # it may follow a moment later
+            assert colour == severity and HI in words, (at, colour, words)
+        elif at < first * 0.3 or at > (last + 1) * 0.3 + 0.3:
+            assert colour == "calm" and words == "", (at, colour, words)
+    assert {c for _, c, _ in seen["seen"]} == {"calm", severity}
+    assert seen["pictures"] > len(seen["seen"]) * 0.8  # nearly every look found another picture
+    box = await tab.js("(r => [r.x + 8 + (r.width - 16) * 0.75, r.y + r.height / 2])"
+                       "(document.querySelector('[data-wave]').getBoundingClientRect())")
+    for kind in ("mousePressed", "mouseReleased"):
+        await tab.command("Input.dispatchMouseEvent", type=kind, x=box[0], y=box[1], button="left",
+                          clickCount=1)
+    after = await tab.js("document.querySelector('audio').currentTime")
+    assert 4.3 < after < 4.7, after  # three quarters of six seconds
 
 
 async def press(tab: Tab, label: str) -> None:

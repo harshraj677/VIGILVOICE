@@ -566,6 +566,29 @@ class ReportTranslation(Base):
     output_tokens: Mapped[int] = mapped_column(server_default=sql_text("0"))
 
 
+class VoiceEmotions(Base):
+    """How the voice sounded in each line of a transcript (migration 0016). Never a finding."""
+
+    __tablename__ = "voice_emotions"
+    __table_args__ = (
+        ForeignKeyConstraint(["transcript_id", "prison_id"],
+                             ["transcripts.id", "transcripts.prison_id"],
+                             name="voice_emotions_transcript_fkey", ondelete="CASCADE"),)
+    transcript_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    prison_id: Mapped[str]
+    status: Mapped[str] = mapped_column(server_default=sql_text("'queued'"))
+    # By the ID of the line: see emotion.py.
+    lines: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=sql_text("'{}'::jsonb"))
+    model_name: Mapped[str | None]
+    error_code: Mapped[str | None]
+    attempts: Mapped[int] = mapped_column(server_default=sql_text("0"))
+    next_attempt_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    lease_owner: Mapped[str | None]
+    lease_until: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    finished_at: Mapped[datetime | None]
+
+
 def _officer_fk(table: str, column: str) -> ForeignKeyConstraint:
     return ForeignKeyConstraint([column, "prison_id"], ["officers.id", "officers.prison_id"],
                                 name=f"{table}_{column}_fkey")

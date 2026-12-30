@@ -203,6 +203,13 @@ the same words) and `evidence`: `evidence_text`, `translated_evidence`, `speaker
 | `GET /v1/calls/{callId}/report/translation?language=kn&content=true` | | The report's wording in Kannada (`kn`) or Hindi (`hi`), below. Audited as `report_translation_open`; `content=false` gives only the state and is not |
 | `POST /v1/calls/{callId}/report/translation?language=kn` | | `202`, the same answer. Asks for what is missing; does nothing if nothing is. Audited as `report_translation_requested`. **Analyses nothing** |
 
+**How the voice sounds** (30 December 2026). The report has `voice`: `{ state, error, model, lines }`. `state` is `off`,
+`no_recording`, `not_started`, `in_progress`, `done` or `failed`; each line has `segment_id`, `speaker_id`, `start_time`, `end_time`,
+`emotion` (`anger`, `fear`, `distress`, `sadness`, `disgust`, `happiness`, `surprise`, `calm`, or `null` with `unsure`: `short`, `quiet`,
+`mixed`), `confidence` (**not a chance of being right**), `scores` and `flagged`. Each finding, and `GET /v1/alerts/{alertId}`, has
+`voice`: `{ fit, emotions }` or `null`; `fit` is `fits`, `other_emotion`, `calm` or `unclear`. `/analysis` has `voice`, the state alone.
+**No severity depends on any of it.** Details: `backend/docs/VOICE_EMOTION.md`.
+
 **The report in Kannada or Hindi** (30 December 2026). The report itself is the same in every language. The translation is
 `{ recording_id, language, state, reason, not_translated, texts, quotes }`: `state` is `ready`, `waiting`, `missing`,
 `partial` or `unavailable`; `texts` gives `{ text, uncertain, fixed }` by the **exact English text** of the report; each of
