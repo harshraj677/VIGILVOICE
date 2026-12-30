@@ -21,7 +21,10 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-BACKEND, API, WEB = ROOT / "backend", 8010, 3010
+BACKEND = ROOT / "backend"
+# full.py starts a second setup beside this one, with its own name, database and ports.
+NAME = os.environ.get("VIGILVOICE_SETUP", "integration")
+API, WEB = int(os.environ.get("API_PORT", "8010")), int(os.environ.get("WEB_PORT", "3010"))
 OFFICERS = {"INT-MON": "monitor", "INT-SUP": "supervisor", "INT-AUD": "auditor", "INT-ADM": "admin"}
 WORKERS = ("live", "detection", "upload")
 os.chdir(BACKEND)  # .env and var/ are here
@@ -36,7 +39,7 @@ from vigilvoice.setup_db import add_dev_inmate, add_dev_officer  # noqa: E402
 
 
 def people(cfg: Settings) -> None:
-    note = BACKEND / "var" / "integration" / "sign-in.txt"
+    note = BACKEND / "var" / NAME / "sign-in.txt"
     if note.exists():
         return
     lines = []
@@ -54,13 +57,14 @@ def people(cfg: Settings) -> None:
 
 def main() -> None:
     cfg = Settings()
-    if not cfg.database_url.endswith("/vigilvoice_integration"):
-        sys.exit("backend/.env does not name the integration database. Nothing was started.")
+    if not cfg.database_url.endswith(f"/vigilvoice_{NAME}"):
+        sys.exit(f"The settings do not name the {NAME} database. Nothing was started.")
     if problems := [*api_problems(cfg), *worker_problems(cfg), *asyncio.run(database_problems(cfg))]:
         sys.exit("\n".join(problems))
     people(cfg)
     for line in notes(cfg):
         print(f"note   {line}")
+    kinds = (*WORKERS, "emotion") if cfg.emotion_enabled else WORKERS
     running: list[subprocess.Popen[bytes]] = []
 
     def start(*command: str, cwd: Path = BACKEND, **more: str) -> None:
@@ -82,16 +86,16 @@ def main() -> None:
                 if time.monotonic() > until or running[0].poll() is not None:
                     sys.exit("The API did not start. Its messages are above.")
                 time.sleep(0.3)
-        for kind in WORKERS:
+        for kind in kinds:
             start(sys.executable, "-m", "vigilvoice.worker", kind)
         start(shutil.which("node") or "node", "scripts/serve.mjs", cwd=ROOT / "dashboard",
               PORT=str(WEB), VIGILVOICE_API=f"http://127.0.0.1:{API}")
         print(f"\nDashboard  http://localhost:{WEB}\nCall page  http://127.0.0.1:{API}/call\n"
-              "Sign-in    backend/var/integration/sign-in.txt\nCtrl+C stops everything.\n", flush=True)
+              f"Sign-in    backend/var/{NAME}/sign-in.txt\nCtrl+C stops everything.\n", flush=True)
         api, *workers, web = running
         told: set[int] = set()
         while api.poll() is None and web.poll() is None:
-            for name, process in zip(WORKERS, workers, strict=True):
+            for name, process in zip(kinds, workers, strict=True):
                 if process.poll() is not None and process.pid not in told:
                     told.add(process.pid)
                     print(f"\nThe {name} worker stopped. The rest goes on without it. Its messages "
