@@ -106,6 +106,7 @@ class Call(Base):
     failure_reason: Mapped[str | None]  # a short code, never content
     failed_at: Mapped[datetime | None]
     reprocess_requested_at: Mapped[datetime | None]  # by a supervisor (migration 0010)
+    analysis_requested_at: Mapped[datetime | None]  # by an officer (migration 0017)
     upload_key: Mapped[uuid.UUID | None]  # the client's Idempotency-Key
     request_hash: Mapped[str | None]
 
@@ -405,7 +406,8 @@ class DetectionJob(Base):
     __tablename__ = "detection_jobs"
     __table_args__ = (
         UniqueConstraint("id", "prison_id", name="detection_jobs_id_prison_key"),
-        UniqueConstraint("transcript_id", "kind", "last_index", name="detection_jobs_window_key"),
+        UniqueConstraint("transcript_id", "kind", "last_index", "run",
+                         name="detection_jobs_window_key"),
         ForeignKeyConstraint(["call_id", "prison_id"], ["calls.id", "calls.prison_id"],
                              name="detection_jobs_call_fkey"),
         ForeignKeyConstraint(["transcript_id", "prison_id"],
@@ -421,6 +423,7 @@ class DetectionJob(Base):
     kind: Mapped[str]  # live_window or full
     first_index: Mapped[int]
     last_index: Mapped[int]
+    run: Mapped[int] = mapped_column(server_default=sql_text("1"))  # 2: asked for again
     status: Mapped[str] = mapped_column(server_default=sql_text("'queued'"))
     attempts: Mapped[int] = mapped_column(server_default=sql_text("0"))
     invalid_outputs: Mapped[int] = mapped_column(server_default=sql_text("0"))
@@ -437,6 +440,8 @@ class DetectionJob(Base):
     findings: Mapped[int] = mapped_column(server_default=sql_text("0"))
     rejected: Mapped[int] = mapped_column(server_default=sql_text("0"))
     error_code: Mapped[str | None]
+    summary: Mapped[str | None]  # of a finished transcript, in English, by the model
+    limits: Mapped[str | None]  # what the model says cannot be relied on
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     finished_at: Mapped[datetime | None]
 
@@ -475,6 +480,13 @@ class Detection(Base):
     certainty: Mapped[str]
     explanation: Mapped[str]
     innocent_reading: Mapped[str]
+    # None: found before migration 0017, or the model did not say.
+    explicitness: Mapped[str | None]
+    target: Mapped[str | None]  # words that a line really says
+    time_reference: Mapped[str | None]  # words that a line really says
+    uncertainty: Mapped[str | None]
+    review_steps: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), server_default=sql_text("'{}'::text[]"))
     start_ms: Mapped[int]
     end_ms: Mapped[int]
     channels: Mapped[list[str]] = mapped_column(ARRAY(Text))
@@ -522,8 +534,62 @@ class DetectionEvidence(Base):
     start_ms: Mapped[int]
     end_ms: Mapped[int]
     lang: Mapped[str | None]
-    timing: Mapped[str]
+    timing: Mapped[str]  # word: the time of the quote itself. Otherwise of its whole line
+    translation: Mapped[str | None]
+    translation_unsure: Mapped[bool] = mapped_column(server_default=sql_text("false"))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class ReportTranslation(Base):
+    """A call's report in another language (migration 0018). The report itself stays as it is."""
+
+    __tablename__ = "report_translations"
+    __table_args__ = (
+        ForeignKeyConstraint(["call_id", "prison_id"], ["calls.id", "calls.prison_id"],
+                             name="report_translations_call_fkey"),)
+    call_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    language: Mapped[str] = mapped_column(primary_key=True)
+    prison_id: Mapped[str]
+    # By a hash of the words translated: {"text": ..., "unsure": ...}
+    texts: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=sql_text("'{}'::jsonb"))
+    # By the same hash, why a translation did not pass our checks.
+    refused: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=sql_text("'{}'::jsonb"))
+    requested_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    finished_at: Mapped[datetime | None]
+    error_code: Mapped[str | None]
+    attempts: Mapped[int] = mapped_column(server_default=sql_text("0"))  # since the last end
+    requests: Mapped[int] = mapped_column(server_default=sql_text("0"))  # to the provider, ever
+    next_attempt_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    last_request_at: Mapped[datetime | None]
+    lease_owner: Mapped[str | None]
+    lease_until: Mapped[datetime | None]
+    model_name: Mapped[str | None]
+    prompt_version: Mapped[str | None]
+    input_tokens: Mapped[int] = mapped_column(server_default=sql_text("0"))
+    output_tokens: Mapped[int] = mapped_column(server_default=sql_text("0"))
+
+
+class VoiceEmotions(Base):
+    """How the voice sounded in each line of a transcript (migration 0019). Never a finding."""
+
+    __tablename__ = "voice_emotions"
+    __table_args__ = (
+        ForeignKeyConstraint(["transcript_id", "prison_id"],
+                             ["transcripts.id", "transcripts.prison_id"],
+                             name="voice_emotions_transcript_fkey", ondelete="CASCADE"),)
+    transcript_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    prison_id: Mapped[str]
+    status: Mapped[str] = mapped_column(server_default=sql_text("'queued'"))
+    # By the ID of the line: see emotion.py.
+    lines: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=sql_text("'{}'::jsonb"))
+    model_name: Mapped[str | None]
+    error_code: Mapped[str | None]
+    attempts: Mapped[int] = mapped_column(server_default=sql_text("0"))
+    next_attempt_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    lease_owner: Mapped[str | None]
+    lease_until: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    finished_at: Mapped[datetime | None]
 
 
 def _officer_fk(table: str, column: str) -> ForeignKeyConstraint:

@@ -5,6 +5,7 @@ import { ErrorNote, Loading, Panel } from "@/components/bits";
 import { dashboard } from "@/lib/api/endpoints";
 import type { Service } from "@/lib/api/types";
 import { timeOfDay, when } from "@/lib/format";
+import { Said, useWords } from "@/lib/language";
 import { useLive } from "@/lib/live";
 import { useLoad } from "@/lib/use-load";
 
@@ -14,6 +15,7 @@ const LOOK = {
 } as const;
 
 export function ServiceHealth() {
+  const { lang, t, l } = useWords();
   const { connection } = useLive();
   const health = useLoad("services", (signal) => dashboard.health(signal));
   const { reload } = health;
@@ -25,16 +27,16 @@ export function ServiceHealth() {
     off: { state: "unknown", detail: "Not used by your role." },
   } as const)[connection] };
   return (
-    <Panel title="System health" note={health.data && !health.error ? `Checked at ${timeOfDay(health.data.checkedAt)} IST, and again every 15 seconds.` : undefined} flush>
+    <Panel title={t("System health")} note={health.data && !health.error ? t("Checked at {time} IST, and again every 15 seconds.", { time: timeOfDay(health.data.checkedAt) }) : undefined} flush>
       {/* An old answer must not keep saying "running" once the service stops answering. */}
-      {health.error ? <div className="p-4"><ErrorNote error={health.error} retry={reload} /><p className="mt-2 text-sm text-muted-foreground">Until it answers, the state of every service is unknown.</p></div> : !health.data ? <Loading /> : (
+      {health.error ? <div className="p-4"><ErrorNote error={health.error} retry={reload} /><p className="mt-2 text-sm text-muted-foreground">{t("Until it answers, the state of every service is unknown.")}</p></div> : !health.data ? <Loading /> : (
         <ul className="divide-y">{[...health.data.services, socket].map((s) => {
           const [label, tone, Icon] = LOOK[s.state];
           return (
             <li key={s.name} className="grid gap-x-4 px-4 py-2.5 sm:grid-cols-[13rem_7rem_minmax(0,1fr)]">
-              <span className="font-medium">{s.name}</span>
-              <span className={`flex items-center gap-1.5 font-semibold ${tone}`}><Icon className="size-4" aria-hidden />{label}</span>
-              <span className="text-sm text-muted-foreground">{s.detail}{s.lastActivityAt && s.state !== "running" && ` Last activity: ${when(s.lastActivityAt)}.`}</span>
+              <span className="font-medium">{l(s.name)}</span>
+              <span className={`flex items-center gap-1.5 font-semibold ${tone}`}><Icon className="size-4" aria-hidden />{t(label)}</span>
+              <span className="text-sm text-muted-foreground"><Said>{s.detail}</Said>{s.lastActivityAt && s.state !== "running" && ` ${t("Last activity: {time}.", { time: when(s.lastActivityAt, lang) })}`}</span>
             </li>);
         })}</ul>
       )}

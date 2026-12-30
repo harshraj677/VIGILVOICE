@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from test_security import connect_as, probe  # noqa: F401  (probe is a fixture)
+from test_upload import stored
 
 from vigilvoice.api import create_app
 from vigilvoice.auth import is_local
@@ -88,7 +89,7 @@ def test_v2_the_worker_requeues_an_interrupted_call(cfg: Settings, db: Database)
 # Behaviour that held up but had no test
 
 def damage(cfg: Settings) -> Path:
-    [original] = [p for p in cfg.audio_storage_path.rglob("*") if p.is_file()]
+    [original] = stored(cfg)
     original.chmod(0o600)
     original.write_bytes(b"damaged")
     return original

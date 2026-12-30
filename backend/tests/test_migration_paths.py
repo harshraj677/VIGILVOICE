@@ -20,6 +20,8 @@ from vigilvoice.db import (API_ROLE, WORKER_ROLE, OldSchema, make_app_engine, ma
                            make_sessions, transaction, verify)
 from vigilvoice.verify_audit import verify_chain
 
+NEWER = ("0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019")
+
 
 @pytest.fixture
 def base() -> Iterator[Database]:
@@ -30,7 +32,7 @@ def module_04(db: Database, folder: Path) -> Config:
     """The migrations as they were on feature/module-04-alerts: 0008 follows 0007."""
     shutil.copytree(ROOT / "migrations", folder / "migrations")
     versions = folder / "migrations" / "versions"
-    for later in ("0009", "0010", "0011", "0012"):  # 0012 may not be adopted
+    for later in ("0009", "0010", "0011", *NEWER):  # 0012 may not be adopted
         for file in versions.glob(f"{later}_*.py"):
             file.unlink()
     alerts = versions / "0008_alerts.py"
@@ -62,10 +64,13 @@ def fill(db: Database, alerts: bool = True) -> None:
 
 def rows(db: Database) -> dict[str, Any]:
     """Every row of every table. The columns that a migration adds are left out."""
+    added = ("reprocess_requested_at,analysis_requested_at,run,summary,limits,explicitness,target,"
+             "time_reference,uncertainty,review_steps,translation,translation_unsure")
     tables = [r[0] for r in query(db.owner, "SELECT tablename FROM pg_tables WHERE "
                                   "schemaname='public' AND tablename <> 'alembic_version'")]
     return {t: sorted(str(r[0]) for r in query(
-        db.owner, f"SELECT to_jsonb(t) - 'reprocess_requested_at' FROM {t} t")) for t in tables}
+        db.owner, f"SELECT to_jsonb(t) - string_to_array('{added}', ',') FROM {t} t"))
+        for t in tables}
 
 
 def schema(db: Database) -> list[str]:
@@ -118,12 +123,12 @@ def starts(db: Database) -> None:
     asyncio.run(go())
 
 
-@pytest.mark.parametrize("start", ["0007", "0009", "0010", "0011", "0008"])
+@pytest.mark.parametrize("start", ["0007", "0009", "0010", "0011", "0008", *NEWER[1:]])
 def test_a_database_from_main_upgrades(base: Database, clean: list[str], start: str,
                                        tmp_path: Path) -> None:
-    """0011 is main today. 0008 comes after it."""
+    """0008 comes after 0011, 0013 after 0008, and the rest in order."""
     command.upgrade(base.alembic(), start)
-    fill(base, alerts=start == "0008")
+    fill(base, alerts=start in ("0008", *NEWER))
     if start != "0007":
         sign_ins(base)
     before = rows(base)

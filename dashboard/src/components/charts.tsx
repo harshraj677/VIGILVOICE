@@ -1,20 +1,25 @@
 "use client";
+import type { LucideIcon } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { plural, words } from "@/lib/format";
+import { useWords } from "@/lib/language";
 import type { Count } from "@/lib/stats";
 
-interface Chart { rows: Count[]; head: string; unit: string }
+const UNIT = { alert: ["{n} alert", "{n} alerts", "Alerts"], incident: ["{n} incident", "{n} incidents", "Incidents"], recording: ["{n} recording", "{n} recordings", "Recordings"] } as const;
+type Unit = keyof typeof UNIT;
+interface Chart { rows: Count[]; head: string; unit: Unit }
 
 const ink = "var(--muted-foreground)";
-function Tip({ active, payload, unit }: { unit: string; active?: boolean; payload?: readonly { payload?: Count }[] }) {
+function Tip({ active, payload, unit }: { unit: Unit; active?: boolean; payload?: readonly { payload?: Count }[] }) {
+  const { tn } = useWords();
   const row = payload?.[0]?.payload;
   if (!active || !row) return null;
-  return <div className="rounded-md border bg-card px-3 py-2 text-sm shadow-md"><p className="font-semibold tabular-nums">{plural(row.count, unit)}</p><p className="text-muted-foreground">{row.label}</p></div>;
+  return <div className="rounded-md border bg-card px-3 py-2 text-sm shadow-md"><p className="font-semibold tabular-nums">{tn(row.count, UNIT[unit][0], UNIT[unit][1])}</p><p className="text-muted-foreground">{row.label}</p></div>;
 }
 function AsTable({ rows, head, unit }: Chart) {
+  const { t } = useWords();
   return (
-    <details className="mt-3 text-sm print:hidden"><summary className="text-muted-foreground">Show as a table</summary>
-      <table className="mt-2 w-full"><thead><tr className="border-b text-left"><th className="py-1 font-medium">{head}</th><th className="py-1 text-right font-medium">{words(unit)}s</th></tr></thead>
+    <details className="mt-3 text-sm print:hidden"><summary className="text-muted-foreground">{t("Show as a table")}</summary>
+      <table className="mt-2 w-full"><thead><tr className="border-b text-left"><th className="py-1 font-medium">{head}</th><th className="py-1 text-right font-medium">{t(UNIT[unit][2])}</th></tr></thead>
         <tbody>{rows.map((r) => <tr key={r.key} className="border-b last:border-0"><td className="py-1">{r.label}</td><td className="py-1 text-right tabular-nums">{r.count}</td></tr>)}</tbody></table>
     </details>
   );
@@ -39,9 +44,10 @@ export function Bars({ rows, head, unit = "alert" }: Partial<Pick<Chart, "unit">
 }
 /** Counts by day: columns on one baseline. */
 export function Columns({ rows, head, unit = "alert" }: Partial<Pick<Chart, "unit">> & Omit<Chart, "unit">) {
+  const { t } = useWords();
   return (
     <figure>
-      <div role="img" aria-label={`${head}, ${rows[0]?.label} to ${rows.at(-1)?.label}. The table below has each value.`} className="h-56">
+      <div role="img" aria-label={t("{head}, {from} to {to}. The table below has each value.", { head, from: rows[0]?.label ?? "", to: rows.at(-1)?.label ?? "" })} className="h-56">
         <ResponsiveContainer>
           <BarChart data={rows} margin={{ left: -18, right: 4, top: 8, bottom: 0 }} accessibilityLayer={false}>
             <CartesianGrid vertical={false} stroke="var(--border)" />
@@ -56,6 +62,6 @@ export function Columns({ rows, head, unit = "alert" }: Partial<Pick<Chart, "uni
     </figure>
   );
 }
-export function Tile({ label, value, note }: { label: string; value: React.ReactNode; note?: React.ReactNode }) {
-  return <div className="min-w-0 rounded-lg border bg-card px-4 py-3"><p className="text-sm font-medium text-muted-foreground">{label}</p><p className="mt-1 text-2xl font-semibold">{value}</p>{note && <p className="mt-0.5 text-sm text-muted-foreground">{note}</p>}</div>;
+export function Tile({ label, value, note, icon: Icon }: { label: string; value: React.ReactNode; note?: React.ReactNode; icon?: LucideIcon }) {
+  return <div className="flex min-w-0 items-start gap-3 rounded-lg border bg-card px-4 py-3 shadow-[0_1px_3px_rgb(13_58_117/0.08)]">{Icon && <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-secondary text-primary max-sm:hidden"><Icon className="size-5" aria-hidden /></span>}<div className="min-w-0"><p className="text-sm font-medium text-muted-foreground">{label}</p><p className="mt-1 text-2xl font-semibold">{value}</p>{note && <p className="mt-0.5 text-sm text-muted-foreground">{note}</p>}</div></div>;
 }

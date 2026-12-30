@@ -189,7 +189,10 @@ def test_an_alert_follows_its_finding_when_severity_rises(cfg: Settings, db: Dat
     [after] = query(db.owner, "SELECT id::text, severity FROM alerts")
     assert before[1] == "medium" and (after[0], after[1]) == (before[0], "high")
     assert steps(client, before[0]) == ["created", "severity_raised"]
-    assert [t for t, _ in events(db)] == ["alert.created", "alert.updated"]
+    # A higher severity, and one more line quoted: an officer who reads it is told of both.
+    assert [(t, p.get("change")) for t, p in events(db)] == [
+        ("alert.created", None), ("alert.updated", "severity_raised"),
+        ("alert.updated", "evidence_added")]
 
 
 def test_words_after_an_unclear_closure_raise_a_new_alert(cfg: Settings, db: Database,

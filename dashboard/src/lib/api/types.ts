@@ -28,12 +28,25 @@ export interface Alert {
   acknowledgedAt: string | null; reviewStartedAt: string | null; escalatedAt: string | null;
   closure: { assessment: "confirmed" | "unclear" | "false_alarm"; reason: string; closedBy: string; closedAt: string } | null;
   createdAt: string; updatedAt: string;
+  /** Only when the list was asked for quotes. Null for a help request. */ preview?: AlertPreview | null;
+}
+export type Timing = "word" | "provider" | "estimated";
+export interface QuotedWords {
+  quote: string; language: string | null; translation: string | null; translationUnsure: boolean;
+  speaker: string | null; startMs: number; endMs: number; timing: Timing;
+  /** Only when the list was asked for a language. Null: none is kept. */ localized?: { text: string; unsure: boolean } | null;
+}
+/** The first quote, and every quote of the finding in `words`. */
+export interface AlertPreview extends QuotedWords {
+  quotes: number; words: QuotedWords[]; target: string | null; explanation: string; severityReason: string; notFoundAgain?: boolean;
+  explanationLocalized?: { text: string; unsure: boolean } | null;
 }
 export interface Finding {
   detectionId: string; callId: string; category: AlertCategory; severity: Severity;
   explanation: string; innocentReading: string | null; startMs: number | null; endMs: number | null;
   channels: string[]; languages: string[]; certainty: string; specificity: string; immediacy: string;
   transcriptIncomplete: boolean; timesSeen: number;
+  explicitness: string | null; target: string | null; timeReference: string | null; uncertainty: string | null; reviewSteps: string[]; severityReason: string;
   /** Null when no words in the transcript support a harmless reading, or, in older findings, when none was given. */
   innocentReadingSupported?: boolean;
   interpretation?: string | null; indicators?: string[]; spokenLanguage?: string | null; scripts?: string[];
@@ -43,10 +56,11 @@ export interface Finding {
   review: { outcome: "concern" | "no_concern"; reviewedBy: string; reviewedAt: string | null; note: string | null } | null;
   createdAt: string;
 }
-export interface AlertDetail extends Alert { notice: string; finding: Finding | null; transcriptId: string | null; incidentIds: string[] }
+export interface AlertDetail extends Alert { notice: string; finding: Finding | null; voice?: FindingVoice | null; transcriptId: string | null; incidentIds: string[] }
 export interface Quote {
   segmentId: string; quote: string; channel: string | null; startMs: number; endMs: number;
-  language: string | null; timing: "provider" | "estimated";
+  language: string | null; timing: Timing; translation: string | null; translationUnsure: boolean;
+  /** Where the words stand in their line. */ mark?: { start: number; end: number } | null;
 }
 export interface ContextLine {
   segmentId: string; index: number; channel: string | null; startMs: number; endMs: number;
@@ -115,7 +129,12 @@ export interface CodeWord {
 }
 export interface CodeWordChange { action: string; officerId: string; detail: Record<string, unknown>; at: string }
 export interface LiveTranscript { status: string | null; segments: Line[]; gaps: Gap[]; nextAfterIndex: number }
-export interface LiveHealth { captureAvailable: boolean; workers: number; /** Local stand-ins answer instead of a real AI. */ standIns?: boolean; lastHeartbeatAt: string | null }
+export interface LiveHealth {
+  captureAvailable: boolean; workers: number; lastHeartbeatAt: string | null;
+  /** Local stand-ins answer instead of a real AI. */ standIns?: boolean;
+  /** What a worker cannot do because of its setup, such as a refused API key. */
+  faults?: { service: string; code: string; detail: string }[];
+}
 
 export interface TranscriptStatus {
   callId: string; callStatus: string; currentVersion: number | null;
@@ -131,6 +150,40 @@ export interface Analysis {
   callId: string; monitored: boolean; callStatus: string;
   analysis: "not_analysed" | "not_started" | "in_progress" | "incomplete" | "done";
   detections: { pendingReview: number; reviewed: number };
+  voice?: VoiceState;
+}
+/** How a voice sounded, by a model on the backend's own computer. No severity depends on it. */
+export type Emotion = "anger" | "fear" | "distress" | "sadness" | "disgust" | "happiness" | "surprise" | "calm";
+export type VoiceState = "off" | "no_recording" | "not_started" | "in_progress" | "done" | "failed";
+export interface VoiceLine {
+  segment_id: string; speaker_id: string | null; start_time: number; end_time: number;
+  emotion: Emotion | null; /** Why there is none. */ unsure: "short" | "quiet" | "mixed" | null; confidence: number; scores: Record<string, number>; flagged: boolean;
+}
+export interface FindingVoice { fit: "fits" | "other_emotion" | "calm" | "unclear"; emotions: Emotion[] }
+
+/** The intelligence report of a call. Its fields have the names of the specification; times are seconds. */
+export interface ReportQuote {
+  segment_id: string; evidence_text: string; language: string | null; translated_evidence: string | null; translation_uncertain: boolean;
+  speaker_id: string | null; start_time: number; end_time: number; timing: Timing; mark: { start: number; end: number };
+}
+export interface ReportLine { segment_id: string; speaker_id: string | null; start_time: number; language: string | null; text: string }
+export interface ReportFinding {
+  finding_id: string; alert_id: string | null; review_status: string; assigned_officer: string | null;
+  verdict: "not_verified" | "officer_confirmed" | "officer_unclear" | "officer_false_alarm";
+  not_found_again?: boolean; also_flagged_as?: AlertCategory[]; threat_category: AlertCategory; risk_severity: Severity; severity_reason: string;
+  explicitness: "explicit" | "implied" | "unclear" | null; specificity: "none" | "some" | "high"; immediacy: "none" | "days" | "now"; certainty: "low" | "medium" | "high";
+  mentioned_target: string | null; time_reference: string | null;
+  evidence: ReportQuote[]; context_before: ReportLine[]; context_after: ReportLine[];
+  contextual_explanation: string; alternative_interpretation: string; uncertainty_notes: string[]; recommended_review_actions: string[];
+  voice?: FindingVoice | null;
+}
+export interface CallReport {
+  notice: string; recording_id: string; transcript_id: string | null; transcript_version: number | null;
+  analysis: Analysis["analysis"]; can_analyse_again: boolean; outdated: boolean; language: string[]; duration: number | null;
+  conversation_summary: string | null; overall_risk: Severity | null; overall_risk_reason: string; requires_human_review: boolean;
+  threat_categories: { category: AlertCategory; findings: number; highest_severity: Severity }[];
+  findings: ReportFinding[]; uncertainty_notes: string[]; recommended_review_actions: string[]; quotes_left_out: number;
+  voice?: { state: VoiceState; error: string | null; model: string | null; lines: VoiceLine[] };
 }
 
 /** Noticed in an interim line: a word pattern or a listed code word. Never stored. */
@@ -141,7 +194,7 @@ export interface Version { contract: number; build: string; startedAt: string; s
 /** Anything from the event feed. Unknown types are ignored. */
 export interface LiveEvent {
   type: string; eventId?: number; callId?: string; at?: string;
-  alertId?: string; incidentId?: string; severity?: Severity; category?: AlertCategory;
+  alertId?: string; detectionId?: string | null; incidentId?: string; severity?: Severity; category?: AlertCategory;
   status?: string; assignedTo?: string | null; change?: string; source?: string;
   channel?: string; text?: string; language?: string | null; segmentId?: string | number;
   startMs?: number; endMs?: number; reason?: string; code?: string; timing?: string;
@@ -162,14 +215,15 @@ export interface Summary {
   incidents: Tally; /** null for a role that sees totals only */ activity: Act[] | null;
 }
 export interface StoredCall {
-  callId: string; source: "live" | "upload"; status: string; monitored: boolean; startedAt: string; endedAt: string | null;
+  callId: string; /** As it was uploaded. Recordings from before it was kept have none. */ fileName?: string | null; source: "live" | "upload"; status: string; monitored: boolean; startedAt: string; endedAt: string | null;
   failure: string | null; failedAt: string | null; authorityRef: string | null; hasAudio: boolean;
   transcript: { status: string; version: number; languages: string[]; durationMs: number | null; gaps: number; completedAt: string | null } | null;
   durationMs: number | null; alerts: number; pendingAlerts: number;
 }
 export interface StoredCallDetail extends StoredCall { noticePlayedAt: string | null; timing: "provider" | "estimated" | null }
 export interface Hit {
-  callId: string; source: "live" | "upload"; startedAt: string; segmentId: string; startMs: number;
+  callId: string; fileName?: string | null; /** Whether the letters themselves were found, or a name that sounds like them. */ match?: "letters" | "sound"; marks?: { start: number; end: number }[];
+  source: "live" | "upload"; startedAt: string; segmentId: string; startMs: number;
   timing: "provider" | "estimated"; channel: string | null; speaker: string | null; language: string | null; text: string;
 }
 export type GroupBy = "day" | "week" | "month";

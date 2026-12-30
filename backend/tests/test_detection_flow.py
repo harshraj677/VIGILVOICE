@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 
 from conftest import DEV, Database, make_database, query
 from test_live import CATALOG
+from vigilvoice import heartbeat
 from vigilvoice.config import Settings
 from vigilvoice.db import WORKER_ROLE, make_app_engine, make_sessions
 from vigilvoice.detection import NO_ALTERNATIVE, ProviderFailure, Reply, Window
@@ -256,6 +257,53 @@ def test_provider_failures_are_bounded_and_never_silent(cfg: Settings, db: Datab
     assert query(db.owner, "SELECT status FROM calls WHERE id=:c", c=call_id) == [("analysing",)]
 
 
+@pytest.mark.parametrize("code", ["auth:401", "auth:403", "model:404"])
+def test_a_refused_key_or_model_ends_in_silence_and_not_in_endless_requests(
+        cfg: Settings, db: Database, code: str) -> None:
+    for _ in range(3):
+        call_with(db, THREAT)
+    fake = Scripted()
+    fake.queue = [ProviderFailure("setup", code)] * 50
+    now = [0.0]
+
+    async def go() -> DetectionWorker:
+        engine = make_app_engine(cfg.worker_database_url, WORKER_ROLE)
+        worker = DetectionWorker(cfg, WorkerDetections(make_sessions(engine), cfg, fake), fake,
+                                 clock=lambda: now[0])
+        for _ in range(100):  # a day and more, in quarters of an hour
+            await worker.run_once()
+            await asyncio.to_thread(query, db.owner,
+                                    "UPDATE detection_jobs SET next_attempt_at=now()")
+            now[0] += 900
+        await engine.dispose()
+        return worker
+
+    worker = asyncio.run(go())
+    assert len(fake.windows) == 4 and worker.blocked_until == float("inf")
+    assert heartbeat._faults["detection"] == f"fake_{code}"  # with its provider
+    assert {j[1:3] for j in jobs(db)} == {("queued", 0)}  # no call is lost or to blame
+    heartbeat.fault("detection", None)
+
+
+def test_requests_that_are_all_refused_pause_the_worker(cfg: Settings, db: Database) -> None:
+    for _ in range(6):
+        call_with(db, THREAT)
+    fake = Scripted()
+    fake.queue = [ProviderFailure("refused", "refused:400")] * 6
+    worker = run(cfg, fake)
+    assert len(fake.windows) == 3 and worker.blocked_kind == "setup"
+    heartbeat.fault("detection", None)
+
+
+def test_an_outage_does_not_cost_a_request_for_every_window(cfg: Settings, db: Database) -> None:
+    for _ in range(6):
+        call_with(db, THREAT)
+    fake = Scripted()
+    fake.queue = [ProviderFailure("transient", "transient:503")] * 20
+    worker = run(cfg, fake, detection_retry_s=60)
+    assert len(fake.windows) == 3 and worker.blocked_kind == "transient"
+
+
 def test_a_rate_limit_pauses_the_worker_and_the_job_waits(cfg: Settings, db: Database) -> None:
     call_with(db, THREAT)
     fake = Scripted()
@@ -330,6 +378,113 @@ def test_live_windows_merge_repeats_and_only_raise_severity(cfg: Settings, db: D
     # Window 2 raised the severity and added a line; window 3 added nothing.
     assert actions(db).count("detection_updated") == 2
     assert query(db.owner, "SELECT status FROM calls WHERE id=:c", c=call_id) == [("live",)]
+
+
+def two_threats(window: Window) -> str:
+    """Two people threatened in one minute, each with words and reasons of their own."""
+    found = []
+    for x in window.lines:
+        for name, quote in (("Ravi", "I will break Ravi's legs"),
+                            ("Suresh", "Suresh will not wake up tomorrow")):
+            if quote in x.text:
+                found.append({"category": "threat", "specificity": "some", "immediacy": "none",
+                              "certainty": "medium", "target": name,
+                              "explanation": f"A threat against {name}.",
+                              "alternatives": [{"segment_id": f"s{x.segment_id}", "quote": quote,
+                                                "reading": "Could be anger only."}],
+                              "evidence": [{"segment_id": f"s{x.segment_id}", "quote": quote}]})
+    return json.dumps({"findings": found})
+
+
+@pytest.mark.parametrize("lines", [
+    [("inmate", "I will break Ravi's legs.", "en"),
+     ("inmate", "And Suresh will not wake up tomorrow.", "en")],
+    [("inmate", "I will break Ravi's legs, and Suresh will not wake up tomorrow.", "en")]])
+def test_two_threats_in_one_minute_stay_two_findings(
+        cfg: Settings, db: Database, lines: list[tuple[str, str, str | None]]) -> None:
+    call_with(db, lines)
+    run(cfg, Scripted(two_threats))
+    rows = query(db.owner, "SELECT d.target, d.explanation, array_agg(e.quote) FROM detections d "
+                 "JOIN detection_evidence e ON e.detection_id=d.id GROUP BY d.id ORDER BY 1")
+    assert [tuple(r) for r in rows] == [
+        ("Ravi", "A threat against Ravi.", ["I will break Ravi's legs"]),
+        ("Suresh", "A threat against Suresh.", ["Suresh will not wake up tomorrow"])]
+    assert query(db.owner, "SELECT count(*) FROM alerts") == [(2,)]
+
+
+def test_later_windows_keep_two_threats_apart(cfg: Settings, db: Database) -> None:
+    _, run_id = call_with(db, [("inmate", "I will break Ravi's legs.", "en")], source="live",
+                          status="processing")
+    fake = Scripted(two_threats)
+    run(cfg, fake, detection_debounce_s=0)
+    add_line(db, run_id, "prison-a", 1, "inmate", "And Suresh will not wake up tomorrow.", "en")
+    run(cfg, fake, detection_debounce_s=0)
+    add_line(db, run_id, "prison-a", 2, "outside", "Stop it.", "en")
+    run(cfg, fake, detection_debounce_s=0)
+    assert query(db.owner, "SELECT target, times_seen FROM detections ORDER BY 1") == [
+        ("Ravi", 3), ("Suresh", 2)]
+    assert query(db.owner, "SELECT count(*) FROM alerts") == [(2,)]
+
+
+def test_a_live_call_comes_before_a_recording(cfg: Settings, db: Database) -> None:
+    call_with(db, THREAT)
+    live, _ = call_with(db, THREAT, source="live", status="processing")
+    fake = Scripted()
+    run(cfg, fake)
+    assert len(fake.windows) == 2 and fake.windows[0].call_id == live
+
+
+def test_a_long_recording_does_not_hold_up_a_live_alert(cfg: Settings, db: Database) -> None:
+    """The real loop of the worker. The FAKE model needs 4 s for a recording and 0.2 s for a
+    live window, so with one lane
+    the live alert came after 3 s here: when the recording was done."""
+    call_with(db, THREAT)
+
+    class Slow(Scripted):
+        async def classify(self, window: Window) -> Reply:
+            await asyncio.sleep(4 if window.full else 0.2)
+            return await super().classify(window)
+
+    async def go() -> float:
+        engine = make_app_engine(cfg.worker_database_url, WORKER_ROLE)
+        fake = Slow(quoting("I will break his legs", "threat"))
+        worker = DetectionWorker(cfg, WorkerDetections(make_sessions(engine), cfg, fake), fake)
+        stop = asyncio.Event()
+        running = asyncio.create_task(worker.run(stop))
+        try:
+            await asyncio.sleep(1.2)  # the recording is being read by now
+            live, _ = await asyncio.to_thread(call_with, db, THREAT, "prison-a", "live",
+                                              "processing")
+            began = asyncio.get_running_loop().time()
+            while not await asyncio.to_thread(
+                    query, db.owner, "SELECT 1 FROM alerts WHERE call_id=:c", c=live):
+                await asyncio.sleep(0.02)
+            return asyncio.get_running_loop().time() - began
+        finally:
+            stop.set()
+            await running
+            await engine.dispose()
+
+    waited = asyncio.run(asyncio.wait_for(go(), 20))
+    print(f"live alert after {waited:.2f} s")
+    assert waited < 2
+
+
+def test_windows_missed_in_an_outage_cost_one_request(cfg: Settings, db: Database) -> None:
+    _, run_id = call_with(db, THREAT, source="live", status="processing")
+    fake = Scripted()
+    fake.queue = [ProviderFailure("rate", "rate_limited:429")]
+    run(cfg, fake, detection_debounce_s=0)
+    for i in range(3, 6):
+        add_line(db, run_id, "prison-a", i, "inmate", f"Line {i}.", "en")
+        fake.queue = [ProviderFailure("rate", "rate_limited:429")]
+        run(cfg, fake, detection_debounce_s=0)
+    query(db.owner, "UPDATE detection_jobs SET next_attempt_at=now()")
+    fake.windows, fake.queue = [], []
+    run(cfg, fake, detection_debounce_s=0)
+    [window] = fake.windows
+    assert len(window.lines) == 6  # every line was still read
+    assert [j[4] for j in jobs(db)][:-1] == ["superseded"] * 3
 
 
 def test_live_windows_wait_for_new_lines_and_the_pause(cfg: Settings, db: Database) -> None:

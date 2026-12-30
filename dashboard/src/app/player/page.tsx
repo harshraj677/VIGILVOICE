@@ -1,20 +1,20 @@
 "use client";
 import { useSearchParams } from "next/navigation";
-import { AudioPlayer, usePlayback } from "@/components/audio-player";
-import { PageHeader, Panel, TextLink } from "@/components/bits";
+import { PageHeader, TextLink } from "@/components/bits";
+import { CallView } from "@/components/call-view";
 import { StoredCalls } from "@/components/open-call";
-import { TranscriptView } from "@/components/transcript";
+import { useWords } from "@/lib/language";
 
 export default function PlayerPage() {
+  const { t } = useWords();
   const id = useSearchParams().get("id");
-  const playback = usePlayback(id);
   return (
     <>
-      <title>Audio player · VIGILVOICE</title>
-      <PageHeader title="Audio player" actions={id && <TextLink href="/player">Choose another recording</TextLink>}>
-        {id ? "Select a time in the transcript to hear it from there. Each playback is recorded in the audit log." : "Choose a recording to listen to it beside its transcript."}
+      <title>{`${t("Audio player")} · VIGILVOICE`}</title>
+      <PageHeader title={t("Audio player")} actions={id && <TextLink href="/player">{t("Choose another recording")}</TextLink>}>
+        {id ? t("Select a time in the transcript to hear it from there. Each playback is recorded in the audit log.") : t("Choose a recording to listen to it beside its transcript.")}
       </PageHeader>
-      {id ? <div className="space-y-4"><Panel className="z-10 lg:sticky lg:top-16"><AudioPlayer key={id} callId={id} playback={playback} /></Panel><TranscriptView key={`t${id}`} callId={id} onTime={playback.playFrom} /></div>
+      {id ? <CallView key={id} callId={id} />
         : <StoredCalls page="/player" />}
     </>
   );

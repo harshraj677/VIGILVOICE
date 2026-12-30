@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from conftest import DEV, Database, query
-from test_detection_real import CASES, _classify, score, window
+from test_detection_real import CASES, classify, score, window
 from test_gemini_file_real import check_times, silence, stored, wav_bytes
 from test_gemini_real import CALL, Records, check as check_speech, report, similarity, speech, stream
 from test_processing import FFMPEG
@@ -125,9 +125,9 @@ def test_real_detection_on_the_labelled_cases() -> None:
 
     async def one(case: dict[str, Any]) -> dict[str, Any]:
         async with gate:
-            answer = await _classify(classifier, case)  # type: ignore[arg-type]
+            answer = await classify(classifier, case)
             if "invalid" in answer:  # the worker asks again too
-                answer = await _classify(classifier, case) | {  # type: ignore[arg-type]
+                answer = await classify(classifier, case) | {
                     "invalid_before": answer["invalid"]}
             return answer
 
@@ -140,11 +140,12 @@ def test_real_detection_on_the_labelled_cases() -> None:
                    "run_at": datetime.now(UTC).isoformat(), "note": "synthetic cases only",
                    "score": scored, "results": results})
     print(json.dumps(scored, indent=1))
-    assert not scored["case_results"]["failed"], scored
-    assert "weapon_hi" in scored["case_results"]["correct"]
-    assert "coercion_kn_en" in scored["case_results"]["correct"]
+    lists = scored["lists"]
+    assert not lists["failed"], scored
+    wrong = {x.split(":")[0] for found in lists.values() for x in found}
+    assert not {"weapon_hi", "coercion_kn_en"} & wrong, scored
     # A model's answers vary: this fails on a clear change for the worse, not on one case.
-    assert len(scored["harmless_flagged"]) <= 2 and len(scored["case_results"]["missed"]) <= 2
+    assert len(lists["false_alarm"]) <= 2 and len(lists["missed"]) + len(lists["weak"]) <= 2
 
 
 LAUGHTER: list[tuple[str, bool, list[list[str]]]] = [

@@ -86,6 +86,11 @@ def notes(cfg: Settings) -> list[str]:
         if names:
             found.append(f"{what}: " + ", then ".join(
                 f"{n} ({model_of(cfg, task, n)})" for n in names) + ".")
+    if not cfg.emotion_enabled:
+        found.append("EMOTION_ENABLED is off: reports say nothing about the voices.")
+    elif not (cfg.emotion_model_path / "model.onnx").is_file():
+        found.append("EMOTION_ENABLED is on but its model is missing. Run: "
+                     "python tools/make_emotion_model.py")
     if shutil.which(cfg.ffmpeg_path) is None:
         found.append("ffmpeg was not found: recordings cannot be converted.")
     if cfg.dev_auth:

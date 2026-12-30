@@ -149,7 +149,7 @@ converted, and wait as `queued`.
 | `GET /v1/live-sessions/{callId}/transcript?afterIndex=&limit=` | | `{ callId, machineTranscript, status, segments: [{ id, index, startMs, endMs, channel, language, text, timing }], gaps, nextAfterIndex }`. `404` for a private call |
 | `GET /v1/live/contacts` | | `{ contacts: [{ inmateId, prisonerNo, inmateName, contactId, relation, phoneEnd, private }] }`, verified contacts of this prison only. Audited |
 | `POST /v1/live/ws-tickets` | | `201 { ticket, expiresInSeconds }`, one use |
-| `GET /v1/live/health` | | `{ captureAvailable, workers, lastHeartbeatAt, storageFull, standIns }`. `standIns`: local test programs answer instead of a real AI (their model names contain `stand-in`) |
+| `GET /v1/live/health` | | `{ captureAvailable, workers, lastHeartbeatAt, storageFull, standIns, faults: [{ service, code, detail }] }`. `standIns`: local test programs answer instead of a real AI (their model names contain `stand-in`). `faults`: what a worker cannot do because of its setup, such as a refused API key |
 
 **A party's device.** `Authorization: Bearer <the party's token>`; an officer's cookie is
 ignored. `401` when the token is not valid or older than 2 minutes, `409` when the call is over.
@@ -201,6 +201,45 @@ listener token, no notice, no transcript and no analysis.
 `analysis` is one of `not_analysed` (a private call), `not_started`, `in_progress`,
 `incomplete` (a job failed or needs a person; **never shown as "nothing found"**) and
 `done`.
+
+| `GET /v1/calls/{callId}/report` | | The conversation report, below. Audited as `intelligence_report_open` |
+| `POST /v1/calls/{callId}/analyse` | | `202 { callId, analysis: "in_progress" }`. `409`: `analysis_waiting`, `analysis_no_transcript`, `analysis_not_monitored`. Audited |
+
+**The report** uses the names of its own specification: snake_case, and times in **seconds**
+(everywhere else: camelCase and milliseconds). Schema: `Report` in `backend/vigilvoice/intelligence.py`.
+Main fields: `recording_id`, `analysis`, `language`, `conversation_summary`, `overall_risk` (`null` when nothing
+was found or it was not assessed; read `overall_risk_reason`), `threat_categories`, `findings`,
+`uncertainty_notes`, `recommended_review_actions`, `requires_human_review`, `quotes_left_out`. Each finding has
+`threat_category`, `risk_severity`, `severity_reason`, `contextual_explanation`, `alternative_interpretation`,
+`verdict`, `not_found_again` (by the newest analysis; it stays open), `also_flagged_as` (other categories with
+the same words) and `evidence`: `evidence_text`, `translated_evidence`, `speaker_id`, `start_time`, `end_time`, `timing`
+(`word`, `provider` for the line, `estimated`) and `mark` (`start`, `end` in the line, in UTF-16 units).
+
+| `GET /v1/calls/{callId}/report/translation?language=kn&content=true` | | The report's wording in Kannada (`kn`) or Hindi (`hi`), below. Audited as `report_translation_open`; `content=false` gives only the state and is not |
+| `POST /v1/calls/{callId}/report/translation?language=kn` | | `202`, the same answer. Asks for what is missing; does nothing if nothing is. Audited as `report_translation_requested`. **Analyses nothing** |
+
+**How the voice sounds** (30 December 2026). The report has `voice`: `{ state, error, model, lines }`. `state` is `off`,
+`no_recording`, `not_started`, `in_progress`, `done` or `failed`; each line has `segment_id`, `speaker_id`, `start_time`, `end_time`,
+`emotion` (`anger`, `fear`, `distress`, `sadness`, `disgust`, `happiness`, `surprise`, `calm`, or `null` with `unsure`: `short`, `quiet`,
+`mixed`), `confidence` (**not a chance of being right**), `scores` and `flagged`. Each finding, and `GET /v1/alerts/{alertId}`, has
+`voice`: `{ fit, emotions }` or `null`; `fit` is `fits`, `other_emotion`, `calm` or `unclear`. `/analysis` has `voice`, the state alone.
+**No severity depends on any of it.** Details: `backend/docs/VOICE_EMOTION.md`.
+
+**The report in Kannada or Hindi** (30 December 2026). The report itself is the same in every language. The translation is
+`{ recording_id, language, state, reason, not_translated, texts, quotes }`: `state` is `ready`, `waiting`, `missing`,
+`partial` or `unavailable`; `texts` gives `{ text, uncertain, fixed }` by the **exact English text** of the report; each of
+`quotes` has `segment_id`, `start` and `end` (as `mark`), `text` and `uncertain`. **A text that is not there has no
+translation: show the original and say so.** `GET /v1/alerts?quotes=true&language=kn` adds `explanationLocalized` to
+a preview and `localized` to each of its `words`: `{ text, unsure }`, or `null` when none is kept. It asks for none.
+Details: `backend/docs/REPORT_LANGUAGES.md`.
+
+Added to a detection (all may be `null` for older ones): `explicitness`, `target`, `timeReference`,
+`uncertainty`, `reviewSteps`, `severityReason`; to its evidence: `translation`, `translationUnsure`, `mark`.
+`GET /v1/alerts?quotes=true` adds `preview` to each alert (`quote`, `translation`, `startMs`, `timing`,
+`explanation`, …, or `null`) and is audited as `alert_quotes_shown`. `words` holds every quote in order of
+time, each with `startMs` and `endMs`; `severityReason`, `target` and `notFoundAgain` belong to the finding. With
+`detectionId` it gives one alert, as the banners use it. The event `alert.updated` has `change: "evidence_added"`
+when a finding quotes more words.
 
 **The detection object.** This is the stable structure Module 4 consumes:
 
@@ -495,7 +534,10 @@ Also not built: blind samples and windows whose AI output was invalid (G9).
 
 The dashboard is built. Its own endpoints are under `/v1/dashboard`: see
 [its report](VIGILVOICE_DOCS/05_MODULE_5_OFFICER_DASHBOARD/MODULE_05_FINAL_REPORT.md#endpoints).
-These endpoints of the specification have other paths there, or are not built:
+Added on 30 December 2026: `GET /v1/dashboard/calls` takes `q` (call number, file name or authority), `category` and
+`waiting=true`, and each call has `fileName` (`null` if it was not kept). `GET /v1/dashboard/search` also finds names
+that sound alike in Latin, Hindi or Kannada letters; each result has `match` (`letters` or `sound`) and `marks`
+(UTF-16 units). These endpoints of the specification have other paths there, or are not built:
 `GET /v1/dashboard/summary`, `GET /v1/calls?status=live`,
 `GET /v1/search`, `GET /v1/reports`, `GET /v1/audit`, `/v1/admin/*`.
 

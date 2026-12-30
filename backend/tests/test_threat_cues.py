@@ -154,15 +154,15 @@ def test_only_a_combination_raises_severity() -> None:
 
 def test_doubt_about_the_words_caps_a_threat_and_a_weapon_caps_it_higher() -> None:
     assert severity("threat", "some", "days", "medium", False) == "medium"
-    assert severity("threat", "some", "days", "medium", False, "direct") == "high"
-    assert severity("threat", "some", "days", "medium", False, "armed") == "high"
-    assert severity("threat", "some", "now", "high", False, "armed") == "critical"
-    assert severity("threat", "some", "now", "low", False, "armed") == "high"
-    assert severity("threat", "high", "now", "high", True, "direct") == "medium"
+    assert severity("threat", "some", "days", "medium", False, strong="direct") == "high"
+    assert severity("threat", "some", "days", "medium", False, strong="armed") == "high"
+    assert severity("threat", "some", "now", "high", False, strong="armed") == "critical"
+    assert severity("threat", "some", "now", "low", False, strong="armed") == "high"
+    assert severity("threat", "high", "now", "high", True, strong="direct") == "medium"
     for spec, when, sure, cut in product(("none", "some", "high"), ("none", "days", "now"),
                                          ("low", "medium", "high"), (True, False)):
         plain = severity("threat", spec, when, sure, cut)
-        assert SEVERITIES.index(severity("threat", spec, when, sure, cut, "armed")) \
+        assert SEVERITIES.index(severity("threat", spec, when, sure, cut, strong="armed")) \
             >= SEVERITIES.index(plain)
 
 
@@ -197,6 +197,26 @@ def test_a_letter_from_another_script_is_put_right_and_nothing_else_is() -> None
     assert own_script(mixed) == mixed  # whole words in two scripts stay as they are
 
 
+@pytest.mark.parametrize("line, wrote, said", [  # the first three as Gemini wrote them
+    ("सुरेश को बोल देना, बाहर आते ही उसका हाथ तोड़ दूँगा, कसम से।",
+     "Suresh ko bol dena, bahar aate hi uska hath tod dunga, kasam se.",
+     "सुरेश को बोल देना, बाहर आते ही उसका हाथ तोड़ दूँगा, कसम से"),
+    ("ಅವನಿಗೆ ಹೇಳು, statement ಕೊಟ್ರೆ ಸರಿ ಇರಲ್ಲ.", "statement kotre sari iralla", "statement ಕೊಟ್ರೆ ಸರಿ ಇರಲ್ಲ"),
+    ("ಅವನ ಮನೆಯವರಿಗೂ ಗೊತ್ತಾಗ್ಲಿ.", "Avana maneyavarigu gottagli", "ಅವನ ಮನೆಯವರಿಗೂ ಗೊತ್ತಾಗ್ಲಿ"),
+    ("मैं उसका हाथ नहीं तोड़ूँगा, कसम से।", "uska hath nahi todunga", "उसका हाथ नहीं तोड़ूँगा")])
+def test_a_quote_in_roman_letters_becomes_the_words_of_the_line(line: str, wrote: str, said: str) -> None:
+    f = one(window(line), reply(wrote))
+    assert [q for _, q in f.lines] == [said] and said in line
+
+
+@pytest.mark.parametrize("line, wrote", [
+    ("माँ की तबीयत कैसी है?", "I will kill you tomorrow"), ("कल सुबह दस बजे कोर्ट में हाज़िर होना है", "khatam kar dunga"),
+    ("कल मैं बाज़ार से आलू और चीनी ला दूँगा माँ", "goli maar dunga"), ("रवि को बोलो", "Ravi"),  # too short to know
+    ("Suresh ko bol dena", "Suresh ko mar dena")])  # a line in Roman letters is quoted exactly
+def test_words_that_the_line_does_not_say_are_still_refused(line: str, wrote: str) -> None:
+    assert check(window(line), reply(wrote)).rejected == 1
+
+
 # What is sent
 
 def test_hints_are_sent_as_data_and_only_when_there_are_any() -> None:
@@ -227,7 +247,7 @@ def test_a_prison_s_own_code_words_are_hints_with_their_meaning(tmp_path: Path) 
 
 
 def test_the_schema_asks_for_every_field_and_uses_no_limits_google_refuses() -> None:
-    schema = GeminiClassifier(Settings(_env_file=None, gemini_api_key="fake")).schema  # type: ignore[call-arg, arg-type]
+    schemas = GeminiClassifier(Settings(_env_file=None, gemini_api_key="fake")).schemas  # type: ignore[call-arg, arg-type]
     seen = 0
 
     def walk(node: Any) -> None:
@@ -242,5 +262,7 @@ def test_the_schema_asks_for_every_field_and_uses_no_limits_google_refuses() -> 
             assert not {"maxLength", "minItems", "maxItems", "$ref"} & set(node)
             for x in node.values():
                 walk(x)
-    walk(schema)
-    assert seen == 5  # output, finding, evidence, indicator, alternative
+    for schema in schemas.values():  # a window of a live call, and a whole transcript
+        seen = 0
+        walk(schema)
+        assert seen == 5  # output, finding, evidence, indicator, alternative

@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useAction } from "@/lib/use-load";
+import { useWords } from "@/lib/language";
 
 export interface Field {
   name: string; label: string; kind?: "text" | "area" | "select"; options?: readonly (readonly [string, string])[];
@@ -17,14 +18,15 @@ export function Ask({ title, description, fields, submit, destructive, onSubmit,
   title: string; description: string; fields: Field[]; submit: string; destructive?: boolean;
   onSubmit: (values: Record<string, string>) => Promise<unknown>; onClose: () => void; children?: React.ReactNode;
 }) {
+  const { t } = useWords();
   const uid = useId();
   const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(fields.map((f) => [f.name, f.initial ?? ""])));
   const { busy, error, run } = useAction();
   const [tried, setTried] = useState(false);
   const problem = (f: Field) => {
     const v = (values[f.name] ?? "").trim();
-    if (!v) return f.optional ? null : f.kind === "select" ? "Choose one." : "Write at least 3 characters.";
-    return f.kind !== "select" && v.length < 3 ? "Write at least 3 characters." : null;
+    if (!v) return f.optional ? null : f.kind === "select" ? t("Choose one.") : t("Write at least 3 characters.");
+    return f.kind !== "select" && v.length < 3 ? t("Write at least 3 characters.") : null;
   };
   const set = (name: string, v: string) => setValues((x) => ({ ...x, [name]: v }));
   return (
@@ -50,8 +52,8 @@ export function Ask({ title, description, fields, submit, destructive, onSubmit,
             return (
               <div key={f.name}>
                 {f.kind === "select"
-                  ? <Select label={f.label} value={values[f.name] ?? ""} onChange={(v) => set(f.name, v)} options={[...(f.initial === undefined ? [["", "Choose…"] as const] : []), ...(f.options ?? [])]} />
-                  : <><Label htmlFor={id} className="mb-1.5">{f.label}{f.optional && <span className="font-normal text-muted-foreground">(optional)</span>}</Label>
+                  ? <Select label={f.label} value={values[f.name] ?? ""} onChange={(v) => set(f.name, v)} options={[...(f.initial === undefined ? [["", t("Choose…")] as const] : []), ...(f.options ?? [])]} />
+                  : <><Label htmlFor={id} className="mb-1.5">{f.label}{f.optional && <span className="font-normal text-muted-foreground">{t("(optional)")}</span>}</Label>
                     {f.kind === "area" ? <Textarea rows={4} {...common} /> : <Input {...common} />}</>}
                 <p id={`${id}-note`} className={wrong ? "mt-1 text-sm text-destructive" : "mt-1 text-sm text-muted-foreground"}>{wrong ?? f.hint}</p>
               </div>
@@ -59,7 +61,7 @@ export function Ask({ title, description, fields, submit, destructive, onSubmit,
           })}
           {error && <ErrorNote error={error} />}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose} disabled={busy}>Cancel</Button>
+            <Button type="button" variant="outline" onClick={onClose} disabled={busy}>{t("Cancel")}</Button>
             <Button type="submit" variant={destructive ? "destructive" : "default"} disabled={busy}>{busy && <Busy />}{submit}</Button>
           </DialogFooter>
         </form>

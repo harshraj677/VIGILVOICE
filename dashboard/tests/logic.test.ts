@@ -3,8 +3,8 @@ import { toError, withQuery } from "@/lib/api/client";
 import type { Alert, LiveEvent, Line, LiveSession, Monitoring } from "@/lib/api/types";
 import { CONTRACT, versionProblem } from "@/lib/version";
 import { partsView, providerReason, silenceView, stageView } from "@/lib/pipeline";
-import { callLength, callView, eventLabel, failureText, indicatorLabel, isStandIn, innocentView, istDay, monitoringView, position, statusLabel, transcriptionView, waitingText } from "@/lib/format";
-import { EventGate, addLine, heardAfter, noticesAfter, retryDelay, sounds, type Heard, type Notice } from "@/lib/live-core";
+import { callLength, callView, eventLabel, failureText, indicatorLabel, isStandIn, innocentNote, istDay, monitoringView, position, statusLabel, timeSpan, transcriptionView, waitingText } from "@/lib/format";
+import { EventGate, addLine, bringsWords, heardAfter, noticesAfter, retryDelay, sounds, type Heard, type Notice } from "@/lib/live-core";
 import { alertRules, incidentRules, mayOpen } from "@/lib/rules";
 import { rowsOf } from "@/lib/stats";
 
@@ -38,6 +38,24 @@ describe("live events", () => {
     expect(sounds(event({}))).toBe(true);
     expect(sounds(event({ severity: "low" }))).toBe(false);
     expect(sounds(event({ type: "alert.assigned" }))).toBe(false);
+  });
+  it("fetches the words for an urgent finding, and again when more are quoted", () => {
+    const found = { detectionId: "d" };
+    expect(bringsWords(event(found))).toBe(true);
+    expect(bringsWords(event({ ...found, type: "alert.updated", change: "evidence_added" }))).toBe(true);
+    expect(bringsWords(event({ ...found, type: "alert.assigned" }))).toBe(false);
+    expect(bringsWords(event({ ...found, severity: "low" }))).toBe(false);
+    expect(bringsWords(event({}))).toBe(false); // the help button quotes nothing
+  });
+  it("keeps the words on a banner when its alert changes, and never brings a hidden one back", () => {
+    const preview = { quote: "q" } as Notice["preview"];
+    const n = noticesAfter([], event({})).map((x) => ({ ...x, preview }));
+    expect(noticesAfter(n, event({ type: "alert.updated", change: "evidence_added" }))[0]!.preview).toBe(preview);
+    expect(noticesAfter([], event({ type: "alert.updated", change: "evidence_added" }))).toHaveLength(0);
+  });
+  it("says when words were said, and when that is only an estimate", () => {
+    expect(timeSpan({ startMs: 3000, endMs: 5000, timing: "word" })).toBe(`${position(3000)} to ${position(5000)}`);
+    expect(timeSpan({ startMs: 3000, endMs: 3200, timing: "estimated" })).toBe(`≈ ${position(3000)}`);
   });
   it("waits longer each time, up to a limit", () => {
     expect(retryDelay(0, 0.5)).toBe(1000);
@@ -97,7 +115,7 @@ describe("several calls at once", () => {
     expect([isStandIn("stand-in-judge"), isStandIn("gemini-3.5-flash-lite"), isStandIn(undefined)]).toEqual([true, false, false]);
   });
   it("says why a call broke or ended", () => {
-    expect(eventLabel({ type: "session.error", code: "no_audio" })).toBe("Error: no audio arrived from one side");
+    expect(eventLabel({ type: "session.error", code: "no_audio" })).toBe("Error: No audio arrived from one side");
     expect(eventLabel({ type: "session.participant_left", side: "outside" })).toBe("Outside party disconnected");
     expect(eventLabel({ type: "transcript.final" })).toBeNull();
     expect(["open", "acknowledged", "resolved"].map(statusLabel)).toEqual(["Pending review", "Acknowledged", "Reviewed"]);
@@ -162,8 +180,8 @@ describe("recordings that wait or failed", () => {
   it("prefers the reason that says more", () => {
     expect(failureText("unreadable_audio", null)).toMatch(/could not be read/);
     expect(failureText("transcription_failed", "rejected_audio")).toMatch(/refused this audio/);
-    expect(failureText("transcription_failed", "all_parts_failed")).toBe("all parts failed");
-    expect(failureText(null, null)).toBe("no reason was recorded");
+    expect(failureText("transcription_failed", "all_parts_failed")).toBe("All parts failed.");
+    expect(failureText(null, null)).toBe("No reason was recorded.");
   });
 });
 
@@ -183,10 +201,10 @@ describe("answers from the backend", () => {
 
 describe("the harmless reading of a finding", () => {
   it("is shown as supported only when the call was quoted for it", () => {
-    expect(innocentView({ innocentReading: "A play.", innocentReadingSupported: true, foundBy: "model" })).toBe("A play.");
-    expect(innocentView({ innocentReading: "Angry exaggeration." })).toContain("quoted nothing"); // before prompt v2
-    expect(innocentView({ innocentReading: null, foundBy: "model" })).toContain("no words in the transcript");
-    expect(innocentView({ innocentReading: null, foundBy: "rules" })).toContain("Not assessed");
+    expect(innocentNote({ innocentReading: "A play.", innocentReadingSupported: true, foundBy: "model" })).toBeNull();
+    expect(innocentNote({ innocentReading: "Angry exaggeration." })).toContain("quoted nothing"); // before prompt v2
+    expect(innocentNote({ innocentReading: null, foundBy: "model" })).toContain("no words in the transcript");
+    expect(innocentNote({ innocentReading: null, foundBy: "rules" })).toContain("Not assessed");
   });
   it("names every indicator, and new ones too", () => {
     expect(indicatorLabel("weapon")).toBe("Weapon");
@@ -217,7 +235,7 @@ describe("what each part of a call is doing", () => {
     expect(states("running")["SIP bridge"]!.label).toBe("Not known");
   });
   it("tells an exact match from an AI finding", () => {
-    expect(innocentView({ innocentReading: null, foundBy: "dictionary" })).toContain("usual sense");
+    expect(innocentNote({ innocentReading: null, foundBy: "dictionary" })).toContain("usual sense");
   });
 });
 
@@ -228,7 +246,7 @@ describe("whether the service fits this screen", () => {
     expect(versionProblem(null, 404)).toContain("Restart the API");
     expect(versionProblem(v({ contract: CONTRACT - 1 }))).toContain("older than this screen");
     expect(versionProblem(v({ contract: CONTRACT + 1 }))).toContain("Reload the page");
-    expect(versionProblem(v({ outdated: ["live", "bridge"] }))).toContain("live worker, SIP bridge");
+    expect(versionProblem(v({ outdated: ["live", "bridge"] }))).toContain("Live worker, SIP bridge");
     expect(versionProblem(null, 0)).toBeNull();
   });
 });

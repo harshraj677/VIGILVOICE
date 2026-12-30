@@ -18,14 +18,17 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .alerts import CLOSED, HELP, PROCESS_LIMIT, SOURCES, STATUSES, ApiAlerts
 from .auth import Officer, require_alerts
+from .db import transaction
 from .detection import FOUND_CATEGORIES, SEVERITIES
 from .detection_api import cursor_of
-from .detection_api import evidence as quote
-from .detection_api import line, marks
+from .detection_api import line, marks, placed
 from .detection_api import summary as finding_summary
 from .detection_store import ApiDetections
 from .errors import ApiError
+from .intelligence import previews
 from .models import Alert, AlertHistory, IncidentHistory
+from .translation import Language
+from .voice_report import of_detection
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/alerts")
@@ -157,7 +160,10 @@ async def listing(request: Request, limit: int = Query(50, ge=1, le=200),
                   detection_id: UUID | None = Query(None, alias="detectionId"),
                   assigned_to: str | None = Query(None, alias="assignedTo"),
                   prison_id: str | None = Query(None, alias="prisonId"),
+                  quotes: bool = False, language: Language | None = None,
                   officer: Officer = Depends(require_alerts)) -> dict[str, Any]:
+    """`quotes`: also the first words quoted for each alert, which is audited by alert.
+    `language`: with the translations that are kept already. Asks for no translation."""
     urgent = sort == "urgent"
     after = urgent_cursor(cursor) if urgent else cursor_of(cursor)
     filters = {"severity": severity, "status": status, "category": category, "source": source,
@@ -166,13 +172,17 @@ async def listing(request: Request, limit: int = Query(50, ge=1, le=200),
     async with guarded(request, officer, f"prison:{officer.prison_id}", "list") as alerts:
         own_prison(officer, prison_id)
         rows = await alerts.listing(officer, filters, urgent, limit + 1, after)
+        shown = await previews(alerts.sessions, officer, rows[:limit],
+                               language) if quotes else {}
     following = None
     if len(rows) > limit:
         last = rows[limit - 1]
         following = f"{last.created_at.isoformat()}|{last.id}"
         if urgent:
             following = f"{SEVERITIES.index(last.severity)}|{following}"
-    return {"notice": NOTICE, "alerts": [summary(a) for a in rows[:limit]],
+    return {"notice": NOTICE, "alerts": [
+        {**summary(a), **({"preview": shown.get(a.detection_id) if a.detection_id else None}
+                          if quotes else {})} for a in rows[:limit]],
             "nextCursor": following}
 
 
@@ -200,8 +210,14 @@ async def detail(alert_id: UUID, request: Request,
                  officer: Officer = Depends(require_alerts)) -> dict[str, Any]:
     async with guarded(request, officer, f"alert:{alert_id}", "open") as alerts:
         found = await alerts.detail(officer, alert_id)
+        voice = None
+        if found.finding:
+            async with transaction(request.app.state.sessions, officer.prison_id) as s:
+                voice = await of_detection(s, found.finding)
     return {"notice": NOTICE, **summary(found.alert),
             "finding": finding_summary(found.finding) if found.finding else None,
+            # How it sounded. The severity does not depend on it.
+            "voice": voice.model_dump() if voice else None,
             "transcriptId": str(found.finding.transcript_id) if found.finding else None,
             # Where the words are. The words themselves are in /evidence.
             "evidence": [{"segmentId": str(e.segment_id), "channel": e.channel,
@@ -223,7 +239,7 @@ async def evidence(alert_id: UUID, request: Request, context: int = Query(2, ge=
     quoted = {e.segment_id for e in quotes}
     return {"notice": NOTICE, "alertId": str(alert_id), "callId": str(alert.call_id),
             "detectionId": str(alert.detection_id) if alert.detection_id else None,
-            "evidence": [quote(e) for e in quotes],
+            "evidence": [placed(e, around) for e in quotes],
             "indicatorEvidence": marks(finding) if finding else None,
             "context": [{**line(s), "quoted": s.id in quoted} for s in around]}
 

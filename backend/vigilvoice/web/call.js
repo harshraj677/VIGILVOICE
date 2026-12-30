@@ -5,17 +5,63 @@ Opened as /call#<room token> it is one party's: read the notice, join, talk, end
 
 The token is kept in memory only. It is taken out of the address bar at once, is never
 written to storage or the console, and is sent only to this service and to LiveKit.
+
+The language is that of the browser until someone chooses another. The choice is kept in
+the address, not in the device. The words are in call-words.js.
 */
 "use strict";
 
 const $ = (selector) => document.querySelector(selector);
 const SCREENS = ["#sign-in", "#choose", "#desk", "#notice", "#call"];
 const USED = "used";
+/* ---- The language ---- */
+
+const LANGS = ["en", "kn", "hi"];  // the order of the texts in WORDS, after the English
+let lang = [new URLSearchParams(location.search).get("lang"),
+            ...navigator.languages.map((each) => each.slice(0, 2)), "en"]
+  .find((each) => LANGS.includes(each));
+
+function t(english, values = {}) {
+  const words = lang === "en" ? english : WORDS[english]?.[LANGS.indexOf(lang) - 1] || english;
+  return words.replace(/\{(\w+)\}/g, (_, name) => values[name]);
+}
+
+/* A code or a relation as the service names it: "capture_lost", "lawyer". */
+function named(code) {
+  const label = code.charAt(0).toUpperCase() + code.slice(1).replaceAll("_", " ");
+  return lang !== "en" && WORDS[label] ? t(label) : code;
+}
+
+/* A message of ours or of the service. One without a translation is marked as English. */
+function said(message) {
+  return lang === "en" || WORDS[message] ? t(message)
+    : `${t("The service answered in English:")} ${message}`;
+}
+
+/* Writes a text so that it can be written again when the language changes. */
+function write(element, words) {
+  element.words = words;
+  element.textContent = words();
+}
+
+function speak(next) {
+  lang = document.documentElement.lang = $("#language").value = next;
+  for (const element of document.querySelectorAll("*")) {
+    if (element.words) element.textContent = element.words();
+  }
+  $("#authority input").placeholder = t("Order number");
+}
+
+/* This page's address, with the language if one was chosen. */
+function address(hash = "") {
+  history.replaceState(null, "", `/call${location.search}${hash}`);
+}
+
 const LOST = "The connection was lost. Ask the officer for a new link.";
 
 function show(screen, message = "") {
   for (const each of SCREENS) $(each).hidden = each !== screen;
-  $("#message").textContent = message;
+  write($("#message"), () => said(message));
   $("#message").hidden = !message;
 }
 
@@ -58,8 +104,8 @@ const MONITORING = {
   ended: "Ended",
 };
 const ENDED = {
-  ended_by_officer: "ended by an officer", party_left: "a person left",
-  expired: "the time limit was reached", room_closed: "the room was closed",
+  ended_by_officer: "Call ended: ended by an officer.", party_left: "Call ended: a person left.",
+  expired: "Call ended: the time limit was reached.", room_closed: "Call ended: the room was closed.",
 };
 
 function failed(error) {
@@ -76,16 +122,18 @@ function leaveDesk() {
   desk.call = null;
   if (desk.socket) desk.socket.close();
   $("#lines").replaceChildren();  // no words stay behind for the next person
-  $("#inmate-partial").textContent = $("#outside-partial").textContent = "";
-  history.replaceState(null, "", "/call");
+  for (const side of Object.keys(SIDE)) write($(`#${side}-partial`), () => "");
+  address();
 }
 
 async function choose() {
   leaveDesk();
   const { contacts } = await request("GET", "/v1/live/contacts");
   $("#choose select").replaceChildren(...contacts.map((c) => {
-    const option = new Option(`${c.prisonerNo} ${c.inmateName} to ${c.relation}, number ending ` +
-      `${c.phoneEnd}${c.private ? " (private)" : ""}`);
+    const option = new Option();
+    write(option, () => t("{number} {name} to {relation}, number ending {end}" +
+      (c.private ? " (private)" : ""), { number: c.prisonerNo, name: c.inmateName,
+                                         relation: named(c.relation), end: c.phoneEnd }));
     option.contact = c;
     return option;
   }));
@@ -108,14 +156,14 @@ async function start() {
   const body = { inmateId, contactId };
   if (!option.contact.private) body.authorityRef = $("#authority input").value;
   const session = await request("POST", "/v1/live-sessions", body);
-  openDesk(session.callId, option.text);
+  openDesk(session.callId, option.words);
 }
 
 /* The call's ID stays in the address, so an officer who reloads can still end the call. */
-function openDesk(call, who = "") {
+function openDesk(call, who = () => "") {
   Object.assign(desk, { call, last: null });
-  history.replaceState(null, "", `/call#call=${call}`);
-  $("#desk-who").textContent = who;
+  address(`#call=${call}`);
+  write($("#desk-who"), who);
   $("#desk-end").hidden = true;
   $("#captions").hidden = true;
   finished(false);
@@ -161,57 +209,64 @@ async function follow() {
 function followAgain(call, error) {
   if (error) failed(error);  // this leaves the call if the officer's session has ended
   if (desk.call !== call || desk.over) return;
-  $("#monitoring").textContent = "Unknown. Connecting again";
+  write($("#monitoring"), () => t("Unknown. Connecting again"));
   setTimeout(() => {
     if (desk.call === call) follow().catch((next) => followAgain(call, next));
   }, 2000);
 }
 
+function monitoring(now) {
+  write($("#monitoring"), () => MONITORING[now] ? t(MONITORING[now]) : named(now));
+}
+
 function draw(session) {
   for (const side of Object.keys(SIDE)) {
     const person = session.participants.find((p) => p.side === side);
-    $(`#${side}-state`).textContent = !person ? "Not joined" : person.connected ? "Joined" : "Left";
+    write($(`#${side}-state`),
+          () => t(!person ? "Not joined" : person.connected ? "Joined" : "Left"));
   }
-  $("#monitoring").textContent = MONITORING[session.monitoring] || session.monitoring;
+  monitoring(session.monitoring);
   $("#captions").hidden = !session.monitored;
   if (session.status === "ended") ended(session.endReason, session.recorded);
 }
 
 function ended(reason, recorded) {
-  $("#monitoring").textContent = MONITORING.ended;
-  $("#desk-end").textContent = `Call ended: ${ENDED[reason] || reason}. ` +
-    (recorded ? "The recording is stored." : "There is no recording.");
+  monitoring("ended");
+  write($("#desk-end"), () =>
+    `${t(ENDED[reason] || "Call ended: {reason}.", { reason: named(reason) })} ` +
+    t(recorded ? "The recording is stored." : "There is no recording."));
   $("#desk-end").hidden = false;
   finished(true);
   desk.socket.close();
 }
 
-function line(text, lang) {
+function line(words, spoken) {
   const item = document.createElement("li");
-  item.textContent = text;
-  if (lang) item.lang = lang;
+  write(item, words);
+  if (spoken) item.lang = spoken;
   $("#lines").append(item);
 }
 
 function happened(event) {
-  const span = `${clock(event.startMs / 1000)} to ${clock(event.endMs / 1000)}`;
+  const side = () => t(SIDE[event.channel]);
+  const [from, to] = [event.startMs, event.endMs].map((ms) => clock(ms / 1000));
   if (event.type === "session.participant_joined") {
-    $(`#${event.side}-state`).textContent = "Joined";
+    write($(`#${event.side}-state`), () => t("Joined"));
   } else if (event.type === "session.participant_left") {
-    $(`#${event.side}-state`).textContent = "Left";
+    write($(`#${event.side}-state`), () => t("Left"));
   } else if (event.type === "session.status_changed" && event.monitoring) {
-    $("#monitoring").textContent = MONITORING[event.monitoring] || event.monitoring;
+    monitoring(event.monitoring);
   } else if (event.type === "session.error") {
-    told(new Error(`Problem: ${event.code}`));
+    tell(() => t("Problem: {code}", { code: named(event.code) }));
   } else if (event.type === "session.ended") {
     ended(event.reason, event.recorded);
   } else if (event.type === "transcript.partial") {
-    $(`#${event.channel}-partial`).textContent = `${SIDE[event.channel]}: ${event.text}`;
+    write($(`#${event.channel}-partial`), () => `${side()}: ${event.text}`);
   } else if (event.type === "transcript.final") {
-    $(`#${event.channel}-partial`).textContent = "";
-    line(`${clock(event.startMs / 1000)} ${SIDE[event.channel]}: ${event.text}`, event.language);
+    write($(`#${event.channel}-partial`), () => "");
+    line(() => `${from} ${side()}: ${event.text}`, event.language);
   } else if (event.type === "transcript.gap") {
-    line(`${SIDE[event.channel]}: not transcribed, ${span}`);
+    line(() => t("{side}: not transcribed, {from} to {to}", { side: side(), from, to }));
   }
 }
 
@@ -240,8 +295,8 @@ async function openLink(token) {
     return;
   }
   const kind = party.call.monitored ? "monitored" : "private";
-  $("#notice-title").textContent =
-    party.call.side === "inmate" ? "Call from the prison" : "Call from an inmate";
+  const title = party.call.side === "inmate" ? "Call from the prison" : "Call from an inmate";
+  write($("#notice-title"), () => t(title));
   for (const text of document.querySelectorAll("[data-notice]")) {
     text.hidden = text.dataset.notice !== kind;
   }
@@ -275,7 +330,7 @@ async function join() {
   });
   room.on(RoomEvent.ParticipantConnected, state);
   room.on(RoomEvent.ParticipantDisconnected, state);
-  room.on(RoomEvent.Reconnecting, () => { $("#call-state").textContent = "Reconnecting…"; });
+  room.on(RoomEvent.Reconnecting, () => { write($("#call-state"), () => t("Reconnecting…")); });
   room.on(RoomEvent.Reconnected, state);
   room.on(RoomEvent.Disconnected, (reason) => {
     if (party.room !== room) return;  // already over
@@ -294,8 +349,9 @@ async function join() {
   }
   party.token = "";  // LiveKit renews its own while connected
   party.joinedAt = performance.now();
-  $("#call-label").textContent = party.call.monitored
+  const label = party.call.monitored
     ? "This call is recorded and monitored" : "Private call. Not recorded, not monitored";
+  write($("#call-label"), () => t(label));
   party.timer = setInterval(tick, 500);
   state();
   tick();
@@ -313,10 +369,11 @@ function state() {
   const ready = other && sound.length > 0 && recording;
   for (const element of sound) element.muted = !ready;
   if (ready && !party.talkingAt) party.talkingAt = performance.now();
-  $("#call-state").textContent = ready ? "Connected. You can talk."
+  const now = ready ? "Connected. You can talk."
     : !other ? (party.talkingAt ? "The other person has left." : "Waiting for the other person.")
     : !recording ? "Please wait. The recording is starting."
     : "Please wait. The other person's microphone is starting.";
+  write($("#call-state"), () => t(now));
 }
 
 function tick() {
@@ -353,9 +410,13 @@ async function press(button, action, onError) {
   }
 }
 
-function told(error) {
-  $("#message").textContent = error.message;
+function tell(words) {
+  write($("#message"), words);
   $("#message").hidden = false;
+}
+
+function told(error) {
+  tell(() => said(error.message));
 }
 
 document.addEventListener("click", (click) => {
@@ -367,9 +428,8 @@ document.addEventListener("click", (click) => {
   else if (copy) {
     press(button, async () => {
       await navigator.clipboard.writeText(await link(copy));
-      const text = button.textContent;
-      button.textContent = "Copied. Valid for 2 minutes";
-      setTimeout(() => { button.textContent = text; }, 4000);
+      write(button, () => t("Copied. Valid for 2 minutes"));
+      setTimeout(() => write(button, () => t("Copy link")), 4000);
     }, failed);
   } else if (open) {
     press(button, async () => { window.open(await link(open), "_blank", "noopener"); }, failed);
@@ -394,12 +454,17 @@ $("#choose").addEventListener("submit", (submit) => {
 
 $("#choose select").addEventListener("change", chosen);
 
+$("#language").addEventListener("change", (change) => {
+  history.replaceState(null, "", `/call?lang=${change.target.value}${location.hash}`);
+  speak(change.target.value);
+});
+
 function opened() {
   const hash = location.hash.slice(1);
   if (hash === USED) show("", "This link has been used. Ask the officer for a new one.");
   else if (hash.startsWith("call=")) openDesk(hash.slice(5));
   else if (hash) {
-    history.replaceState(null, "", `/call#${USED}`);  // not left in the address bar
+    address(`#${USED}`);  // not left in the address bar
     openLink(hash);
   } else {
     choose().catch((error) => signedOut(error.status === 401 ? "" : error.message));
@@ -407,4 +472,9 @@ function opened() {
 }
 
 window.addEventListener("hashchange", () => location.reload());  // another link, same tab
+for (const element of document.querySelectorAll("[data-t]")) {
+  const english = element.textContent.replace(/\s+/g, " ").trim();
+  element.words = () => t(english);
+}
+speak(lang);
 opened();

@@ -24,8 +24,8 @@ TABLES = {"alerts", "alert_history", "incidents", "incident_alerts",
           "transcripts", "transcript_segments", "transcription_parts",
           "live_sessions", "live_participants", "live_tracks", "live_events",
           "live_workers", "live_partials", "ws_tickets", "transcription_streams",
-          "detection_jobs", "detections", "detection_evidence",
-          "officer_credentials", "officer_sessions",
+          "detection_jobs", "detections", "detection_evidence", "report_translations",
+          "voice_emotions", "officer_credentials", "officer_sessions",
           "code_words", "code_word_history", "live_side_status"}
 NEW_CALL = ("INSERT INTO calls(source,prison_id,authority_ref,monitored,started_at,status) "
             "VALUES ('upload',:p,'o',true,now(),'queued')")

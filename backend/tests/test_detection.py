@@ -228,8 +228,10 @@ def test_the_request_sends_the_transcript_as_data_with_a_strict_schema(
 
 @pytest.mark.parametrize(("status", "body", "kind"), [
     (429, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED"}}, "rate"),
-    (401, {"error": {"message": "API key not valid"}}, "auth"),
-    (403, {"error": {"status": "PERMISSION_DENIED"}}, "auth"),
+    (429, {"error": {"message": "limit: 500 requests per day"}}, "rate"),
+    (401, {"error": {"message": "API key not valid"}}, "setup"),
+    (403, {"error": {"status": "PERMISSION_DENIED"}}, "setup"),
+    (404, {"error": {"status": "NOT_FOUND", "message": "model not found"}}, "setup"),
     (400, {"error": {"code": "safety", "message": "blocked"}}, "blocked"),
     (400, {"error": {"code": "invalid_argument"}}, "refused"),
     (500, {"error": {"code": "internal"}}, "transient"),
@@ -243,6 +245,7 @@ def test_provider_errors_are_sorted_without_their_text(
     with pytest.raises(ProviderFailure) as raised:
         asyncio.run(classifier(port).classify(WINDOW))
     assert raised.value.kind == kind and len(fake.requests) == 1  # the SDK did not retry
+    assert raised.value.code.endswith(":day") is ("per day" in json.dumps(body))
     assert "key" not in raised.value.code.lower() and "blocked" != raised.value.code
 
 

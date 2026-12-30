@@ -14,7 +14,6 @@ Nothing here keeps the provider's error message: it may quote what was sent.
 
 import asyncio
 import base64
-import json
 import re
 from pathlib import Path
 from typing import Any
@@ -23,6 +22,7 @@ from google import genai
 from google.genai import types
 
 from .config import Settings
+from .provider import read_error, retry_after, setup_fault
 from .transcribe import (InvalidResponse, RateLimited, RejectedAudio, ServiceUnavailable,
                          TransientError, Transcription, Word)
 
@@ -69,17 +69,13 @@ def words_of(interaction: Any) -> list[Word]:
 
 def classify(error: BaseException, rate_wait_s: float) -> Exception:
     """The worker's error for a provider error, without its message."""
-    status = getattr(error, "status_code", None)
-    body = getattr(error, "body", None)
-    words = json.dumps(body, default=str).lower() if body is not None else ""
+    status, words = read_error(error)
     if status == 429 or "resource_exhausted" in words:
-        return RateLimited(rate_wait_s)
-    if status in (401, 403) or "api key" in words or "permission_denied" in words:
-        return ServiceUnavailable(f"auth:{status}")
+        return RateLimited(max(rate_wait_s, retry_after(words) or 0))
+    if fault := setup_fault(status, words):
+        return ServiceUnavailable(fault)
     if status in (400, 413, 415, 422):
         return RejectedAudio(f"refused:{status}")
-    if status == 404:  # an unknown model: no retry helps
-        return ServiceUnavailable("model:404")
     return TransientError(f"transient:{status if status else type(error).__name__}")
 
 

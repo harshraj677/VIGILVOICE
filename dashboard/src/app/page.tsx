@@ -4,21 +4,26 @@ import { AlertTable } from "@/components/alert-table";
 import { CallTag, Empty, ErrorNote, Loading, PageHeader, Panel, TextLink } from "@/components/bits";
 import { Bars, Tile } from "@/components/charts";
 import { ServiceHealth } from "@/components/health";
-import { alerts, dashboard, live } from "@/lib/api/endpoints";
+import { alerts, dashboard, live, spoken } from "@/lib/api/endpoints";
 import { INCIDENT_STATUSES, SEVERITIES } from "@/lib/api/types";
-import { incidentStatusLabel, plural, severityLabel, shortId, timeOfDay } from "@/lib/format";
+import { incidentStatusLabel, severityLabel, shortId, timeOfDay } from "@/lib/format";
+import { useListWords } from "@/lib/list-words";
 import { useLiveEvent, useRefreshOnReconnect } from "@/lib/live";
 import { reviews } from "@/lib/rules";
 import { useOfficer } from "@/lib/session";
 import { byCategory, rowsOf } from "@/lib/stats";
 import { useLoad } from "@/lib/use-load";
+import { FileAudio, FileCheck2, FolderOpen, Hourglass, Radio, Siren } from "lucide-react";
 import { useEffect } from "react";
+import { useWords } from "@/lib/language";
 
 export default function Overview() {
+  const { lang, t, tn, l } = useWords();
   const reviewer = reviews(useOfficer().role);
   const totals = useLoad("summary", (signal) => dashboard.summary(signal));
-  const queue = useLoad(reviewer ? "urgent" : null, (signal) => alerts.list({ status: ["open", "acknowledged", "under_review", "escalated"], sort: "urgent", limit: 10 }, signal));
+  const queue = useLoad(reviewer ? `urgent:${lang}` : null, (signal) => alerts.list({ status: ["open", "acknowledged", "under_review", "escalated"], sort: "urgent", limit: 10, quotes: "true", ...spoken(lang) }, signal));
   const calls = useLoad(reviewer ? "live-now" : null, (signal) => live.list({ limit: 200 }, signal));
+  useListWords(queue.data?.alerts, queue.reload);
   const { reload: count } = totals;
   const reload = () => { count(); queue.reload(); calls.reload(); };
   useRefreshOnReconnect(reload);
@@ -28,41 +33,41 @@ export default function Overview() {
   });
   // Recordings send no event, and a capture worker that stops sends none either.
   useEffect(() => { const t = setInterval(count, 30_000); return () => clearInterval(t); }, [count]);
-  const t = totals.error ? null : totals.data;
-  const show = (v: (s: NonNullable<typeof t>) => React.ReactNode) => (totals.error ? "Not read" : t ? v(t) : "…");
+  const sum = totals.error ? null : totals.data;
+  const show = (v: (s: NonNullable<typeof sum>) => React.ReactNode) => (totals.error ? t("Not read") : sum ? v(sum) : "…");
   const now = calls.data?.sessions.filter((s) => s.status !== "ended" && s.status !== "ending");
-  const openIncidents = t ? (t.incidents.open ?? 0) + (t.incidents.in_progress ?? 0) : 0;
-  const doneIncidents = t ? (t.incidents.resolved ?? 0) + (t.incidents.closed ?? 0) : 0;
+  const openIncidents = sum ? (sum.incidents.open ?? 0) + (sum.incidents.in_progress ?? 0) : 0;
+  const doneIncidents = sum ? (sum.incidents.resolved ?? 0) + (sum.incidents.closed ?? 0) : 0;
   return (
     <>
-      <title>Command centre · VIGILVOICE</title>
-      <PageHeader title="Command centre">{reviewer ? "What needs an officer now. All times are India time." : "Totals for this prison. Your role does not open calls or alerts."}</PageHeader>
+      <title>{`${t("Command centre")} · VIGILVOICE`}</title>
+      <PageHeader title={t("Command centre")}>{reviewer ? t("What needs an officer now. All times are India time.") : t("Totals for this prison. Your role does not open calls or alerts.")}</PageHeader>
       {totals.error && <ErrorNote className="mb-4" error={totals.error} retry={count} />}
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-3">
-        <Tile label="Waiting for a decision" value={show((s) => s.alerts.pending)} note={t && `${t.alerts.byStatus.open ?? 0} not taken up yet`} />
-        <Tile label="Live calls now" value={show((s) => s.live.active)} note={t && `${t.live.monitored} confirmed as monitored${t.live.private ? `, ${t.live.private} private` : ""}`} />
-        <Tile label="Alerts raised today" value={show((s) => s.alerts.today)} note="AI findings and help requests" />
-        <Tile label="Recordings received" value={show((s) => s.recordings.received)} note={t && `${t.recordings.waiting} waiting or in progress`} />
-        <Tile label="Recordings analysed" value={show((s) => s.recordings.analysed)} note={t && `${t.recordings.failed} failed`} />
-        <Tile label="Open incidents" value={show(() => openIncidents)} note={t && `${doneIncidents} resolved or closed`} />
+        <Tile icon={Hourglass} label={t("Waiting for a decision")} value={show((s) => s.alerts.pending)} note={sum && t("{n} not taken up yet", { n: sum.alerts.byStatus.open ?? 0 })} />
+        <Tile icon={Radio} label={t("Live calls now")} value={show((s) => s.live.active)} note={sum && (sum.live.private ? t("{n} confirmed as monitored, {m} private", { n: sum.live.monitored, m: sum.live.private }) : t("{n} confirmed as monitored", { n: sum.live.monitored }))} />
+        <Tile icon={Siren} label={t("Alerts raised today")} value={show((s) => s.alerts.today)} note={t("AI findings and help requests")} />
+        <Tile icon={FileAudio} label={t("Recordings received")} value={show((s) => s.recordings.received)} note={sum && t("{n} waiting or in progress", { n: sum.recordings.waiting })} />
+        <Tile icon={FileCheck2} label={t("Recordings analysed")} value={show((s) => s.recordings.analysed)} note={sum && t("{n} failed", { n: sum.recordings.failed })} />
+        <Tile icon={FolderOpen} label={t("Open incidents")} value={show(() => openIncidents)} note={sum && t("{n} resolved or closed", { n: doneIncidents })} />
       </div>
       <div className="mt-4 grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_23rem]">
         <div className="min-w-0 space-y-4">
-          {reviewer && <Panel title="Most urgent" flush actions={<TextLink href="/alerts">Open the full queue</TextLink>}>
+          {reviewer && <Panel title={t("Most urgent")} flush actions={<TextLink href="/alerts">{t("Open the full queue")}</TextLink>}>
             {queue.error && <div className="p-4"><ErrorNote error={queue.error} retry={queue.reload} /></div>}
-            {queue.loading ? <Loading rows={6} /> : queue.data && (queue.data.alerts.length ? <AlertTable alerts={queue.data.alerts} /> : <Empty title="Nothing is waiting">New alerts appear here by themselves. Upload a recording or start a call to begin.</Empty>)}
+            {queue.loading ? <Loading rows={6} /> : queue.data && (queue.data.alerts.length ? <AlertTable alerts={queue.data.alerts} /> : <Empty title={t("Nothing is waiting")}>{t("New alerts appear here by themselves. Upload a recording or start a call to begin.")}</Empty>)}
           </Panel>}
-          {t?.activity && <Panel title="Recent officer activity" flush>{t.activity.length ? <ActivityList acts={t.activity} /> : <p className="p-4 text-sm text-muted-foreground">No officer has acted on an alert or incident yet.</p>}</Panel>}
+          {sum?.activity && <Panel title={t("Recent officer activity")} flush>{sum.activity.length ? <ActivityList acts={sum.activity} /> : <p className="p-4 text-sm text-muted-foreground">{t("No officer has acted on an alert or incident yet.")}</p>}</Panel>}
           {!reviewer && <ServiceHealth />}
         </div>
         <div className="space-y-4">
-          {reviewer && <Panel title="Live calls" flush actions={<TextLink href="/live">All calls</TextLink>}>
-            {calls.error ? <div className="p-4"><ErrorNote error={calls.error} retry={calls.reload} /></div> : calls.loading ? <Loading rows={2} /> : !now?.length ? <p className="p-4 text-sm text-muted-foreground">No call is in progress.</p>
-              : <ul className="divide-y">{now.slice(0, 6).map((s) => <li key={s.sessionId} className="flex items-center justify-between gap-2 px-4 py-2.5"><span><TextLink href={`/live?id=${s.sessionId}`}>{s.inmate ? `${s.inmate.prisonerNo} ${s.inmate.name}` : `Call ${shortId(s.sessionId)}`}</TextLink> <span className="block text-sm text-muted-foreground">Call {shortId(s.sessionId)}, from {timeOfDay(s.createdAt)}</span></span><CallTag session={s} /></li>)}</ul>}
+          {reviewer && <Panel title={t("Live calls")} flush actions={<TextLink href="/live">{t("All calls")}</TextLink>}>
+            {calls.error ? <div className="p-4"><ErrorNote error={calls.error} retry={calls.reload} /></div> : calls.loading ? <Loading rows={2} /> : !now?.length ? <p className="p-4 text-sm text-muted-foreground">{t("No call is in progress.")}</p>
+              : <ul className="divide-y">{now.slice(0, 6).map((s) => <li key={s.sessionId} className="flex items-center justify-between gap-2 px-4 py-2.5"><span><TextLink href={`/live?id=${s.sessionId}`}>{s.inmate ? `${s.inmate.prisonerNo} ${s.inmate.name}` : t("Call {id}", { id: shortId(s.sessionId) })}</TextLink> <span className="block text-sm text-muted-foreground">{t("Call {id}", { id: shortId(s.sessionId) })}, {t("from {time}", { time: timeOfDay(s.createdAt) })}</span></span><CallTag session={s} /></li>)}</ul>}
           </Panel>}
-          {!totals.error && <Panel title="Today by severity">{!t ? <Loading rows={2} /> : t.alerts.today ? <Bars head="Severity" rows={rowsOf(t.alerts.todayBySeverity, (s) => severityLabel(s as "low"), SEVERITIES)} /> : <p className="text-sm text-muted-foreground">No alerts today.</p>}</Panel>}
-          {t && t.alerts.today > 0 && <Panel title="Today by category"><Bars head="Category" rows={byCategory(t.alerts.todayByCategory)} /></Panel>}
-          {t && openIncidents + doneIncidents > 0 && <Panel title="Incidents" note={plural(openIncidents + doneIncidents, "incident")}><Bars head="Status" unit="incident" rows={rowsOf(t.incidents, incidentStatusLabel, INCIDENT_STATUSES)} /></Panel>}
+          {!totals.error && <Panel title={t("Today by severity")}>{!sum ? <Loading rows={2} /> : sum.alerts.today ? <Bars head={t("Severity")} rows={rowsOf(sum.alerts.todayBySeverity, (s) => l(severityLabel(s as "low")), SEVERITIES)} /> : <p className="text-sm text-muted-foreground">{t("No alerts today.")}</p>}</Panel>}
+          {sum && sum.alerts.today > 0 && <Panel title={t("Today by category")}><Bars head={t("Category")} rows={byCategory(sum.alerts.todayByCategory, l)} /></Panel>}
+          {sum && openIncidents + doneIncidents > 0 && <Panel title={t("Incidents")} note={tn(openIncidents + doneIncidents, "{n} incident", "{n} incidents")}><Bars head={t("Status")} unit="incident" rows={rowsOf(sum.incidents, (s) => l(incidentStatusLabel(s)), INCIDENT_STATUSES)} /></Panel>}
         </div>
       </div>
     </>

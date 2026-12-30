@@ -29,6 +29,7 @@ from .db import API_ROLE, make_app_engine, make_sessions, transaction, verify
 from .errors import FAILED, UNAVAILABLE, ApiError
 from .detection_api import calls_router as detection_calls_router
 from .detection_api import router as detection_router
+from .intelligence import router as intelligence_router
 from .device_api import router as device_router
 from .heartbeat import latest
 from .incident_api import router as incident_router
@@ -45,6 +46,7 @@ from .read_api import router as transcript_router
 from .recording_api import router as recording_router
 from .records import ApiCalls
 from .storage import audio_store
+from .translation_api import router as translation_router
 from .upload import UploadService, parse_key
 
 log = logging.getLogger(__name__)
@@ -115,6 +117,7 @@ def create_app(settings: Settings | None = None, queue: JobQueue | None = None,
         app.state.uploads = UploadService(
             store, ApiCalls(app.state.sessions),
             queue or make_queue(cfg.redis_url, cfg.state_path), cfg.max_upload_bytes)
+        app.state.file_names = {}  # of recordings, once read
         app.state.rooms = rooms or LiveKitRooms(cfg)
         app.state.hashing = asyncio.Semaphore(2)  # integrity checks at one time
         watchdog = asyncio.create_task(
@@ -154,6 +157,8 @@ def create_app(settings: Settings | None = None, queue: JobQueue | None = None,
     app.include_router(call_page_router)
     app.include_router(detection_router)
     app.include_router(detection_calls_router)
+    app.include_router(intelligence_router)
+    app.include_router(translation_router)
     app.include_router(alert_router)
     app.include_router(help_router)
     app.include_router(incident_router)
@@ -224,7 +229,7 @@ def create_app(settings: Settings | None = None, queue: JobQueue | None = None,
                 officer, file.file,
                 str(form.get("authorityRef") or ""), str(form.get("notLegalCall") or ""),
                 str(recorded_at) if recorded_at else None, key,
-                form.get("confirmSeparate") == "true")
+                form.get("confirmSeparate") == "true", file.filename)
         return Accepted(callId=str(record.id), status=record.status)
 
     return app

@@ -2,11 +2,12 @@
 // refuse. With development sign-in the officer's id or role may be unknown (null), and
 // then the action is offered and the backend's answer is shown.
 import type { Alert, Incident, Officer, Role } from "@/lib/api/types";
+import type { Phrase } from "@/lib/i18n";
 
 type Me = Pick<Officer, "id" | "role">;
-export interface Rule { show: boolean; blocked: string | null }
+export interface Rule { show: boolean; blocked: Phrase | null }
 const hide: Rule = { show: false, blocked: null };
-const allow = (blocked: string | null | false = null): Rule => ({ show: true, blocked: blocked || null });
+const allow = (blocked: Phrase | null | false = null): Rule => ({ show: true, blocked: blocked || null });
 const notSupervisor = (me: Me) => me.role !== null && me.role !== "supervisor";
 const notMine = (assignedTo: string | null, me: Me) => me.id !== null && assignedTo !== me.id;
 
@@ -14,7 +15,7 @@ export function alertRules(a: Pick<Alert, "status" | "assignedTo">, me: Me) {
   const closed = a.status === "resolved" || a.status === "dismissed";
   const others = notMine(a.assignedTo, me);
   const onlyOwner = notSupervisor(me) && others;
-  const owner = "Only the assigned officer or a supervisor can do this.";
+  const owner: Phrase = "Only the assigned officer or a supervisor can do this.";
   const decide = a.status === "under_review" ? allow(others && "Only the assigned officer can decide this alert.")
     : a.status === "escalated" ? allow(notSupervisor(me) && "An escalated alert waits for a supervisor.") : hide;
   return {

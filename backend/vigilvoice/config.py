@@ -105,6 +105,8 @@ class Settings(BaseSettings):
     alert_min_severity: Literal["info", "low", "medium", "high", "critical"] = "low"
     code_words_file: str = ""  # JSON, {"words": "what they mean here"}: hints for the model
     detection_timeout_s: float = Field(default=60, gt=0, le=600)
+    detection_live_timeout_s: float = Field(default=30, gt=0, le=600)  # then a newer window
+    detection_live_lanes: int = Field(default=2, ge=1, le=8)  # live requests at the same time
     detection_window_lines: int = Field(default=40, ge=5, le=200)  # live: the latest lines
     detection_full_lines: int = Field(default=1500, ge=50, le=5000)  # whole call: per request
     detection_debounce_s: float = Field(default=5, ge=0)  # live: at most one window this often
@@ -113,6 +115,19 @@ class Settings(BaseSettings):
     detection_retry_s: float = Field(default=30, gt=0)
     detection_lease_s: float = Field(default=180, gt=0)
     detection_daily_requests: int = Field(default=500, ge=0)  # all prisons, 24 hours
+    # Reports in Kannada and Hindi (docs/REPORT_LANGUAGES.md), by the detection worker. PROPOSED values.
+    translation_enabled: bool = True  # has no effect without detection
+    translation_model: str = ""  # empty: the same as detection_model, and so the same quota
+    translation_daily_requests: int = Field(default=60, ge=0)  # all prisons, 24 hours
+    translation_timeout_s: float = Field(default=60, gt=0, le=600)
+    translation_max_chars: int = Field(default=12_000, ge=1000)  # of the originals, per request
+    translation_max_attempts: int = Field(default=3, ge=1, le=10)
+    # How the voice sounds (docs/VOICE_EMOTION.md), by a model on this machine: no audio leaves it.
+    emotion_enabled: bool = False
+    emotion_model_path: Path = Path("var/models/emotion2vec_plus_large")
+    emotion_threads: int = Field(default=4, ge=1, le=64)
+    emotion_max_attempts: int = Field(default=3, ge=1, le=10)
+    emotion_lease_s: float = Field(default=600, gt=0)  # renewed while a long call is read
     ffmpeg_path: str = "ffmpeg"
     ffmpeg_timeout_s: float = 1800.0
     # Recorded files: gemini-transcribe-1, off unless set and GEMINI_API_KEY is given.

@@ -1,0 +1,111 @@
+"""The fixed sentences of a report in Kannada. No model is asked for these.
+
+Our own code writes them in English (detection.py: why a severity was given; intelligence.py:
+notes, checks, the overall risk), always in the same words. They are looked up here by those
+words (wording.py), so nothing in the rules changes. tests/test_translation.py fails when one is missing.
+
+WRITTEN BY A MACHINE AND NOT YET CHECKED BY A PERSON WHO SPEAKS KANNADA.
+"""
+# Why a severity was given (detection.rule and detection.assess)
+REASONS = {
+    "Someone may be in danger now": "ಯಾರಾದರೂ ಈಗ ಅಪಾಯದಲ್ಲಿರಬಹುದು",
+    "A possible request for care always reaches a person quickly":
+        "ನೆರವಿನ ಕೋರಿಕೆ ಇರಬಹುದಾದಾಗ ಅದು ಯಾವಾಗಲೂ ಬೇಗನೆ ಒಬ್ಬ ಅಧಿಕಾರಿಯನ್ನು ತಲುಪುತ್ತದೆ",
+    "Said in plain words and expected within a day":
+        "ನೇರ ಮಾತುಗಳಲ್ಲಿ ಹೇಳಲಾಗಿದೆ ಮತ್ತು ಒಂದು ದಿನದೊಳಗೆ ನಡೆಯಬಹುದೆಂಬ ನಿರೀಕ್ಷೆಯಿದೆ",
+    "Expected within a day, but only implied":
+        "ಒಂದು ದಿನದೊಳಗೆ ನಡೆಯಬಹುದೆಂಬ ನಿರೀಕ್ಷೆಯಿದೆ, ಆದರೆ ನೇರವಾಗಿ ಹೇಳಿಲ್ಲ, ಪರೋಕ್ಷವಾಗಿ ಮಾತ್ರ ಸೂಚಿಸಲಾಗಿದೆ",
+    "Names who, where, when or how": "ಯಾರು, ಎಲ್ಲಿ, ಯಾವಾಗ ಅಥವಾ ಹೇಗೆ ಎಂಬುದನ್ನು ಹೇಳಲಾಗಿದೆ",
+    "Some detail, or a time is given": "ಸ್ವಲ್ಪ ವಿವರವನ್ನು ಅಥವಾ ಸಮಯವನ್ನು ಹೇಳಲಾಗಿದೆ",
+    "Said in plain words, without detail or a time":
+        "ನೇರ ಮಾತುಗಳಲ್ಲಿ ಹೇಳಲಾಗಿದೆ, ಆದರೆ ವಿವರವೂ ಇಲ್ಲ, ಸಮಯವೂ ಇಲ್ಲ",
+    "Vague: no detail and no time": "ಅಸ್ಪಷ್ಟವಾಗಿದೆ: ವಿವರವೂ ಇಲ್ಲ, ಸಮಯವೂ ಇಲ್ಲ",
+    "Set when the passage was first read. It is never lowered automatically":
+        "ಈ ಭಾಗವನ್ನು ಮೊದಲ ಬಾರಿ ಪರಿಶೀಲಿಸಿದಾಗ ನಿಗದಿಯಾದ ಮಟ್ಟ. ಅದನ್ನು ತಾನಾಗಿಯೇ ಎಂದಿಗೂ ಇಳಿಸಲಾಗುವುದಿಲ್ಲ",
+    "A weapon is turned on a person":
+        "ಒಬ್ಬ ವ್ಯಕ್ತಿಯ ವಿರುದ್ಧ ಆಯುಧದ ಮಾತು ಬಂದಿದೆ",
+    "A weapon is turned on a person, and it is expected within a day":
+        "ಒಬ್ಬ ವ್ಯಕ್ತಿಯ ವಿರುದ್ಧ ಆಯುಧದ ಮಾತು ಬಂದಿದೆ ಮತ್ತು ಅದು ಒಂದು ದಿನದೊಳಗೆ ನಡೆಯಬಹುದೆಂಬ ನಿರೀಕ್ಷೆಯಿದೆ",
+    "Harm to a person is stated with a time, a meeting, a condition or repetition":
+        "ಒಬ್ಬ ವ್ಯಕ್ತಿಗೆ ಹಾನಿ ಮಾಡುವ ಮಾತಿನ ಜೊತೆ ಸಮಯ, ಭೇಟಿ ಅಥವಾ ಷರತ್ತು ಇದೆ, ಇಲ್ಲವೇ ಅದನ್ನು ಮತ್ತೆ ಮತ್ತೆ ಹೇಳಲಾಗಿದೆ",
+    "Vague, and the reading is uncertain":
+        "ಅಸ್ಪಷ್ಟವಾಗಿದೆ, ಮತ್ತು ಈ ಅರ್ಥೈಸುವಿಕೆ ಖಚಿತವಾಗಿಲ್ಲ",
+    "Set by the officer who listed these words":
+        "ಈ ಪದಗಳನ್ನು ಪಟ್ಟಿಗೆ ಸೇರಿಸಿದ ಅಧಿಕಾರಿ ನಿಗದಿಪಡಿಸಿದ ಮಟ್ಟ",
+}
+DOUBTS = {
+    "words are missing beside it or the transcript is unfinished":
+        "ಅದರ ಪಕ್ಕದಲ್ಲಿ ಪದಗಳು ಕಾಣೆಯಾಗಿವೆ ಅಥವಾ ಪ್ರತಿಲಿಪಿ ಅಪೂರ್ಣವಾಗಿದೆ",
+    "the reading is uncertain": "ಈ ಅರ್ಥೈಸುವಿಕೆ ಖಚಿತವಾಗಿಲ್ಲ",
+    "the words could mean something else": "ಈ ಪದಗಳಿಗೆ ಬೇರೆ ಅರ್ಥ ಇರಬಹುದು",
+}
+
+# Whole sentences (intelligence.py)
+SENTENCES = {
+    "The transcript itself supports no harmless reading.":
+        "ಪ್ರತಿಲಿಪಿಯಲ್ಲಿ ಹಾನಿಯಿಲ್ಲದ ಅರ್ಥಕ್ಕೆ ಯಾವುದೇ ಆಧಾರ ಇಲ್ಲ.",
+    "The words may have been meant in their usual sense.":
+        "ಈ ಪದಗಳನ್ನು ಅವುಗಳ ಸಾಮಾನ್ಯ ಅರ್ಥದಲ್ಲೇ ಹೇಳಿರಬಹುದು.",
+    "Word patterns found a weapon that the speaker says they will bring or use, close to words that intimidate or promise harm. The AI model did not report it. Read the lines and listen to the call to decide.":
+        "ಮಾತನಾಡಿದವರು ಆಯುಧವನ್ನು ತರುವುದಾಗಿ ಅಥವಾ ಬಳಸುವುದಾಗಿ ಹೇಳಿದ ಪದಗಳು, ಬೆದರಿಸುವ ಅಥವಾ ಹಾನಿ ಮಾಡುವ ಮಾತುಗಳ ಹತ್ತಿರ ಕಂಡುಬಂದಿವೆ. AI ಮಾದರಿ ಇದನ್ನು ವರದಿ ಮಾಡಿಲ್ಲ. ನಿರ್ಧರಿಸಲು ಸಾಲುಗಳನ್ನು ಓದಿ ಮತ್ತು ಕರೆಯನ್ನು ಆಲಿಸಿ.",
+    # What is uncertain about a finding
+    "The translation is uncertain. Rely on the original words.":
+        "ಅನುವಾದ ಖಚಿತವಾಗಿಲ್ಲ. ಮೂಲ ಪದಗಳನ್ನೇ ಅವಲಂಬಿಸಿ.",
+    "Found by an earlier version of the analysis, which gave no translation.":
+        "ವಿಶ್ಲೇಷಣೆಯ ಹಿಂದಿನ ಆವೃತ್ತಿ ಇದನ್ನು ಗುರುತಿಸಿದೆ. ಅದು ಅನುವಾದ ನೀಡಿರಲಿಲ್ಲ.",
+    "The AI was not sure of this reading.": "ಈ ಅರ್ಥೈಸುವಿಕೆಯ ಬಗ್ಗೆ AI ಗೆ ಖಚಿತತೆ ಇರಲಿಲ್ಲ.",
+    "Words are missing near this passage, or the transcript is unfinished.":
+        "ಈ ಭಾಗದ ಹತ್ತಿರ ಪದಗಳು ಕಾಣೆಯಾಗಿವೆ, ಅಥವಾ ಪ್ರತಿಲಿಪಿ ಅಪೂರ್ಣವಾಗಿದೆ.",
+    "The time is an estimate for the whole line, not for the quoted words.":
+        "ಇದು ಇಡೀ ಸಾಲಿನ ಅಂದಾಜು ಸಮಯ, ಉಲ್ಲೇಖಿಸಿದ ಪದಗಳದ್ದಲ್ಲ.",
+    "The time is that of the whole line: the words have no times of their own.":
+        "ಇದು ಇಡೀ ಸಾಲಿನ ಸಮಯ: ಪದಗಳಿಗೆ ಪ್ರತ್ಯೇಕ ಸಮಯ ಇಲ್ಲ.",
+    "Who spoke was not identified.": "ಯಾರು ಮಾತನಾಡಿದರು ಎಂದು ಗುರುತಿಸಲಾಗಿಲ್ಲ.",
+    "The speaker label comes from the speech service and names no one.":
+        "ಮಾತನಾಡಿದವರ ಗುರುತು ಧ್ವನಿ ಸೇವೆ ನೀಡಿದ್ದು. ಅದು ಯಾವ ವ್ಯಕ್ತಿಯನ್ನೂ ಹೆಸರಿಸುವುದಿಲ್ಲ.",
+    "The newest analysis of the whole call did not find this again. It stays open until an officer "
+    "decides.": "ಇಡೀ ಕರೆಯ ಇತ್ತೀಚಿನ ವಿಶ್ಲೇಷಣೆಯಲ್ಲಿ ಇದು ಮತ್ತೆ ಕಂಡುಬಂದಿಲ್ಲ. ಅಧಿಕಾರಿ ನಿರ್ಧರಿಸುವವರೆಗೆ ಇದು ತೆರೆದಿರುತ್ತದೆ.",
+    # What to check
+    "Listen to the passage, with what comes before and after it.":
+        "ಈ ಭಾಗವನ್ನು, ಅದರ ಹಿಂದಿನ ಮತ್ತು ಮುಂದಿನ ಮಾತುಗಳೊಂದಿಗೆ ಆಲಿಸಿ.",
+    "Check now that the person is safe and well.":
+        "ಆ ವ್ಯಕ್ತಿ ಸುರಕ್ಷಿತವಾಗಿ ಮತ್ತು ಆರೋಗ್ಯವಾಗಿ ಇದ್ದಾರೆಯೇ ಎಂದು ಈಗಲೇ ಪರಿಶೀಲಿಸಿ.",
+    "Have someone who speaks the language confirm the translation.":
+        "ಆ ಭಾಷೆ ಬಲ್ಲವರಿಂದ ಅನುವಾದವನ್ನು ದೃಢಪಡಿಸಿಕೊಳ್ಳಿ.",
+    # The overall risk
+    "Officers called every finding a false alarm.":
+        "ಪ್ರತಿಯೊಂದು ಪತ್ತೆಯನ್ನೂ ಅಧಿಕಾರಿಗಳು ತಪ್ಪು ಎಚ್ಚರಿಕೆ ಎಂದು ಹೇಳಿದ್ದಾರೆ.",
+    "The analysis found no potential threat. It can miss things.":
+        "ವಿಶ್ಲೇಷಣೆಯಲ್ಲಿ ಯಾವುದೇ ಸಂಭವನೀಯ ಬೆದರಿಕೆ ಕಂಡುಬಂದಿಲ್ಲ. ಅದು ಕೆಲವನ್ನು ಗುರುತಿಸದೆ ಇರಬಹುದು.",
+    "Not assessed.": "ಮೌಲ್ಯಮಾಪನ ಮಾಡಿಲ್ಲ.",
+    "The analysis is still running.": "ವಿಶ್ಲೇಷಣೆ ಇನ್ನೂ ನಡೆಯುತ್ತಿದೆ.",
+    "Part of the transcript could not be analysed, so this may be too low.":
+        "ಪ್ರತಿಲಿಪಿಯ ಒಂದು ಭಾಗವನ್ನು ವಿಶ್ಲೇಷಿಸಲು ಆಗಲಿಲ್ಲ, ಆದ್ದರಿಂದ ಈ ಮಟ್ಟ ವಾಸ್ತವಕ್ಕಿಂತ ಕಡಿಮೆ ಇರಬಹುದು.",
+    "A private call is never analysed.": "ಖಾಸಗಿ ಕರೆಯನ್ನು ಎಂದಿಗೂ ವಿಶ್ಲೇಷಿಸಲಾಗುವುದಿಲ್ಲ.",
+    "There is no transcript to assess yet.": "ಮೌಲ್ಯಮಾಪನ ಮಾಡಲು ಇನ್ನೂ ಪ್ರತಿಲಿಪಿ ಇಲ್ಲ.",
+    # Limits of the transcript and the analysis
+    "Part of this call was not transcribed.": "ಈ ಕರೆಯ ಒಂದು ಭಾಗದ ಪ್ರತಿಲಿಪಿ ಆಗಿಲ್ಲ.",
+    "This recording does not show which voice is the prisoner's. Speaker numbers are the speech "
+    "service's guess. Where the AI's text says who spoke, listen before relying on it.":
+        "ಯಾವ ಧ್ವನಿ ಕೈದಿಯದು ಎಂದು ಈ ಧ್ವನಿಮುದ್ರಣ ತೋರಿಸುವುದಿಲ್ಲ. ಮಾತನಾಡಿದವರ ಸಂಖ್ಯೆಗಳು ಧ್ವನಿ ಸೇವೆಯ ಊಹೆ. ಯಾರು "
+        "ಮಾತನಾಡಿದರು ಎಂದು AI ಬರೆದಿದ್ದರೆ, ಅದನ್ನು ಅವಲಂಬಿಸುವ ಮೊದಲು ಆಲಿಸಿ.",
+    "The times of the lines are estimates: the speech service gave none.":
+        "ಸಾಲುಗಳ ಸಮಯಗಳು ಅಂದಾಜು: ಧ್ವನಿ ಸೇವೆ ಸಮಯ ನೀಡಿಲ್ಲ.",
+    "Part of the transcript could not be analysed. Ask for it again.":
+        "ಪ್ರತಿಲಿಪಿಯ ಒಂದು ಭಾಗವನ್ನು ವಿಶ್ಲೇಷಿಸಲು ಆಗಲಿಲ್ಲ. ಮತ್ತೆ ವಿಶ್ಲೇಷಣೆ ಕೇಳಿ.",
+    "An earlier transcript of this call was analysed too. Its alerts are in the alert list and not in "
+    "this report.": "ಈ ಕರೆಯ ಹಿಂದಿನ ಪ್ರತಿಲಿಪಿಯನ್ನೂ ವಿಶ್ಲೇಷಿಸಲಾಗಿದೆ. ಅದರ ಎಚ್ಚರಿಕೆಗಳು ಎಚ್ಚರಿಕೆಗಳ ಪಟ್ಟಿಯಲ್ಲಿವೆ, ಈ ವರದಿಯಲ್ಲಿಲ್ಲ.",
+}
+
+# Sentences with a number or another sentence in them (wording.py)
+SHAPES = {
+    "stop": ".",
+    "held": "{reason}. ಮಧ್ಯಮ ಮಟ್ಟದಲ್ಲೇ ಇರಿಸಲಾಗಿದೆ, ಏಕೆಂದರೆ {doubt}",
+    "held_high": "{reason}. ಹೆಚ್ಚಿನ ಮಟ್ಟದಲ್ಲೇ ಇರಿಸಲಾಗಿದೆ, ಏಕೆಂದರೆ {doubt}",
+    "only": "ಇರುವ 1 ಪತ್ತೆಯ ಮಟ್ಟ: {reason}.",
+    "highest": "{n} ಪತ್ತೆಗಳಲ್ಲಿ ಅತಿ ಹೆಚ್ಚಿನ ಮಟ್ಟ: {reason}.",
+    "aside": "ಅಧಿಕಾರಿ ತಪ್ಪು ಎಚ್ಚರಿಕೆ ಎಂದು ಹೇಳಿದ {n} ಪತ್ತೆಯನ್ನು ಎಣಿಸಿಲ್ಲ.",
+    "missing": "{n} ಕಡೆ ಪದಗಳು ಕಾಣೆಯಾಗಿವೆ.",
+    "dropped": "ಉಲ್ಲೇಖಿಸಿದ ಪದಗಳು ಪ್ರತಿಲಿಪಿಯಲ್ಲಿ ಇಲ್ಲದ ಕಾರಣ ಇನ್ನೂ {n} ಪತ್ತೆಯನ್ನು ಕೈಬಿಡಲಾಗಿದೆ.",
+    "part": "ಭಾಗ {i} / {n}: ",
+}

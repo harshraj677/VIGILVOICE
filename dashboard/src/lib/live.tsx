@@ -1,9 +1,11 @@
 "use client";
 import { createContext, useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/lib/api/client";
-import { alerts, live } from "@/lib/api/endpoints";
+import { alerts, live, spoken } from "@/lib/api/endpoints";
 import type { Assignee, LiveEvent, LiveHealth } from "@/lib/api/types";
-import { EventGate, noticesAfter, retryDelay, sounds, type Notice } from "@/lib/live-core";
+import { EventGate, bringsWords, noticesAfter, retryDelay, sounds, type Notice } from "@/lib/live-core";
+import { useWords } from "@/lib/language";
+import { useListWords } from "@/lib/list-words";
 import { reviews } from "@/lib/rules";
 import { useOfficer } from "@/lib/session";
 import { versionProblem } from "@/lib/version";
@@ -34,6 +36,7 @@ const SILENCE_MS = 25_000; // the backend pings after 10 quiet seconds
 
 export function LiveProvider({ children }: { children: React.ReactNode }) {
   const me = useOfficer();
+  const { lang, t } = useWords();
   const on = reviews(me.role);
   const [connection, setConnection] = useState<Connection>(on ? "connecting" : "off");
   const [epoch, setEpoch] = useState(0);
@@ -42,6 +45,10 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   const [subscribers] = useState(() => new Set<(e: LiveEvent) => void>());
   const alerted = useRef(new Set<string>()); // urgent alerts already shown, across reconnections
 
+  const showWords = async (detectionId: string) => {
+    const { alerts: [found] } = await alerts.list({ detectionId, quotes: "true", limit: 1, ...spoken(lang) });
+    if (found) setNotices((n) => n.map((x) => (x.alertId === found.alertId ? { ...x, startMs: found.startMs, preview: found.preview } : x)));
+  };
   const announce = useEffectEvent((e: LiveEvent) => {
     setNotices((n) => noticesAfter(n, e));
     if (sounds(e) && e.alertId) {
@@ -49,11 +56,13 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       if (sound) chime(e.severity === "critical");
     }
     subscribers.forEach((fn) => fn(e));
+    // The banner is up at once. The words said, which events never carry, follow it.
+    if (e.detectionId && bringsWords(e)) showWords(e.detectionId).catch(() => {}); // the banner still opens the alert
   });
 
   // Urgent alerts that nobody took up while this screen was closed or disconnected.
   const catchUp = useEffectEvent(async () => {
-    const { alerts: rows } = await alerts.list({ status: "open", severity: ["critical", "high"], sort: "urgent", limit: 20 });
+    const { alerts: rows } = await alerts.list({ status: "open", severity: ["critical", "high"], sort: "urgent", limit: 20, quotes: "true", ...spoken(lang) });
     const missed = rows.filter((a) => !alerted.current.has(a.alertId));
     missed.forEach((a) => alerted.current.add(a.alertId));
     const open = new Set(rows.map((a) => a.alertId));
@@ -65,6 +74,17 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     });
     if (missed.length && sound) chime(missed.some((a) => a.severity === "critical"));
   });
+
+  // The words of the banners that are up, once the officer chooses another language or a translation has come.
+  const readNotices = () => {
+    if (!notices.length) return;
+    alerts.list({ status: "open", severity: ["critical", "high"], sort: "urgent", limit: 20, quotes: "true", ...spoken(lang) })
+      .then(({ alerts: rows }) => setNotices((n) => n.map((x) => ({ ...x, preview: rows.find((a) => a.alertId === x.alertId)?.preview ?? x.preview }))))
+      .catch(() => {}); // the banner stays as it was
+  };
+  const again = useEffectEvent(readNotices);
+  useEffect(() => { again(); }, [lang]);
+  useListWords(notices, readNotices);
 
   useEffect(() => {
     if (!on) return;
@@ -167,9 +187,9 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       if (on) chime(false);
     },
     health: checks.error ? null : checks.data, healthError: checks.error,
-    outdated: versionProblem(version.data, version.error?.status),
-    nameOf: (id) => officers.find((o) => o.officerId === id)?.name ?? `Officer ${id.slice(0, 8)}`,
-  }), [connection, epoch, subscribe, notices, sound, officers, checks.data, checks.error, version.data, version.error]);
+    outdated: versionProblem(version.data, version.error?.status, lang),
+    nameOf: (id) => officers.find((o) => o.officerId === id)?.name ?? t("Officer {id}", { id: id.slice(0, 8) }),
+  }), [connection, epoch, subscribe, notices, sound, officers, checks.data, checks.error, version.data, version.error, lang, t]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 

@@ -133,7 +133,7 @@ class Silent:
 
 
 def test_a_side_counts_what_it_takes_in() -> None:
-    side = SidePipeline("call", "inmate", PendingLiveTranscriber("no_key"), Silent())  # type: ignore[arg-type]
+    side = SidePipeline("call", "inmate", PendingLiveTranscriber("no_key"), Silent())
     for _ in range(10):
         side.push(FRAME, 0)
     side.push(b"\x00", 0)  # half a sample
@@ -211,7 +211,9 @@ def test_interim_words_are_noticed_without_an_alert(
     assert look(listed, "damn this food is awful") == []
     sid = capturing(api, db, rooms, worker)
     for words in ("I will", "I will kill", "I will kill you"):
-        work(live_cfg, lambda repo, w=words: repo.partial(UUID(sid), "inmate", 0, w, "en-IN"))
+        async def hear(repo: Any, said: str = words) -> None:
+            await repo.partial(UUID(sid), "inmate", 0, said, "en-IN")
+        work(live_cfg, hear)
     assert query(db.owner, "SELECT text, language FROM live_partials") == [
         ("I will kill you", "en-IN")]
     assert query(db.owner, "SELECT count(*) FROM alerts") == [(0,)]

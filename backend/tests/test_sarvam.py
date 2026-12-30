@@ -537,7 +537,7 @@ def test_the_other_provider_is_asked_after_a_failure(cfg: Settings, db: Database
     [job] = jobs(db)
     assert (len(first.windows), len(second.windows), job.status) == (1, 1, "done")
     assert by(db) == [("google", "google-model")]
-    assert job.attempts == (1 if getattr(trouble, "kind", "") == "rate" else 2)
+    assert job.attempts == (1 if getattr(trouble, "kind", "") in ("rate", "auth") else 2)
     assert query(db.owner, "SELECT provider FROM detections")[0][0] == "google"
     assert query(db.owner, "SELECT count(*) FROM alerts")[0][0] == 1
 

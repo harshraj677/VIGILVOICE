@@ -24,19 +24,22 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import Text, cast, func, select, text, tuple_, update
+from sqlalchemy import Text, cast, exists, func, or_, select, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import HTTPConnection
 
-from . import audit, auth, authorization, posture
+from . import audit, auth, authorization, file_names, posture
 from .auth import Officer
 from .db import transaction
+from .detection import FoundCategory
 from .errors import ApiError
 from .heartbeat import latest
 from .live import ApiLive, monitoring
 from .models import (Alert, ApprovedContact, Call, Inmate, LiveSession, Transcript,
                      TranscriptSegment)
 from .models import Officer as OfficerRow
+from .names import marks, pattern, says
+from .provider import explain
 from .providers import model_of, switched_on
 
 log = logging.getLogger(__name__)
@@ -163,7 +166,9 @@ async def me(request: Request, officer: Officer = allow(*ANYONE)) -> dict[str, A
 # Analysed: every whole-call analysis of the call finished. A failed or running one is not.
 ANALYSED = """(EXISTS (SELECT 1 FROM detection_jobs j WHERE j.call_id = c.id AND j.kind = 'full')
     AND NOT EXISTS (SELECT 1 FROM detection_jobs j WHERE j.call_id = c.id AND j.kind = 'full'
-                    AND j.status <> 'done'))"""
+                    AND j.status <> 'done' AND NOT EXISTS (
+                        SELECT 1 FROM detection_jobs n WHERE n.transcript_id = j.transcript_id
+                        AND n.kind = 'full' AND n.run > j.run)))"""
 RECORDINGS = f"""SELECT count(*) AS received,
     count(*) FILTER (WHERE {ANALYSED}) AS analysed,
     count(*) FILTER (WHERE c.status = 'failed') AS failed,
@@ -243,9 +248,22 @@ OPEN = ("open", "acknowledged", "under_review", "escalated")
 
 # Calls already stored
 
-def call_row(c: Call, run: Transcript | None, alerts: int, pending: int) -> dict[str, Any]:
+MOST_NAMED = 5000  # recordings, newest first, whose file names one search looks through
+
+
+async def names_of(request: Request, call_ids: list[UUID]) -> dict[UUID, str]:
+    """The file names of these recordings. They never change, so each is read once."""
+    known: dict[UUID, str] = request.app.state.file_names
+    if missing := [i for i in call_ids if i not in known]:
+        known.update(await asyncio.to_thread(file_names.read, request.app.state.uploads.store,
+                                             missing))
+    return {i: known[i] for i in call_ids if i in known}
+
+
+def call_row(c: Call, run: Transcript | None, alerts: int, pending: int,
+             file_name: str | None = None) -> dict[str, Any]:
     ended = (c.ended_at - c.started_at).total_seconds() * 1000 if c.ended_at else None
-    return {"callId": str(c.id), "source": c.source, "status": c.status,
+    return {"callId": str(c.id), "fileName": file_name, "source": c.source, "status": c.status,
             "monitored": c.monitored, "startedAt": iso(c.started_at), "endedAt": iso(c.ended_at),
             "failure": c.failure_reason, "failedAt": iso(c.failed_at),
             "authorityRef": c.authority_ref, "hasAudio": c.audio_key is not None,
@@ -266,9 +284,13 @@ async def calls(request: Request, source: Source | None = None,
                 first: date | None = Query(None, alias="from"),
                 last: date | None = Query(None, alias="to"),
                 transcribed: bool = False, number: str | None = Query(None, max_length=36),
+                q: str | None = Query(None, max_length=100),
+                category: FoundCategory | None = None, waiting: bool = False,
                 limit: int = Query(50, ge=1, le=100), cursor: str | None = None,
                 officer: Officer = allow(*REVIEWERS)) -> dict[str, Any]:
-    """Live calls and recordings of this prison, newest first."""
+    """Live calls and recordings of this prison, newest first. `q`: the beginning of a call
+    number, or part of the file name or the authority. A name in the file name is also found
+    by its sound (names.py). `category`: with an alert of it. `waiting`: for an officer."""
     start, end = day_range(first, last)
     after = parse_cursor(cursor)
     n = (select(Alert.call_id, func.count().label("n"),
@@ -292,10 +314,23 @@ async def calls(request: Request, source: Source | None = None,
     if number:
         query = query.where(cast(Call.id, Text).startswith(number.strip().lower(),
                                                            autoescape=True))
+    if category:
+        query = query.where(exists().where(Alert.call_id == Call.id, Alert.category == category))
+    if waiting:
+        query = query.where(func.coalesce(n.c.pending, 0) > 0)
+    wanted = " ".join((q or "").split())
     if after:
         query = query.where(tuple_(Call.started_at, Call.id) < tuple_(
             *after, types=[Call.started_at.type, Call.id.type]))
     async with scoped(request, officer) as s:
+        if wanted:
+            stored = list(await s.scalars(select(Call.id).where(Call.source == "upload").order_by(
+                Call.started_at.desc()).limit(MOST_NAMED)))
+            named = [i for i, name in (await names_of(request, stored)).items()
+                     if says(wanted, name)]
+            query = query.where(or_(
+                cast(Call.id, Text).startswith(wanted.lower(), autoescape=True),
+                Call.authority_ref.icontains(wanted, autoescape=True), Call.id.in_(named)))
         rows = (await s.execute(query.order_by(Call.started_at.desc(), Call.id.desc())
                                 .limit(limit + 1))).all()
         languages = [r["l"] for r in await many(
@@ -304,7 +339,9 @@ async def calls(request: Request, source: Source | None = None,
         await audit.append(s, officer.id, "calls_list", f"prison:{officer.prison_id}",
                            {"count": min(len(rows), limit)})
     end_row = rows[limit - 1][0] if len(rows) > limit else None
-    return {"calls": [call_row(*r) for r in rows[:limit]], "languages": languages,
+    names = await names_of(request, [r[0].id for r in rows[:limit] if r[0].source == "upload"])
+    return {"calls": [call_row(*r, names.get(r[0].id)) for r in rows[:limit]],
+            "languages": languages,
             "nextCursor": f"{iso(end_row.started_at)}|{end_row.id}" if end_row else None}
 
 
@@ -331,7 +368,8 @@ async def call(call_id: UUID, request: Request,
             await audit.append(s, officer.id, "call_open", f"call:{call_id}")
     if row is None:
         raise ApiError(404, NOT_FOUND)
-    return {**call_row(row, run, sum(states.values()), sum(states.get(k, 0) for k in OPEN)),
+    name = (await names_of(request, [row.id])).get(row.id)
+    return {**call_row(row, run, sum(states.values()), sum(states.get(k, 0) for k in OPEN), name),
             "noticePlayedAt": iso(row.notice_played_at),
             "timing": None if not timing else "estimated" if "estimated" in timing
             else "provider"}
@@ -344,17 +382,20 @@ async def search(request: Request, q: str = Query(min_length=1, max_length=100),
                  last: date | None = Query(None, alias="to"),
                  limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=5000),
                  officer: Officer = allow(*REVIEWERS)) -> dict[str, Any]:
-    """Lines that contain these exact characters, in this prison's current transcripts.
-    The audit log records that a search was made, never the words."""
+    """Lines that contain these characters, or a name that sounds like them in Latin, Hindi or
+    Kannada letters, in this prison's current transcripts. `match` says which it was. The audit log records that a search was made, never the words."""
     words = " ".join(q.split())
     if len(words) < 2:
         raise ApiError(422, "Write at least 2 characters.")
     start, end = day_range(first, last)
+    says_it = TranscriptSegment.text.icontains(words, autoescape=True)
+    if sound := pattern(words):
+        says_it = or_(says_it, TranscriptSegment.text.regexp_match(sound, flags="i"))
     query = (select(TranscriptSegment, Call.id, Call.source, Call.started_at)
              .join(Transcript, Transcript.id == TranscriptSegment.transcript_id)
              .join(Call, Call.id == Transcript.call_id)
              .where(Transcript.is_current, Call.monitored,
-                    TranscriptSegment.text.icontains(words, autoescape=True)))
+                    says_it))
     if source:
         query = query.where(Call.source == source)
     if language:
@@ -370,8 +411,11 @@ async def search(request: Request, q: str = Query(min_length=1, max_length=100),
         await audit.append(s, officer.id, "transcript_search", f"prison:{officer.prison_id}",
                            {"length": len(words), "count": min(len(rows), limit),
                             "calls": sorted({str(r[1]) for r in rows[:limit]})})
+    names = await names_of(request, list({r[1] for r in rows[:limit] if r[2] == "upload"}))
     return {"results": [{
-        "callId": str(number), "source": kind, "startedAt": iso(at), "segmentId": str(g.id),
+        "callId": str(number), "fileName": names.get(number),
+        "match": "letters" if words.lower() in g.text.lower() else "sound",
+        "marks": [{"start": a, "end": b} for a, b in marks(words, g.text)], "source": kind, "startedAt": iso(at), "segmentId": str(g.id),
         "startMs": g.start_time_ms, "timing": g.timing, "channel": g.channel,
         "speaker": g.speaker_label, "language": g.lang, "text": g.text}
         for g, number, kind, at in rows[:limit]],
@@ -804,6 +848,12 @@ async def health(request: Request, officer: Officer = allow(*ANYONE)) -> dict[st
             (SELECT max(finished_at) FROM detection_jobs) AS detected_at,
             (SELECT count(*) FROM detection_jobs WHERE status='failed'
                AND finished_at > now() - interval '5 minutes') AS detect_failed,
+            (SELECT max(finished_at) FROM voice_emotions) AS heard_at,
+            (SELECT count(*) FROM voice_emotions WHERE status='failed'
+               AND finished_at > now() - interval '5 minutes') AS heard_failed,
+            (SELECT count(*) FROM voice_emotions WHERE status IN ('queued','running')
+               AND greatest(next_attempt_at, coalesce(lease_until, next_attempt_at))
+                   < now() - interval '10 minutes') AS heard_late,
             (SELECT max(opened_at) FROM transcription_streams) AS stream_at,
             (SELECT count(*) FROM transcription_streams WHERE status='failed'
                AND opened_at > now() - interval '5 minutes') AS stream_failed,
@@ -823,7 +873,9 @@ async def health(request: Request, officer: Officer = allow(*ANYONE)) -> dict[st
         state: State
         if beat is not None and not alive and at is not None and at > beat.at:
             beat = None  # another one, started without a heartbeat, worked after it
-        if alive:
+        if alive and beat is not None and beat.fault:
+            state, said = "degraded", explain(beat.fault)
+        elif alive:
             state = "degraded" if late or failed else "running"
             said = (f"{late} overdue." if late else f"{failed} failed in the last 5 minutes."
                     if failed else "Heartbeat received.")
@@ -855,6 +907,12 @@ async def health(request: Request, officer: Officer = allow(*ANYONE)) -> dict[st
     else:
         detection = worker("Detection worker", "detection", w["detected_at"], w["overdue"],
                            w["detect_failed"])
+    if not cfg.emotion_enabled:
+        voices = service("Voice emotion worker", "offline", "Switched off in the settings.",
+                         w["heard_at"])
+    else:
+        voices = worker("Voice emotion worker", "emotion", w["heard_at"], w["heard_late"],
+                        w["heard_failed"])
     if not switched_on(cfg, "live"):
         speech = service("Live transcription", "offline", "Switched off in the settings.",
                          w["stream_at"])
@@ -865,6 +923,10 @@ async def health(request: Request, officer: Officer = allow(*ANYONE)) -> dict[st
     else:
         speech = service("Live transcription", "unknown", "Not used in the last 5 minutes.",
                          w["stream_at"])
+    capture = latest(cfg.state_path, "live", cfg.worker_stale_s)
+    if switched_on(cfg, "live") and capture and capture.fault and capture.alive(
+            datetime.now(UTC), cfg.worker_stale_s):
+        speech = service("Live transcription", "degraded", explain(capture.fault), w["stream_at"])
     return {"checkedAt": iso(datetime.now(UTC)), "services": [
         service("API", "running", "It answered this request.", now),
         service("Database", "running" if took < 1000 else "degraded",
@@ -874,4 +936,4 @@ async def health(request: Request, officer: Officer = allow(*ANYONE)) -> dict[st
                 else "It did not answer.", now if livekit else None),
         service("Live capture worker", "running" if workers else "offline",
                 f"{len(workers)} sending heartbeats." if workers else "No heartbeat.", beat),
-        speech, upload, detection]}
+        speech, upload, detection, voices]}

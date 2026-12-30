@@ -19,8 +19,8 @@ from urllib.parse import urlsplit
 import httpx
 
 from .config import Settings
-from .detection import PROMPT_VERSION, SYSTEM, Output, ProviderFailure, Reply, Window
-from .detection import ask_for_all, inline
+from .detection import (PROMPT_VERSION, FullOutput, Output, ProviderFailure, Reply, Window,
+                        ask_for_all, inline, instructions)
 from .transcribe import (InvalidResponse, RateLimited, RejectedAudio, ServiceUnavailable,
                          TransientError, Transcription, Word)
 
@@ -265,7 +265,7 @@ you, ha ha" - "ha ha, fine"), is no finding. Laughter by the speaker alone excus
 with a demand, a weapon, or a frightened or silent listener, it is a threat.
 
 Reply with ONE JSON object and nothing else: no Markdown, no text before or after it. If
-nothing qualifies, reply {"findings": []}. Copy quotes letter for letter. It must match this
+nothing qualifies, `findings` is an empty list. Copy quotes letter for letter. It must match this
 JSON Schema:
 """
 
@@ -283,13 +283,15 @@ class SarvamClassifier:
     def __init__(self, cfg: Settings, base_url: str = API) -> None:
         self.cfg, self.base_url = cfg, base_url
         self.model_name = cfg.sarvam_llm_model
-        self.system = SYSTEM + "\n" + NOTE + json.dumps(
-            ask_for_all(inline(Output.model_json_schema())), separators=(",", ":"))
+        self.schemas = {full: json.dumps(ask_for_all(inline(kind.model_json_schema())),
+                                         separators=(",", ":"))
+                        for full, kind in ((False, Output), (True, FullOutput))}
 
     async def classify(self, window: Window) -> Reply:
+        system = instructions(window) + "\n" + NOTE + self.schemas[window.full]
         body = {"model": self.model_name, "temperature": 0, "reasoning_effort": "low",
                 "max_tokens": self.cfg.sarvam_llm_max_tokens,  # its reasoning counts too
-                "messages": [{"role": "system", "content": self.system},
+                "messages": [{"role": "system", "content": system},
                              {"role": "user", "content": window.payload()}]}
         try:
             async with make_client(self.cfg, self.cfg.detection_timeout_s,

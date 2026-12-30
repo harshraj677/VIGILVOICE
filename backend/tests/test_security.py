@@ -14,6 +14,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
+from test_upload import stored
+
 from vigilvoice import serve
 from vigilvoice.api import create_app
 from vigilvoice.config import Settings
@@ -63,7 +65,7 @@ def test_r1_retry_repairs_a_bad_original(
     response = send(client)
     assert response.status_code == 202 and response.json()["callId"] == str(row.id)
     assert original.read_bytes() == AUDIO
-    assert [p for p in cfg.audio_storage_path.rglob("*") if p.is_file()] == [original]
+    assert stored(cfg) == [original]
     assert actions(db) == ["upload", "original_restore", "upload_retry"]
     assert calls(db)[0].status == "queued"
 
@@ -326,7 +328,7 @@ def test_r12_a_retyped_order_does_not_make_a_second_call(
     send(client)
     assert send(client, data={**FORM, "authorityRef": "order-1"}).status_code == 409
     assert len(calls(db)) == 1
-    assert len([p for p in cfg.audio_storage_path.rglob("*") if p.is_file()]) == 1
+    assert len(stored(cfg)) == 1
 
 
 def test_confirmed_separate_call_is_saved_and_audited(client: TestClient, db: Database) -> None:

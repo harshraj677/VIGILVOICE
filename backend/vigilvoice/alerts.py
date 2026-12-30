@@ -85,8 +85,10 @@ async def raise_alert(s: AsyncSession, found: Detection, actor: str,
     return alert_id
 
 
-async def follow_finding(s: AsyncSession, found: Detection, actor: str) -> None:
-    """A later window widened or raised a finding: its open alert says the same."""
+async def follow_finding(s: AsyncSession, found: Detection, actor: str,
+                         new_words: bool = False) -> None:
+    """A later window widened or raised a finding: its open alert says the same. An officer
+    who has the alert open is told of `new_words` too, as they must read them to decide."""
     await lock(s, EVENTS, found.prison_id)
     alert = await s.scalar(select(Alert).where(Alert.detection_id == found.id,
                                                Alert.status.not_in(CLOSED)))
@@ -97,6 +99,9 @@ async def follow_finding(s: AsyncSession, found: Detection, actor: str) -> None:
     alert.severity = found.severity
     await s.flush()
     if before == alert.severity:
+        if new_words:
+            await notify(s, alert.prison_id, "alert.updated", change="evidence_added",
+                         **_event(alert))
         return
     s.add(AlertHistory(alert_id=alert.id, prison_id=alert.prison_id, actor=actor,
                        action="severity_raised",

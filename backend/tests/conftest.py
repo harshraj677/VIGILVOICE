@@ -120,7 +120,8 @@ def db(migrated: Database) -> Database:
     """The shared test database, with no calls and an empty audit log."""
     for table in ("incident_alerts", "incident_history", "incidents", "alert_history", "alerts",
                   "live_events", "officer_sessions", "officer_credentials",
-                  "detection_evidence", "detections", "detection_jobs", "calls",
+                  "detection_evidence", "detections", "detection_jobs",
+                  "report_translations", "voice_emotions", "calls",
                   "approved_contacts", "inmates", "code_word_history", "code_words"):
         query(migrated.owner, f"DELETE FROM {table}")
     query(migrated.owner, "ALTER TABLE audit_log DISABLE TRIGGER USER")

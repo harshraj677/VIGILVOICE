@@ -26,6 +26,7 @@ from google.genai import errors, types
 from websockets.exceptions import InvalidStatus
 
 from .config import Settings
+from .heartbeat import fault
 from .live import StreamRefused
 from .live_pipeline import (Answered, AudioChunk, LiveResult, LiveStream, Output, RateLimited,
                             Timing, TranscriptionStopped, loud)
@@ -133,6 +134,8 @@ class GeminiLiveTranscriber:
         """Turn a provider error into what the pipeline understands."""
         kind, code = classify(error)
         log.error("live transcription failed: %s", code)
+        if kind in ("auth", "refused"):
+            fault("live", code)  # System health names it
         if kind == "rate":
             self.block("rate", self.cfg.live_rate_limit_s)
             raise RateLimited from None
@@ -147,6 +150,7 @@ class GeminiLiveTranscriber:
         async with self._probe:
             stream = await self._open(call_id, side, start_ms)
             self._trusted = True
+            fault("live", None)
             return stream
 
     async def _open(self, call_id: str, side: str, start_ms: int) -> LiveStream:

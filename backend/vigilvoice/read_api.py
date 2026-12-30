@@ -31,7 +31,8 @@ def waiting_reason(cfg: Settings) -> str | None:
     """Why no worker will take a waiting recording now. None: one is at work, so the
     recording only waits for its turn or its next try."""
     beat = latest(cfg.state_path, "upload", cfg.worker_stale_s)
-    if beat is not None and beat.alive(datetime.now(UTC), cfg.worker_stale_s):
+    if beat is not None and beat.alive(datetime.now(UTC), cfg.worker_stale_s) \
+            and not beat.fault:
         return None
     if not usable(cfg, "file"):
         return "transcription_off"

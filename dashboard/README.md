@@ -70,6 +70,8 @@ npm run typecheck && npm run lint && npm test && npm run build
 | `src/app/*/page.tsx` | one file for each screen |
 | `src/lib/api/` | typed client, endpoints and answers |
 | `src/lib/live.tsx`, `live-core.ts` | the event connection: ticket, retry, repeats, banners |
+| `src/lib/phrases.ts` | every phrase in English, Kannada and Hindi. A new phrase must be added here, or the build stops |
+| `src/lib/i18n.ts`, `language.tsx`, `report-language.tsx` | the choice of language (`useWords`), messages of the backend (`Said`), the translation of a call's report |
 | `src/components/live-calls.tsx` | the open calls, a call's alerts with their evidence, and its log |
 | `src/lib/rules.ts` | which actions to offer; the backend always decides |
 | `src/lib/stats.ts` | puts the backend's counts in order for the charts |

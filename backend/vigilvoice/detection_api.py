@@ -7,7 +7,7 @@ nothing here acts on it, and a review records a person's judgement only.
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any, Literal
@@ -17,10 +17,14 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from .auth import Officer, require_reader
-from .detection import FOUND_CATEGORIES, NO_ALTERNATIVE, PRIORITY, SEVERITIES
-from .detection_store import ApiDetections
+from .code_words import CATEGORY as CODE_WORD
+from .db import transaction
+from .detection import (FOUND_CATEGORIES, NO_ALTERNATIVE, PRIORITY, SEVERITIES, assess, language_of,
+                        place, strength)
+from .detection_store import ApiDetections, line_of, shown_transcript
 from .errors import ApiError
-from .models import Detection, DetectionEvidence, DetectionJob, TranscriptSegment
+from .models import Call, Detection, DetectionEvidence, DetectionJob, TranscriptSegment
+from .voice_report import state_now
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/detections")
@@ -46,6 +50,18 @@ def repo(request: Request) -> ApiDetections:
     return ApiDetections(request.app.state.sessions)
 
 
+def why(d: Detection) -> str:
+    """The rule that gave the severity, in words."""
+    if d.category == CODE_WORD:
+        return "Set by the officer who listed these words."
+    kinds = {i["kind"] for i in (d.details or {}).get("indicators", [])}
+    level, reason = assess(d.category, d.specificity, d.immediacy, d.certainty, d.incomplete,
+                           d.explicitness, strength(d.category, kinds))
+    if level != d.severity:  # a later window added doubt, or the rules have changed since
+        reason = "Set when the passage was first read. It is never lowered automatically"
+    return f"{reason}."
+
+
 def summary(d: Detection) -> dict[str, Any]:
     """No words of the call here: they are in the evidence, whose opening is audited."""
     more = d.details or {}
@@ -61,6 +77,9 @@ def summary(d: Detection) -> dict[str, Any]:
         "startMs": d.start_ms, "endMs": d.end_ms,
         "channels": d.channels, "languages": d.languages,
         "certainty": d.certainty, "specificity": d.specificity, "immediacy": d.immediacy,
+        # Null in a finding made before migration 0017.
+        "explicitness": d.explicitness, "target": d.target, "timeReference": d.time_reference,
+        "uncertainty": d.uncertainty, "reviewSteps": d.review_steps, "severityReason": why(d),
         "transcriptIncomplete": d.incomplete, "timesSeen": d.times_seen,
         "model": {"provider": d.provider, "name": d.model_name,
                   "promptVersion": d.prompt_version},
@@ -76,7 +95,18 @@ def summary(d: Detection) -> dict[str, Any]:
 def evidence(e: DetectionEvidence) -> dict[str, Any]:
     return {"segmentId": str(e.segment_id), "quote": e.quote, "channel": e.channel,
             "startMs": e.start_ms, "endMs": e.end_ms, "language": e.lang,
-            "timing": e.timing}
+            "timing": e.timing, "translation": e.translation,
+            "translationUnsure": e.translation_unsure}
+
+
+def placed(e: DetectionEvidence, around: Sequence[TranscriptSegment]) -> dict[str, Any]:
+    """A quote with where it stands in its line, and its own time if the words have one."""
+    found = next((place(e.quote, line_of(s)) for s in around if s.id == e.segment_id), None)
+    if found is None:
+        return {**evidence(e), "mark": None}
+    return {**evidence(e), "startMs": found.start_ms, "endMs": found.end_ms,
+            "timing": found.timing, "language": language_of(found.text, e.lang),
+            "mark": {"start": found.start, "end": found.end}}
 
 
 def marks(d: Detection) -> dict[str, Any]:
@@ -147,7 +177,7 @@ async def supporting(detection_id: UUID, request: Request,
     d, quotes, around = found
     quoted = {e.segment_id for e in quotes}
     return {"notice": NOTICE, "detectionId": str(d.id), "callId": str(d.call_id),
-            "evidence": [evidence(e) for e in quotes], "indicatorEvidence": marks(d),
+            "evidence": [placed(e, around) for e in quotes], "indicatorEvidence": marks(d),
             "context": [{**line(s), "quoted": s.id in quoted} for s in around]}
 
 
@@ -177,7 +207,7 @@ async def review(detection_id: UUID, body: Review, request: Request,
 
 def job(j: DetectionJob) -> dict[str, Any]:
     return {"jobId": str(j.id), "kind": j.kind, "firstIndex": j.first_index,
-            "lastIndex": j.last_index, "status": j.status, "attempts": j.attempts,
+            "lastIndex": j.last_index, "run": j.run, "status": j.status, "attempts": j.attempts,
             "invalidOutputs": j.invalid_outputs, "errorCode": j.error_code,
             "findings": j.findings, "rejectedQuotes": j.rejected,
             "model": {"provider": j.provider, "name": j.model_name,
@@ -187,27 +217,35 @@ def job(j: DetectionJob) -> dict[str, Any]:
             "finishedAt": j.finished_at.isoformat() if j.finished_at else None}
 
 
+def overall(call: Call, jobs: Sequence[DetectionJob]) -> str:
+    """Where the analysis of a call stands. Once the whole transcript is analysed, the
+    windows read while the call was going on no longer count."""
+    jobs = [j for j in jobs if j.kind == "full"] or jobs
+    asked = call.analysis_requested_at
+    states = {j.status for j in jobs}
+    if not call.monitored:
+        return "not_analysed"  # private: never transcribed, never analysed
+    if not jobs:
+        return "not_started"
+    if states & {"queued", "running"} or (asked and all(j.created_at < asked for j in jobs)):
+        return "in_progress"
+    return "incomplete" if states & {"failed", "needs_review"} else "done"
+
+
 @calls_router.get("/{call_id}/analysis")
 async def analysis(call_id: UUID, request: Request,
                    officer: Officer = Depends(require_reader)) -> dict[str, Any]:
     async with database():
         found = await repo(request).analysis(officer.prison_id, call_id)
-    if found is None:
-        raise ApiError(404, NOT_FOUND)
-    call, jobs, counts = found
+        if found is None:
+            raise ApiError(404, NOT_FOUND)
+        call, jobs, counts = found
+        async with transaction(request.app.state.sessions, officer.prison_id) as s:
+            voice = await state_now(s, call, await shown_transcript(s, call),
+                                    request.app.state.settings.emotion_enabled)
     states = {s: sum(j.status == s for j in jobs)
               for s in ("queued", "running", "done", "failed", "needs_review")}
-    if not call.monitored:
-        overall = "not_analysed"  # private: never transcribed, never analysed
-    elif not jobs:
-        overall = "not_started"
-    elif states["queued"] or states["running"]:
-        overall = "in_progress"
-    elif states["failed"] or states["needs_review"]:
-        overall = "incomplete"
-    else:
-        overall = "done"
     return {"callId": str(call_id), "monitored": call.monitored, "callStatus": call.status,
-            "analysis": overall, "jobs": [job(j) for j in jobs], "jobCounts": states,
+            "analysis": overall(call, jobs), "voice": voice, "jobs": [job(j) for j in jobs], "jobCounts": states,
             "detections": {"pendingReview": counts.get("pending_review", 0),
                            "reviewed": counts.get("reviewed", 0)}}

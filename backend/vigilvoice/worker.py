@@ -1,6 +1,6 @@
 """Start one worker with a heartbeat and a clean stop.
 
-    python -m vigilvoice.worker live | detection | upload
+    python -m vigilvoice.worker live | detection | upload | emotion
 
 It runs the worker of that module unchanged. Ctrl+C and SIGTERM let it finish what it
 is saving; a call being captured is then closed properly. Starting a worker directly
@@ -14,14 +14,15 @@ import signal
 import sys
 from collections.abc import Awaitable, Callable
 
-from . import detection_worker, live_worker, upload_worker
+from . import detection_worker, emotion_worker, live_worker, upload_worker
 from .check import worker_problems
 from .config import Settings
 from .heartbeat import beating
 
 Main = Callable[[], Awaitable[int | None]]
 WORKERS: dict[str, Main] = {"live": live_worker.main, "detection": detection_worker.main,
-                            "upload": lambda: upload_worker.main(False)}
+                            "upload": lambda: upload_worker.main(False),
+                            "emotion": emotion_worker.main}
 
 
 async def run(kind: str, cfg: Settings, main: Main | None = None) -> int:

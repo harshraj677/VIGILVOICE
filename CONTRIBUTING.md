@@ -12,6 +12,7 @@ For a 36-hour hackathon team. Getting set up: [TEAM_SETUP.md](TEAM_SETUP.md).
 | `feature/module-03-ai-detection` | Module 3 changes and fixes |
 | `feature/module-04-alerts` | Module 4: alerts and incidents |
 | `feature/module-05-dashboard` | Module 5: officer dashboard (Next.js) |
+| `feature/ui-police-portal` | Module 3 threat reports, three languages and the dashboard's new look |
 | `feature/mobile-app` | Calling app |
 | `feature/sip-pbx-setup` | Option 2, Phase 1: a test telephone exchange (`deploy/asterisk`) |
 | `feature/sip-live-audio` | Option 2, Phase 2: phones on that exchange in a live call (`sip_bridge.py`) |
@@ -44,6 +45,8 @@ Run from `backend/`:
 
 - Say in the pull request which tests you ran and their result, including failures
   and skips. Do not report a test as passing unless you ran it.
+- `test_browser_call.py` measures real audio to a tenth of a second. Run it alone: on a busy computer its times are off.
+- `test_e2e_dashboard.py`, `test_e2e_kannada.py` and `test_e2e_languages.py` need a dashboard built from the same version (`npm run build` in `dashboard/`).
 - One test is intermittent ([PROJECT_STATUS.md](PROJECT_STATUS.md#test-status)). Any other
   failure is yours to explain.
 - Update the documents that describe what you changed.
@@ -66,6 +69,11 @@ row-level security, the audit log, database migrations, and the severity rules.
   | `0012` | Proposed, not approved: dashboard audit viewer and closing accounts | `backend/proposals/` |
   | `0013` | Module 3, what a finding is made of (`detections.details`). Awaiting a second reviewer | `feature/live-audio` |
   | `0014` | Two AI providers: the worker may correct provider names (rights only). Awaiting a second reviewer | `feature/live-audio` |
+  | `0015` | Module 2 and 3, code words and the state of each side of a live call | `main` |
+  | `0016` | Module 3, severity `info` | `main` |
+  | `0017` | Module 3, conversation report and second analysis. **Needs a second reviewer** | `feature/ui-police-portal` |
+  | `0018` | Module 3, reports in Kannada and Hindi: one new table. **Needs a second reviewer** | `feature/ui-police-portal` |
+  | `0019` | Module 3, how the voice sounds: one new table. **Needs a second reviewer** | `feature/ui-police-portal` |
 
 - **Claim the next number with the team before writing one**, by adding it here.
 - `0009` to `0011` reached `main` first, so Module 4 joined the chain: `0008_alerts.py` has
@@ -78,7 +86,9 @@ row-level security, the audit log, database migrations, and the severity rules.
 - `0009` and `0010` were pushed as `0008` and `0009` for a few hours on 29 December. If
   you ran them on a local database then, correct its version once: `alembic stamp 0009`
   if it says `0008`, or `alembic stamp 0010` if it says `0009`.
-- `0013` follows `0008`, and `0014` follows `0013`. If the proposed `0012` is adopted, it must follow `0014`.
+- `0013` follows `0008`, and each number up to `0019` follows the one before it. If the proposed `0012` is adopted, it must follow `0019`.
+- **If you ran `feature/ui-police-portal` before it took in `main`:** its `0014`, `0015` and `0016` are now `0017`, `0018` and
+  `0019`. Alembic cannot tell the old ones from those on `main`, so do not upgrade that database: make a new one.
 - Never edit a migration that is already on `main`. Add a new one.
 - Each migration needs an upgrade, a downgrade (or a downgrade that refuses safely,
   as `0006` to `0008` do), and a test.

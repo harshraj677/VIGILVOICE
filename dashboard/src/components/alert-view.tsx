@@ -1,31 +1,34 @@
 "use client";
-import { useRouter } from "next/navigation";
+import { Play } from "lucide-react";
 import { useState } from "react";
-import { Ask, type Field } from "@/components/ask";
+import { AlertActions } from "@/components/alert-actions";
 import { AudioPlayer, usePlayback } from "@/components/audio-player";
 import { Busy, ErrorNote, Facts, Loading, Panel, SeverityTag, SourceTag, StandInTag, StatusTag, TextLink, Timeline } from "@/components/bits";
-import { NewIncident } from "@/components/new-incident";
+import { QuoteMeaning } from "@/components/finding-card";
+import { AiText, LanguageBar } from "@/components/language-bar";
+import { MarkedLine } from "@/components/marked-line";
 import { LineTime } from "@/components/transcript";
 import { Button } from "@/components/ui/button";
+import { VoiceFit } from "@/components/voice";
 import { alerts } from "@/lib/api/endpoints";
-import type { Alert, Evidence } from "@/lib/api/types";
-import { assessmentLabel, categoryLabel, indicatorLabel, innocentView, languageLabel, position, shortId, sideLabel, when, words } from "@/lib/format";
+import type { Evidence } from "@/lib/api/types";
+import { assessmentLabel, categoryLabel, indicatorLabel, innocentNote, languageLabel, position, shortId, sideLabel, timeSpan, when, words } from "@/lib/format";
 import { useLive, useLiveEvent, useRefreshOnReconnect } from "@/lib/live";
-import { alertRules, type Rule } from "@/lib/rules";
+import type { Mark } from "@/lib/marks";
+import { alertRules } from "@/lib/rules";
+import { useWords } from "@/lib/language";
+import { CallTranslation } from "@/lib/report-language";
 import { useOfficer } from "@/lib/session";
 import { useAction, useLoad } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
 
-type Open = "assign" | "note" | "escalate" | "resolve" | "dismiss" | "incident" | null;
-
+const PRIORITY = { immediate: "At once", high: "High", standard: "Normal", routine: "Routine" } as const;
 export function AlertView({ alertId, onChanged }: { alertId: string; onChanged: () => void }) {
   const me = useOfficer();
-  const { officers, nameOf } = useLive();
-  const router = useRouter();
-  const [open, setOpen] = useState<Open>(null);
+  const { lang, t, l } = useWords();
+  const { nameOf } = useLive();
   const [evidence, setEvidence] = useState<Evidence | null>(null);
   const [stale, setStale] = useState(false);
-  const act = useAction();
   const reading = useAction();
   const alert = useLoad(`alert:${alertId}`, (signal) => alerts.get(alertId, signal));
   const history = useLoad(`history:${alertId}`, (signal) => alerts.history(alertId, signal));
@@ -35,140 +38,114 @@ export function AlertView({ alertId, onChanged }: { alertId: string; onChanged: 
   useLiveEvent((e) => {
     if (e.type.startsWith("alert.") && e.alertId === alertId) {
       refresh();
-      if (e.change === "severity_raised") setStale(true); // new lines may have joined the evidence
+      if (e.change === "severity_raised" || e.change === "evidence_added") setStale(true); // new lines may have joined the evidence
     }
     if (e.type.startsWith("incident.")) alert.reload();
   });
 
-  if (alert.loading) return <Panel flush><Loading rows={6} label="Loading alert" /></Panel>;
+  if (alert.loading) return <Panel flush><Loading rows={6} label={t("Loading alert")} /></Panel>;
   if (!alert.data) return alert.error && <ErrorNote error={alert.error} retry={alert.reload} />;
   const a = alert.data;
   const f = a.finding;
   const listed = f?.foundBy === "dictionary";
+  const innocent = f && innocentNote(f);
   const rules = alertRules(a, me);
-  const change = (action: () => Promise<Alert>) => async () => {
-    try {
-      await action();
-    } finally {
-      refresh(); // after a refusal too: someone else may have taken it
-      onChanged();
-    }
-  };
-  const now = (action: () => Promise<Alert>) => () => void act.run(change(action));
+  const changed = () => { refresh(); onChanged(); };
   const readEvidence = () => void reading.run(async () => { setEvidence(await alerts.evidence(alertId)); setStale(false); history.reload(); });
-  const needsEvidence = Boolean(a.detectionId) && (!evidence || stale);
-  const decideBlocked = rules.decide.blocked ?? (needsEvidence ? "Open the evidence before deciding." : null);
-
-  const reason: Field = { name: "reason", label: "Reason", kind: "area", hint: "Kept in the alert's history. Describe the passage, not the person." };
-  const dialogs = {
-    assign: (
-      <Ask title="Assign this alert" submit="Assign" onClose={() => setOpen(null)}
-        description={me.role === "supervisor" ? "Give it to an officer of this prison. An escalated alert goes to a supervisor." : "Take an alert that nobody has. A supervisor can give it to someone else."}
-        fields={[{ name: "officer", label: "Officer", kind: "select", options: officers.map((o) => [o.officerId, `${o.name} (${o.role})`] as const) }, { name: "note", label: "Note", kind: "area", optional: true }]}
-        onSubmit={(v) => change(() => alerts.assign(alertId, v.officer!, v.note))()} />
-    ),
-    note: <Ask title="Add a remark" submit="Add remark" onClose={() => setOpen(null)} description="Remarks stay in the history and cannot be changed later." fields={[{ name: "note", label: "Remark", kind: "area" }]} onSubmit={(v) => change(() => alerts.note(alertId, v.note!))()} />,
-    escalate: <Ask title="Escalate to a supervisor" submit="Escalate" onClose={() => setOpen(null)} description="A supervisor then decides. Nothing else happens by itself." fields={[reason]} onSubmit={(v) => change(() => alerts.escalate(alertId, v.reason!))()} />,
-    resolve: (
-      <Ask title="Record your decision" submit="Resolve alert" onClose={() => setOpen(null)} description="You judge this passage only. It is not a finding of guilt, and no action against anyone follows from it."
-        fields={[{ name: "assessment", label: "What did you find?", kind: "select", options: [["confirmed", "The passage does need attention"], ["unclear", "I cannot tell from this evidence"]] }, reason]}
-        onSubmit={(v) => change(() => alerts.resolve(alertId, v.assessment as "confirmed" | "unclear", v.reason!))()} />
-    ),
-    dismiss: <Ask title="Dismiss as a false alarm" submit="Dismiss alert" onClose={() => setOpen(null)} description="The passage does not need attention. The alert closes and stays in the records." fields={[reason]} onSubmit={(v) => change(() => alerts.dismiss(alertId, v.reason!))()} />,
-    incident: <NewIncident alertIds={[alertId]} suggested={categoryLabel(a.category)} onClose={() => setOpen(null)} onCreated={(i) => router.push(`/incidents?id=${i}`)} />,
-  };
-  const blocked = [rules.acknowledge, rules.startReview, rules.escalate, rules.note, rules.assign].find((r) => r.show && r.blocked)?.blocked;
-  const button = (rule: Rule, label: string, onClick: () => void, variant: "default" | "outline" = "outline") => rule.show && (
-    <Button variant={variant} disabled={Boolean(rule.blocked) || act.busy} title={rule.blocked ?? undefined} onClick={onClick}>{label}</Button>
-  );
+  const evidenceRead = Boolean(evidence) && !stale;
+  // The exact words, by line. The first of them is where Play begins.
+  const marks = new Map<string, Mark[]>();
+  for (const q of evidence?.evidence ?? []) {
+    if (q.mark) marks.set(q.segmentId, [...(marks.get(q.segmentId) ?? []), { ...q.mark, severity: a.severity, findingId: a.detectionId!, category: a.category, ms: q.startMs, endMs: q.timing === "estimated" ? undefined : q.endMs }]);
+  }
+  // Until the evidence is open, only the time of the alert as a whole is known.
+  const flags = a.closure?.assessment === "false_alarm" ? [] : evidence ? evidence.evidence.map((q) => ({ ms: q.startMs, endMs: q.endMs, severity: a.severity, category: a.category, quote: q.quote })) : a.startMs !== null && a.endMs !== null ? [{ ms: a.startMs, endMs: a.endMs, severity: a.severity, category: a.category }] : [];
+  const translated = evidence?.evidence.filter((q) => q.translation) ?? [];
 
   return (
-    <div className="space-y-4">
-      {open && dialogs[open]}
+    <CallTranslation callId={a.callId} version={f ? JSON.stringify(f) : null} onReady={onChanged}>
+    <div lang={lang} className="space-y-4">
+      <LanguageBar />
       <Panel>
         <div className="flex flex-wrap items-center gap-2"><SeverityTag severity={a.severity} /><StatusTag status={a.status} />{a.source === "ai" && !a.closure && <SourceTag kind={listed ? "dictionary" : "machine"} />}{a.closure && <SourceTag kind="officer" />}<StandInTag model={f?.model.name} /></div>
-        <h2 className="mt-2 text-xl font-semibold">{categoryLabel(a.category)}</h2>
+        <h2 className="mt-2 text-xl font-semibold break-words">{l(categoryLabel(a.category))}</h2>
         <p className="mt-1 text-muted-foreground">
-          {a.source === "help_button" ? <>Someone on a live call pressed the help button at {when(a.sourceAt)}. Check on the person.</>
-            : <>From {position(a.startMs)} to {position(a.endMs)} in call <TextLink href={`/transcripts?id=${a.callId}`}>{shortId(a.callId)}</TextLink>. Raised {when(a.createdAt)}.</>}
+          {a.source === "help_button" ? t("Someone on a live call pressed the help button at {time}. Check on the person.", { time: when(a.sourceAt, lang) })
+            : t("From {from} to {to} in call {call}. Raised {time}.", { from: position(a.startMs), to: position(a.endMs), call: shortId(a.callId), time: when(a.createdAt, lang) })}
         </p>
-        {a.source === "help_button" && <p className="mt-2"><TextLink href={`/live?id=${a.callId}`}>Open the live call</TextLink></p>}
-        <div className="mt-4 flex flex-wrap items-center gap-2 border-t pt-4">
-          {act.busy && <Busy />}
-          {button(rules.acknowledge, "Acknowledge and take it", now(() => alerts.acknowledge(alertId)), "default")}
-          {button(rules.startReview, "Start review", now(() => alerts.startReview(alertId)), "default")}
-          {button(rules.assign, "Assign", () => setOpen("assign"))}
-          {button(rules.escalate, "Escalate", () => setOpen("escalate"))}
-          {button(rules.note, "Add remark", () => setOpen("note"))}
-          {button(rules.incident, "Open an incident", () => setOpen("incident"))}
-          {a.closure && <p className="text-sm text-muted-foreground">This alert is closed.</p>}
-        </div>
-        {blocked && <p className="mt-2 text-sm text-muted-foreground">{blocked}</p>}
-        {act.error && <ErrorNote className="mt-3" error={act.error} />}
+        {a.source === "ai" && <p className="mt-2"><TextLink href={`/transcripts?id=${a.callId}&finding=${a.detectionId}`}>{t("Open the full transcript at this evidence")}</TextLink></p>}
+        {a.source === "help_button" && <p className="mt-2"><TextLink href={`/live?id=${a.callId}`}>{t("Open the live call")}</TextLink></p>}
+        <div className="mt-4 border-t pt-4"><AlertActions alert={a} part="steps" evidenceRead={evidenceRead} changed={changed} /></div>
       </Panel>
 
       {a.closure && (
-        <Panel title="Officer decision" actions={<SourceTag kind="officer" />}>
-          <p className="font-semibold">{assessmentLabel(a.closure.assessment)}</p>
+        <Panel title={t("Officer decision")} actions={<SourceTag kind="officer" />}>
+          <p className="font-semibold">{l(assessmentLabel(a.closure.assessment))}</p>
           <p className="mt-1 max-w-[65ch] break-words whitespace-pre-wrap">{a.closure.reason}</p>
-          <p className="mt-1 text-sm text-muted-foreground">{nameOf(a.closure.closedBy)}, {when(a.closure.closedAt)}</p>
+          <p className="mt-1 text-sm text-muted-foreground">{nameOf(a.closure.closedBy)}, {when(a.closure.closedAt, lang)}</p>
         </Panel>
       )}
 
       {f && (
-        <Panel title={listed ? "Which listed words were said" : "What the AI noticed"} actions={<SourceTag kind={listed ? "dictionary" : "machine"} />}>
+        <Panel title={t(listed ? "Which listed words were said" : "What the AI noticed")} actions={<SourceTag kind={listed ? "dictionary" : "machine"} />}>
           <div className="grid gap-5 md:grid-cols-2">
-            <div><h3 className="text-sm font-semibold">Why it was flagged</h3><p className="mt-1">{f.explanation}</p></div>
-            {f.interpretation && <div className="md:order-first"><h3 className="text-sm font-semibold">What the words mean in English</h3><p className="mt-1">{f.interpretation}</p></div>}
-            <div><h3 className="text-sm font-semibold">How it could be innocent</h3><p className="mt-1">{innocentView(f)}</p></div>
+            <div><h3 className="text-sm font-semibold">{t("Why it was flagged")}</h3><p className="mt-1 break-words"><AiText>{f.explanation}</AiText></p></div>
+            {f.interpretation && <div className="md:order-first"><h3 className="text-sm font-semibold">{t("What the words mean, by the AI")}</h3><p className="mt-1 break-words"><AiText>{f.interpretation}</AiText></p></div>}
+            <div><h3 className="text-sm font-semibold">{t("How it could be innocent")}</h3><p className="mt-1 break-words">{f.innocentReading && <AiText>{f.innocentReading}</AiText>}{f.innocentReading && innocent && " "}{innocent && t(innocent)}</p></div>
           </div>
           {f.indicators && f.indicators.length > 0 && (
-            <div className="mt-5"><h3 className="text-sm font-semibold">What was found together</h3>
-              <ul className="mt-1 flex flex-wrap gap-2">{f.indicators.map((k) => <li key={k} className="rounded-md bg-muted px-2 py-1 text-sm">{indicatorLabel(k)}</li>)}</ul>
+            <div className="mt-5"><h3 className="text-sm font-semibold">{t("What was found together")}</h3>
+              <ul className="mt-1 flex flex-wrap gap-2">{f.indicators.map((k) => <li key={k} className="rounded-md bg-muted px-2 py-1 text-sm">{l(indicatorLabel(k))}</li>)}</ul>
             </div>
           )}
           <div className="mt-4 border-t pt-4">
-            <Facts items={[...(f.reviewPriority ? [["Review priority", words(f.reviewPriority)] as [string, string]] : []), ...(listed ? [] : [["AI certainty of the words", words(f.certainty)], ["Specific detail", words(f.specificity)], ["How soon", f.immediacy === "none" ? "No time given" : f.immediacy === "now" ? "Now" : "Within days"]] as [string, string][]), ["Heard from", f.channels.map(sideLabel).join(", ") || "Not identified"], ["Languages", f.spokenLanguage ? words(f.spokenLanguage).replace("_", " and ") : f.languages.map(languageLabel).join(", ") || "Not identified"], ["Found by", listed ? "The officers' list, not an AI" : f.model.name]]} />
+            <h3 className="text-sm font-semibold">{t("How serious it may be")}</h3>
+            <p className="mt-1 mb-3 break-words"><AiText>{f.severityReason}</AiText></p>
+            <Facts items={[...(f.reviewPriority ? [[t("Review priority"), l(PRIORITY[f.reviewPriority])]] as [string, string][] : []),
+              ...(listed ? [] : [[t("AI certainty"), l(words(f.certainty))], [t("Said"), l(f.explicitness ? words(f.explicitness) : "Not assessed")], [t("Specific detail"), l(words(f.specificity))], [t("Time mentioned"), f.timeReference ?? t("None noted")], [t("Who or what is named"), f.target ?? t("None noted")], [t("How soon"), t(f.immediacy === "none" ? "No time given" : f.immediacy === "now" ? "Within a day" : "At a later time")]] as [string, string][]),
+              [t("Heard from"), f.channels.map((c) => l(sideLabel(c))).join(", ") || t("Not identified")], [t("Languages"), f.languages.map((x) => languageLabel(x, lang)).join(", ") || t("Not identified")], [t("Found by"), listed ? t("The officers' list, not an AI") : f.model.name]]} />
           </div>
-          {f.transcriptIncomplete && <p className="mt-3 rounded-md bg-gold-soft px-3 py-2 text-sm text-gold-ink">Part of this call was not transcribed, so words that change the meaning may be missing.</p>}
+          {a.voice && <div className="mt-4 border-t pt-4"><h3 className="text-sm font-semibold">{t("How the voice sounded")}</h3><VoiceFit voice={a.voice} className="mt-1" /></div>}
+          {f.uncertainty && <p className="mt-3 text-sm"><span className="font-semibold">{t("Uncertain:")}</span> <AiText>{f.uncertainty}</AiText></p>}
+          {f.reviewSteps.length > 0 && <div className="mt-3 text-sm"><h3 className="font-semibold">{t("What to check")}</h3><ul className="mt-1 list-disc space-y-1 pl-5">{f.reviewSteps.map((x) => <li key={x} className="break-words"><AiText>{x}</AiText></li>)}</ul></div>}
+          {f.transcriptIncomplete && <p className="mt-3 rounded-md bg-gold-soft px-3 py-2 text-sm text-gold-ink">{t("Part of this call was not transcribed, so words that change the meaning may be missing.")}</p>}
         </Panel>
       )}
 
       {a.detectionId && (
-        <Panel title="Evidence" note="The exact words from the machine transcript, with the lines around them. Opening it is recorded." flush
-          actions={evidence && <Button size="sm" variant="outline" disabled={reading.busy} onClick={readEvidence}>Read again</Button>}>
+        <Panel title={t("Evidence")} note={t("The exact words from the machine transcript, with the lines around them. Opening it is recorded.")} flush
+          actions={evidence && <span className="flex gap-2">{playback.playFrom && evidence.evidence[0] && <Button size="sm" onClick={() => { const q = evidence.evidence[0]!; playback.playFrom!(q.startMs, q.timing === "estimated" ? undefined : q.endMs); }}><Play />{t("Play evidence")}</Button>}<Button size="sm" variant="outline" disabled={reading.busy} onClick={readEvidence}>{t("Read again")}</Button></span>}>
           {reading.error && <div className="p-4"><ErrorNote error={reading.error} retry={readEvidence} /></div>}
-          {stale && evidence && <p role="status" className="bg-gold-soft px-4 py-2 text-sm text-gold-ink">This finding has grown since you opened it. Read the evidence again.</p>}
+          {stale && evidence && <p role="status" className="bg-gold-soft px-4 py-2 text-sm text-gold-ink">{t("This finding has grown since you opened it. Read the evidence again.")}</p>}
           {evidence ? (
             <ol className="py-2">
-              {evidence.context.map((l) => (
-                <li key={l.segmentId} className={cn("grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 px-4 py-2 sm:grid-cols-[4.5rem_8rem_minmax(0,1fr)]", l.quoted && "bg-gold-soft shadow-[inset_4px_0_0_var(--gold)]")}>
-                  <LineTime ms={l.startMs} approximate={l.timing === "estimated"} onTime={playback.playFrom} />
-                  <span className="text-sm font-semibold">{sideLabel(l.channel)}</span>
-                  <p lang={l.language ?? undefined} className={cn("break-words max-sm:col-start-2", l.quoted && "font-medium")}>{l.text}{l.quoted && <span className="sr-only"> (quoted as evidence)</span>}</p>
+              {evidence.context.map((line) => (
+                <li key={line.segmentId} className={cn("grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 px-4 py-2 sm:grid-cols-[4.5rem_8rem_minmax(0,1fr)]", line.quoted && "bg-gold-soft shadow-[inset_4px_0_0_var(--gold)]")}>
+                  <LineTime ms={line.startMs} approximate={line.timing === "estimated"} onTime={playback.playFrom} />
+                  <span className="text-sm font-semibold">{l(sideLabel(line.channel))}</span>
+                  <p lang={line.language ?? undefined} className={cn("break-words max-sm:col-start-2", line.quoted && !marks.has(line.segmentId) && "font-medium")}><MarkedLine text={line.text} marks={marks.get(line.segmentId)} onPlay={playback.playFrom && ((ms, _, endMs) => playback.playFrom!(ms, endMs))} />{line.quoted && <span className="sr-only"> ({t("quoted as evidence")})</span>}</p>
                 </li>
               ))}
-              {evidence.context.some((l) => l.timing === "estimated") && <li className="px-4 pt-2 text-sm text-muted-foreground">≈ marks an estimated time.</li>}
+              {evidence.context.some((line) => line.timing === "estimated") && <li className="px-4 pt-2 text-sm text-muted-foreground">{t("≈ marks an estimated time.")}</li>}
             </ol>
-          ) : <div className="p-4"><Button onClick={readEvidence} disabled={reading.busy}>{reading.busy && <Busy />}Open evidence</Button></div>}
-          <div className="border-t p-4"><AudioPlayer callId={a.callId} playback={playback} /></div>
+          ) : <div className="p-4"><Button onClick={readEvidence} disabled={reading.busy}>{reading.busy && <Busy />}{t("Open evidence")}</Button></div>}
+          {lang === "en" ? translated.length > 0 && <div className="border-t p-4"><h3 className="text-sm font-semibold">{t("In English, by machine")}</h3><ul className="mt-1 space-y-1">{translated.map((q, i) => <li key={i}>{q.translation}{q.translationUnsure && <span className="text-sm text-muted-foreground"> ({t("uncertain")})</span>}</li>)}</ul></div>
+            : evidence && <ul className="space-y-3 border-t p-4">{evidence.evidence.map((q, i) => <li key={i}><p className="text-sm text-muted-foreground">{timeSpan(q, lang)}. {t("Original words, {language}", { language: languageLabel(q.language, lang) })}</p><p className="font-semibold break-words" lang={q.language ?? undefined}><q>{q.quote}</q></p><QuoteMeaning quote={q.quote} language={q.language} english={q.translation} unsure={q.translationUnsure} segmentId={q.segmentId} mark={q.mark} /></li>)}</ul>}
+          <div className="border-t p-4"><AudioPlayer callId={a.callId} playback={playback} flags={flags} /></div>
         </Panel>
       )}
 
       {rules.decide.show && (
-        <Panel title="Your decision">
-          <div className="flex flex-wrap gap-2">
-            <Button disabled={Boolean(decideBlocked)} onClick={() => setOpen("resolve")}>Resolve</Button>
-            <Button variant="outline" disabled={Boolean(decideBlocked)} onClick={() => setOpen("dismiss")}>Dismiss as false alarm</Button>
-          </div>
-          <p className="mt-2 text-sm text-muted-foreground">{decideBlocked ?? "You judge the passage, not the person. Your name and reason are kept."}</p>
+        <Panel title={t("Your decision")}>
+          <AlertActions alert={a} part="decision" evidenceRead={evidenceRead} changed={changed} />
         </Panel>
       )}
 
-      {a.incidentIds.length > 0 && <Panel title="Incidents"><ul className="space-y-1">{a.incidentIds.map((i) => <li key={i}><TextLink href={`/incidents?id=${i}`}>Incident {shortId(i)}</TextLink></li>)}</ul></Panel>}
-      <Panel title="History">
+      {a.incidentIds.length > 0 && <Panel title={t("Incidents")}><ul className="space-y-1">{a.incidentIds.map((i) => <li key={i}><TextLink href={`/incidents?id=${i}`}>{t("Incident {id}", { id: shortId(i) })}</TextLink></li>)}</ul></Panel>}
+      <Panel title={t("History")}>
         {history.error ? <ErrorNote error={history.error} retry={history.reload} /> : history.data ? <Timeline entries={history.data.history} subject="alert" nameOf={nameOf} /> : <Loading rows={2} />}
       </Panel>
     </div>
+    </CallTranslation>
   );
 }

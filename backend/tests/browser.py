@@ -98,11 +98,19 @@ class Tab:
         return shown
 
     async def click(self, selector: str) -> None:
-        """A real mouse press at the middle of the element."""
+        """A real mouse press at the middle of the element, once it stands still: a banner that
+        arrives moves everything below it."""
         await self.until(selector, "")
-        x, y = await self.js(f"""(() => {{ const e = document.querySelector({json.dumps(selector)});
-            e.scrollIntoView({{block: "center"}}); const r = e.getBoundingClientRect();
-            return [r.x + r.width / 2, r.y + r.height / 2]; }})()""")
+        found = f"""(async () => {{ let was = "";
+            for (let i = 0; ; i++) {{
+                const e = document.querySelector({json.dumps(selector)});
+                e.scrollIntoView({{block: "center", behavior: "instant"}});
+                const r = e.getBoundingClientRect(), at = [r.x + r.width / 2, r.y + r.height / 2];
+                const top = document.elementFromPoint(...at), now = at.join();
+                if ((now === was && top && (e.contains(top) || top.contains(e))) || i > 40) return at;
+                was = now; await new Promise(done => setTimeout(done, 50));
+            }} }})()"""
+        x, y = await self.js(found)
         for kind in ("mousePressed", "mouseReleased"):
             await self.command("Input.dispatchMouseEvent", type=kind, x=x, y=y, button="left",
                                clickCount=1)
