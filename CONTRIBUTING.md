@@ -13,6 +13,10 @@ For a 36-hour hackathon team. Getting set up: [TEAM_SETUP.md](TEAM_SETUP.md).
 | `feature/module-04-alerts` | Module 4: alerts and incidents |
 | `feature/module-05-dashboard` | Module 5: officer dashboard (Next.js) |
 | `feature/mobile-app` | Calling app |
+| `feature/sip-pbx-setup` | Option 2, Phase 1: a test telephone exchange (`deploy/asterisk`) |
+| `feature/sip-live-audio` | Option 2, Phase 2: phones on that exchange in a live call (`sip_bridge.py`) |
+| `feature/sip-ai-multi-call` | Option 2, Phase 3: several calls at once, with transcription and alerts |
+| `feature/sip-dashboard-mvp` | Option 2, Phase 4: those calls on the officer dashboard |
 
 - Work on the branch for your module. For a larger task, branch from it
   (`feature/module-04-alerts-escalation`) and merge back.
@@ -60,6 +64,8 @@ row-level security, the audit log, database migrations, and the severity rules.
   | `0010` | Module 1, reprocessing | `main` |
   | `0011` | Module 2, the recording of a live call | `main` |
   | `0012` | Proposed, not approved: dashboard audit viewer and closing accounts | `backend/proposals/` |
+  | `0013` | Module 3, what a finding is made of (`detections.details`). Awaiting a second reviewer | `feature/live-audio` |
+  | `0014` | Two AI providers: the worker may correct provider names (rights only). Awaiting a second reviewer | `feature/live-audio` |
 
 - **Claim the next number with the team before writing one**, by adding it here.
 - `0009` to `0011` reached `main` first, so Module 4 joined the chain: `0008_alerts.py` has
@@ -72,6 +78,7 @@ row-level security, the audit log, database migrations, and the severity rules.
 - `0009` and `0010` were pushed as `0008` and `0009` for a few hours on 29 December. If
   you ran them on a local database then, correct its version once: `alembic stamp 0009`
   if it says `0008`, or `alembic stamp 0010` if it says `0009`.
+- `0013` follows `0008`, and `0014` follows `0013`. If the proposed `0012` is adopted, it must follow `0014`.
 - Never edit a migration that is already on `main`. Add a new one.
 - Each migration needs an upgrade, a downgrade (or a downgrade that refuses safely,
   as `0006` to `0008` do), and a test.
@@ -105,5 +112,6 @@ another module uses.
 ## Things not to touch
 
 - Other projects' databases or containers on your machine. VIGILVOICE uses its own:
-  `vigilvoice-pg` (port 5433) and `vigilvoice-livekit` (7880 to 7882).
+  `vigilvoice-pg` (port 5433) and `vigilvoice-livekit` (7880 to 7882), and for SIP tests
+  `vigilvoice-pbx-asterisk-1` (5060, 5038 and 10000 to 10019).
 - Another developer's database. Each developer runs their own.

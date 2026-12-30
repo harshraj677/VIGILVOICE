@@ -693,6 +693,53 @@ def test_the_running_api_watches_by_itself(live_cfg: Settings, rooms: FakeRooms,
         assert state(c, sid)["failure"] == "no_worker"
 
 
+def test_each_call_carries_only_its_own_people_and_state(
+        api: TestClient, db: Database, rooms: FakeRooms, worker: Worker, live_cfg: Settings
+        ) -> None:
+    """What the dashboard shows of several calls at once."""
+    a, b = (capturing(api, db, rooms, worker) for _ in range(2))
+    c = start(api, person(db)).json()["sessionId"]  # nobody has joined
+    rooms.rooms[a] = {"outside"}  # the inmate's phone hung up
+    worker.tick(2)
+
+    async def streams(repo: WorkerLive) -> None:
+        await repo.open_stream(UUID(a), "inmate", "sarvam", "old", 0, 10**9)
+        await repo.open_stream(UUID(a), "inmate", "google", "new", 0, 10**9)
+        await repo.open_stream(UUID(b), "outside", "sarvam", "only", 0, 10**9)
+
+    work(live_cfg, streams)
+    helped = post(api, b, "help", {"eventId": str(uuid4())})
+    assert helped.status_code == 201, helped.text
+
+    rows = {s["sessionId"]: s for s in get(api, "").json()["sessions"]}
+    assert set(rows) == {a, b, c}
+    owners = {str(r[0]): (r[1], r[2][-4:]) for r in query(
+        db.owner, "SELECT c.id, i.prisoner_no, p.phone_e164 FROM calls c "
+        "JOIN inmates i ON i.id = c.inmate_id JOIN approved_contacts p ON p.id = c.contact_id")}
+    for sid, row in rows.items():
+        assert (row["inmate"]["prisonerNo"], row["contact"]["phoneEnding"]) == owners[sid]
+        one = state(api, sid)
+        assert all(one[k] == row[k] for k in ("inmate", "contact", "participants",
+                                              "transcribedBy", "alerts"))
+    connected = {sid: {p["side"]: p["connected"] for p in r["participants"]}
+                 for sid, r in rows.items()}
+    assert connected == {a: {"inmate": False, "outside": True},
+                         b: {"inmate": True, "outside": True}, c: {}}
+    assert [(t["side"], t["provider"], t["model"]) for t in rows[a]["transcribedBy"]] == [
+        ("inmate", "google", "new")]  # the newest session of a side
+    assert [t["model"] for t in rows[b]["transcribedBy"]] == ["only"]
+    assert rows[c]["transcribedBy"] == []
+    assert [rows[x]["alerts"]["pending"] for x in (a, b, c)] == [0, 1, 0]
+    assert get(api, "", headers=B).json()["sessions"] == []  # another prison
+
+
+def test_stand_ins_are_declared(live_cfg: Settings, rooms: FakeRooms, db: Database) -> None:
+    for model, expected in (("gemini-3.5-flash-lite", False), ("stand-in-judge", True)):
+        app = create_app(live_cfg.model_copy(update={"detection_model": model}), rooms=rooms)
+        with TestClient(app, base_url=LOCAL, client=("127.0.0.1", 5000)) as one:
+            assert one.get("/v1/live/health", headers=DEV).json()["standIns"] is expected
+
+
 def test_history_is_paged(api: TestClient, db: Database,
         worker: Worker) -> None:
     ids = [start(api, person(db)).json()["sessionId"] for _ in range(3)]

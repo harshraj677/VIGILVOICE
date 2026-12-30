@@ -4,9 +4,9 @@ import type { Room } from "livekit-client";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { AlertTable } from "@/components/alert-table";
 import { Ask } from "@/components/ask";
-import { Busy, Empty, ErrorNote, Facts, Loading, MonitoringTag, PageHeader, Panel, Select, TextLink, Unavailable } from "@/components/bits";
+import { Between, Busy, CallTag, Empty, ErrorNote, Facts, Loading, PageHeader, Panel, Select, StandInTag, ToneTag, Unavailable } from "@/components/bits";
+import { CallAlerts, CallLog, CallName, EndCall, OpenCalls, over, useCallView, useNow } from "@/components/live-calls";
 import { Lines, MachineNote, useFollow } from "@/components/transcript";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,14 +15,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ApiError } from "@/lib/api/client";
 import { alerts, dashboard, live } from "@/lib/api/endpoints";
 import type { Gap, Line, LiveSessionDetail, Side } from "@/lib/api/types";
-import { useFlags } from "@/lib/calls";
-import { monitoringView, shortId, sideLabel, timeOfDay, when, words } from "@/lib/format";
+import { useFindings } from "@/lib/calls";
+import { callLength, plural, reasonLabel, shortId, sideLabel, timeOfDay, transcriptionView, when } from "@/lib/format";
 import { useLive, useLiveEvent, useRefreshOnReconnect } from "@/lib/live";
-import { addLine } from "@/lib/live-core";
+import { addLine, heardAfter, type Heard } from "@/lib/live-core";
 import { useAction, useLoad, usePages } from "@/lib/use-load";
-
-const transcription = (s: { transcription: string | null }) => !s.transcription ? "Not started" : s.transcription === "ok" ? "Working" : words(s.transcription);
-const over = (s: { status: string }) => s.status === "ended" || s.status === "ending";
 
 export default function LivePage() {
   const id = useSearchParams().get("id");
@@ -32,37 +29,50 @@ export default function LivePage() {
 function Sessions() {
   const router = useRouter();
   const { health } = useLive();
-  const [show, setShow] = useState("open");
+  const [show, setShow] = useState("");
   const [starting, setStarting] = useState(false);
+  const [heard, setHeard] = useState<Record<string, Heard[]>>({});
   const list = usePages("sessions", async (cursor, signal) => {
     const page = await live.list({ limit: 50, cursor }, signal);
     return { items: page.sessions, nextCursor: page.nextCursor };
   });
   const { reload } = list;
   useRefreshOnReconnect(reload);
-  useLiveEvent((e) => { if (e.type.startsWith("session.")) reload(); });
+  useLiveEvent((e) => {
+    setHeard((h) => heardAfter(h, e));
+    if (e.type.startsWith("session.") || e.type.startsWith("alert.")) reload();
+  });
   // A silent worker sends no event, so the state is also read again now and then.
   useEffect(() => { const t = setInterval(reload, 20_000); return () => clearInterval(t); }, [reload]);
-  const rows = list.items?.filter((s) => show === "all" || over(s) === (show === "ended"));
+  const open = list.items?.filter((s) => s.status !== "ended") ?? [];
+  const ended = list.items?.filter((s) => s.status === "ended") ?? [];
+  const monitored = open.filter((s) => s.monitoring === "monitored").length;
   return (
     <>
       <PageHeader title="Live monitoring" actions={<Button onClick={() => setStarting(true)}><Plus />Start a call</Button>}>Calls in progress and what is really being captured. A call counts as monitored only while capture is confirmed.</PageHeader>
       {starting && <StartCall onClose={() => setStarting(false)} onStarted={(id) => router.push(`/live?id=${id}`)} />}
-      <Panel title="Calls" flush actions={<Select hideLabel label="Show" value={show} onChange={setShow} options={[["open", "In progress"], ["ended", "Ended"], ["all", "All"]]} />}>
-        {list.error && <div className="p-4"><ErrorNote error={list.error} retry={reload} /></div>}
-        {list.loading ? <Loading /> : rows && !rows.length ? <Empty title={show === "open" ? "No call is in progress" : "No calls to show"}>{health?.captureAvailable === false ? "Capture is not running, so a monitored call cannot start." : "A call appears here as soon as it is created."}</Empty> : rows && (
-          <Table>
-            <TableHeader><TableRow><TableHead className="pl-4">Call</TableHead><TableHead>Monitoring</TableHead><TableHead>Transcription</TableHead><TableHead>Created</TableHead><TableHead className="pr-4">Ended</TableHead></TableRow></TableHeader>
-            <TableBody>{rows.map((s) => (
-              <TableRow key={s.sessionId}>
-                <TableCell className="pl-4"><TextLink href={`/live?id=${s.sessionId}`}><span className="font-mono text-sm">{shortId(s.sessionId)}</span></TextLink></TableCell>
-                <TableCell><MonitoringTag session={s} /></TableCell><TableCell>{s.monitored ? transcription(s) : "None"}</TableCell>
-                <TableCell>{when(s.createdAt)}</TableCell><TableCell className="pr-4">{s.endedAt ? when(s.endedAt) : "–"}</TableCell>
-              </TableRow>))}</TableBody>
-          </Table>
+      <div className="space-y-4">
+        <Panel title="In progress" flush note={list.items ? `${plural(open.length, "call")}, ${monitored} confirmed as monitored by the service` : undefined}>
+          {list.error && <div className="p-4"><ErrorNote error={list.error} retry={reload} /></div>}
+          {list.loading ? <Loading /> : list.items && !open.length ? <Empty title="No call is in progress">{health?.captureAvailable === false ? "Capture is not running, so a monitored call cannot start." : "A call appears here as soon as it is created."}</Empty>
+            : <OpenCalls sessions={open} heard={heard} error={list.error} onChanged={reload} />}
+        </Panel>
+        {(ended.length > 0 || list.hasMore) && (
+          <Panel title="Finished calls" flush actions={<Select hideLabel label="Show" value={show} onChange={setShow} options={[["", "All"], ["failed", "Failed only"]]} />}>
+            <Table>
+              <TableHeader><TableRow><TableHead className="pl-4">Call</TableHead><TableHead>Result</TableHead><TableHead>Why it ended</TableHead><TableHead>Alerts</TableHead><TableHead>Started</TableHead><TableHead className="pr-4">Length</TableHead></TableRow></TableHeader>
+              <TableBody>{ended.filter((s) => !show || s.failure).map((s) => (
+                <TableRow key={s.sessionId} data-call={s.sessionId}>
+                  <TableCell className="pl-4"><CallName session={s} /></TableCell><TableCell><CallTag session={s} /></TableCell>
+                  <TableCell className="whitespace-normal">{s.failure ?? s.endReason ? reasonLabel((s.failure ?? s.endReason)!) : "Not recorded"}</TableCell>
+                  <TableCell>{s.alerts.total ? s.alerts.pending ? `${s.alerts.pending} to review` : `${s.alerts.total} reviewed` : "None"}</TableCell>
+                  <TableCell>{when(s.createdAt)}</TableCell><TableCell className="pr-4 tabular-nums">{callLength(s, 0)}</TableCell>
+                </TableRow>))}</TableBody>
+            </Table>
+            {list.hasMore && <div className="border-t p-3 text-center"><Button variant="outline" onClick={list.more}>Load older calls</Button></div>}
+          </Panel>
         )}
-        {list.hasMore && <div className="border-t p-3 text-center"><Button variant="outline" onClick={list.more}>Load older calls</Button></div>}
-      </Panel>
+      </div>
     </>
   );
 }
@@ -88,7 +98,6 @@ function StartCall({ onClose, onStarted }: { onClose: () => void; onStarted: (id
 }
 
 function Call({ id }: { id: string }) {
-  const { connection, health } = useLive();
   const session = useLoad(`session:${id}`, (signal) => live.get(id, signal));
   const act = useAction();
   const [ending, setEnding] = useState(false);
@@ -96,23 +105,26 @@ function Call({ id }: { id: string }) {
   useRefreshOnReconnect(reload);
   useLiveEvent((e) => { if (e.callId === id && e.type.startsWith("session.")) reload(); });
   const s = session.data;
+  const viewOf = useCallView(session.error !== null);
+  const now = useNow(Boolean(s && s.status !== "ended"));
   const finished = !s || s.status === "ended";
   useEffect(() => { if (finished) return; const t = setInterval(reload, 15_000); return () => clearInterval(t); }, [finished, reload]);
   const back = <Button asChild variant="ghost" size="sm" className="mb-2"><Link href="/live"><ArrowLeft />All calls</Link></Button>;
   if (!s) return <>{back}{session.error ? <ErrorNote error={session.error} retry={reload} /> : <Panel flush><Loading rows={6} /></Panel>}</>;
 
-  // An old answer must not keep saying "monitored" once the screen has lost touch.
-  const unsure = !over(s) && (connection !== "online" || Boolean(session.error) || !health?.captureAvailable);
-  const view = unsure && s.monitoring === "monitored" ? { label: "Not confirmed", detail: "This screen has lost touch with the service, so it cannot say whether the call is being captured.", tone: "bad" } : monitoringView(s);
+  const view = viewOf(s);
+  const speech = transcriptionView(s);
   const act1 = (fn: () => Promise<unknown>) => () => void act.run(async () => { try { await fn(); } finally { reload(); } });
   const tone = { good: "border-good/40 bg-good-soft text-good", wait: "border-gold/50 bg-gold-soft text-gold-ink", bad: "border-high/40 bg-high-soft text-high", quiet: "bg-muted text-muted-foreground" }[view.tone];
   return (
     <>
       {back}
-      {ending && <Ask title="End this call" submit="End call" destructive onClose={() => setEnding(false)} description="Both people are disconnected at once. This cannot be undone." fields={[]} onSubmit={async () => { try { await live.end(id); } finally { reload(); } }} />}
-      <PageHeader title={`Call ${shortId(id)}`} actions={!over(s) && <Button variant="destructive" onClick={() => setEnding(true)}><Square />End call</Button>} />
+      {ending && <EndCall session={s} onClose={() => setEnding(false)} onDone={reload} />}
+      <PageHeader title={`Call ${shortId(id)}`} actions={!over(s) && <Button variant="destructive" onClick={() => setEnding(true)}><Square />End call</Button>}>
+        <Between session={s} />
+      </PageHeader>
       <div className="space-y-4">
-        <div role="status" className={`rounded-lg border px-4 py-3 ${tone}`}><p className="text-lg font-semibold">{view.label}</p><p>{view.detail}{s.failure && ` Reason: ${s.failure.replace(/_/g, " ")}.`}</p></div>
+        <div role="status" className={`flex items-center justify-between gap-4 rounded-lg border px-4 py-3 ${tone}`}><div><p className="text-lg font-semibold">{view.label}</p><p>{view.detail}</p></div><p className="text-2xl font-semibold tabular-nums" aria-label="Length of the call">{callLength(s, now)}</p></div>
         {act.error && <ErrorNote error={act.error} />}
         <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
           <div className="min-w-0 space-y-4 xl:order-1">
@@ -127,8 +139,9 @@ function Call({ id }: { id: string }) {
               </Panel>
             )}
             {s.monitored && !over(s) && <Listen id={id} session={s} />}
-            <Panel title="Call details"><Facts items={[["Created", when(s.createdAt)], ["Capture started", s.captureStartedAt ? when(s.captureStartedAt) : "Not started"], ["Transcription", s.monitored ? transcription(s) : "None"],
-              ...s.participants.map((p) => [sideLabel(p.side), p.connected ? "Connected" : p.joins ? "Left the call" : "Not joined"] as [string, string]), ...(s.endedAt ? [["Ended", when(s.endedAt)], ["End reason", s.endReason ? words(s.endReason) : "Not recorded"]] as [string, string][] : [])]} /></Panel>
+            <Panel title="Call details"><Facts items={[["Call ID", <span key="id" className="font-mono text-xs">{id}</span>], ["Started", when(s.createdAt)], ["Capture started", s.captureStartedAt ? when(s.captureStartedAt) : "Not started"], ["Transcription", speech.state], ["Transcribed by", s.transcribedBy.length ? s.transcribedBy.map((t) => <span key={t.side} className="block">{sideLabel(t.side)}: {t.model}{t.state === "failed" && !over(s) ? " (session lost)" : ""}</span>) : "Nobody yet"],
+              ...s.participants.map((p) => [sideLabel(p.side), p.connected ? over(s) ? "On the line until the end" : "Connected" : p.joins ? "Left the call" : "Not joined"] as [string, string]), ...(s.endedAt ? [["Ended", when(s.endedAt)], ["End reason", s.endReason ? reasonLabel(s.endReason) : "Not recorded"]] as [string, string][] : [])]} /></Panel>
+            <CallLog id={id} />
           </div>
         </div>
       </div>
@@ -142,7 +155,8 @@ function Captions({ id, session }: { id: string; session: LiveSessionDetail }) {
   const [gaps, setGaps] = useState<Gap[]>([]);
   const [partial, setPartial] = useState<Record<string, { text: string; startMs: number }>>({});
   const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
-  const flags = useFlags(id);
+  const findings = useFindings(id);
+  const speech = transcriptionView(session);
   const raised = useLoad(`live-alerts:${id}`, (signal) => alerts.list({ callId: id, limit: 50 }, signal));
   useRefreshOnReconnect(() => { saved.reload(); raised.reload(); });
   useEffect(() => { const all = timers.current; return () => Object.values(all).forEach(clearTimeout); }, []);
@@ -172,14 +186,16 @@ function Captions({ id, session }: { id: string; session: LiveSessionDetail }) {
   const empty = !lines.length && !allGaps.length && !interim.length;
   return (
     <>
-      {raised.data && raised.data.alerts.length > 0 && <Panel title="Alerts on this call" flush><AlertTable alerts={raised.data.alerts} compact /></Panel>}
-      <Panel title={over(session) ? "Transcript" : "Live transcript"} note={<MachineNote estimated />} flush>
+      {raised.error && !raised.data && <ErrorNote error={raised.error} retry={raised.reload} />}
+      {raised.data && raised.data.alerts.length > 0 && <CallAlerts list={raised.data.alerts} findings={findings.data?.findings} error={raised.error ?? findings.error} onChanged={raised.reload} />}
+      <Panel title={over(session) ? "Transcript" : "Live transcript"} note={<MachineNote estimated />} flush
+        actions={<span className="flex flex-wrap items-center gap-2"><StandInTag model={session.transcribedBy.find((t) => t.model)?.model} /><ToneTag view={{ label: `${speech.by ? `${speech.by}: ` : ""}${speech.state}`, tone: speech.tone }} /></span>}>
         {saved.error && <div className="p-4"><ErrorNote error={saved.error} retry={saved.reload} /></div>}
         {saved.loading ? <Loading /> : empty ? <Empty title={over(session) ? "No words were transcribed" : "Nothing said yet"}>{over(session) ? "There is nothing to read for this call." : "Words appear a few seconds after they are spoken, once capture is confirmed."}</Empty> : (
           <div className="relative">
             <div ref={box} onScroll={onScroll} tabIndex={0} role="log" aria-label="Transcript lines" aria-live="off" className="h-[28rem] overflow-y-auto py-2">
-              <Lines lines={lines} gaps={allGaps} flags={flags.data} approximate />
-              {interim.map(([side, p]) => <p key={side} className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 px-4 py-2 text-muted-foreground italic sm:grid-cols-[4.5rem_8rem_minmax(0,1fr)]"><span className="text-sm not-italic">now</span><span className="text-sm font-semibold not-italic">{sideLabel(side)}</span><span className="max-sm:col-start-2">{p.text}…</span></p>)}
+              <Lines lines={lines} gaps={allGaps} flags={findings.data?.flags} approximate />
+              {interim.map(([side, p]) => <p key={side} className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 px-4 py-2 text-muted-foreground italic sm:grid-cols-[4.5rem_8rem_minmax(0,1fr)]"><span className="text-xs font-semibold not-italic">Interim</span><span className="text-sm font-semibold not-italic">{sideLabel(side)}</span><span className="max-sm:col-start-2">{p.text}…</span></p>)}
             </div>
             {!follow && <Button size="sm" className="absolute right-5 bottom-3 shadow" onClick={jump}>Jump to latest</Button>}
           </div>

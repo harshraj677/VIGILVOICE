@@ -4,8 +4,8 @@
 
 | File | Changes | Who approves |
 |---|---|---|
-| `dashboard_access.py` | Migration `0012`, after `0008`: the audit log viewer and closing accounts. Until then, those two screens say what is missing | Shared backend |
-| `monitoring_authority.py` | Migration `0013`, after `0012`: a register of monitoring orders that can be revoked, and a database rule against monitoring a privileged contact. **Enter the orders before use:** with an empty register no call is monitored | Shared backend, Module 02 |
+| `dashboard_access.py` | Migration `0012`, after `0014`: the audit log viewer and closing accounts. Until then, those two screens say what is missing | Shared backend |
+| `monitoring_authority.py` | A migration, after `0012`. **It needs a new number before use: `0013` is now taken** by `0013_detection_details.py`. Adds a register of monitoring orders that can be revoked, and a database rule against monitoring a privileged contact. **Enter the orders before use:** with an empty register no call is monitored | Shared backend, Module 02 |
 | `4_sign_out_ends_feed.patch` | **Replaced by Module 08.** `live_ws.py` now ends the feed about 5 seconds after its own session ends, not only after the officer's last one. Do not apply both | |
 | `5_quiet_session_close.patch` | When Google closes a quiet session, only that session is replaced. Today transcription stops for **every** call for 10 minutes | Module 02 |
 
@@ -21,7 +21,7 @@ cp backend/proposals/dashboard_access.py backend/migrations/versions/0012_dashbo
 
 ## Existing development databases
 
-The order is `0001` to `0007`, `0009` to `0011`, then `0008`. Stop VIGILVOICE and back up first.
+The order is `0001` to `0007`, `0009` to `0011`, then `0008`, `0013` and `0014`. Stop VIGILVOICE and back up first.
 
 - **From `main`:** `python -m alembic upgrade head`.
 - **From Module 04 before it took in `main`** (`0008`, no sign-in tables): run `python -m alembic downgrade 0007`

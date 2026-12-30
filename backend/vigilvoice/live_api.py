@@ -26,6 +26,7 @@ from .errors import ApiError
 from .live import ApiLive, monitoring
 from .livekit_service import TOKEN_TTL, configured, room_token
 from .models import LiveEvent, LiveSession, Transcript, TranscriptSegment, WsTicket
+from .providers import stand_ins
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/v1/live-sessions")
@@ -103,7 +104,9 @@ def summary(live: LiveSession, monitored: bool, workers: set[str], at: datetime
 
 async def described(request: Request, live: LiveSession, monitored: bool) -> dict[str, Any]:
     workers, at, _ = await workers_of(request)
-    return summary(live, monitored, workers, at)
+    async with database():
+        more = await repo_of(request).overview(live.prison_id, [live.call_id])
+    return {**summary(live, monitored, workers, at), **more[live.call_id]}
 
 
 async def load(request: Request, officer: Officer, call_id: UUID, action: str | None = None
@@ -204,7 +207,11 @@ async def history(request: Request, limit: int = Query(50, ge=1, le=200),
             await audit.append(s, officer.id, "live_history_viewed", f"prison:{officer.prison_id}")
     last = rows[limit - 1][0] if len(rows) > limit else None
     workers, clock, _ = await workers_of(request)
-    return {"sessions": [summary(*row, workers, clock) for row in rows[:limit]],
+    async with database():
+        more = await repo_of(request).overview(officer.prison_id,
+                                               [row[0].call_id for row in rows[:limit]])
+    return {"sessions": [{**summary(*row, workers, clock), **more[row[0].call_id]}
+                         for row in rows[:limit]],
             "nextCursor": f"{last.created_at.isoformat()}|{last.call_id}" if last else None}
 
 
@@ -213,11 +220,9 @@ async def status(call_id: UUID, request: Request,
                  officer: Officer = Depends(require_monitor)) -> dict[str, Any]:
     live, monitored = await load(request, officer, call_id, "live_session_opened")
     async with database():
-        people, tracks, recorded = await repo_of(request).detail(officer.prison_id, call_id)
+        tracks, recorded = await repo_of(request).detail(officer.prison_id, call_id)
     return {**await described(request, live, monitored),
             "recorded": recorded,  # then /v1/recordings/{callId}/audio plays it
-            "participants": [{"side": p.side, "connected": p.connected, "joins": p.joins}
-                             for p in people],
             "tracks": [{"side": t.side, "startedMs": t.started_ms, "endedMs": t.ended_ms,
                         "audioMs": t.audio_ms, "invalidFrames": t.invalid_frames}
                        for t in tracks]}
@@ -371,4 +376,5 @@ async def health(request: Request,
     workers, _, last = await workers_of(request)
     return {"captureAvailable": bool(workers), "workers": len(workers),
             "lastHeartbeatAt": last.isoformat() if last else None,
+            "standIns": stand_ins(request.app.state.settings),
             "storageFull": await asyncio.to_thread(request.app.state.uploads.store.full)}

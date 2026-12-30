@@ -14,6 +14,8 @@
 - [ ] M1-08 Transcript, audio link and search endpoints, each limited to the officer's prison. *Transcript and audio (`GET /v1/recordings/{id}/audio`, with Range) done and audited; **search not built***
 - [ ] M1-09 Queue detection for the whole call
 
+- [x] Sarvam AI `saaras:v4` as a second provider (Batch API, word times and speakers), with fallback (`vigilvoice/sarvam.py`). *Synthetic speech only*
+
 ## Dashboard
 
 - [ ] M1-10 Upload form with progress and clear errors

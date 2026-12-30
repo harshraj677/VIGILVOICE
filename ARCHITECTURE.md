@@ -9,7 +9,7 @@ specification's full design is in
 | Component | Purpose | State |
 |---|---|---|
 | **Calling app** | A prisoner calls an approved contact from a fixed device owned by the department | Built in `mobile/`, tested in a browser only; the backend has no device sign-in. A browser page (`/call`) also connects two sides, with a link the officer hands out |
-| **Backend** | FastAPI API, background workers, PostgreSQL, LiveKit, Gemini | Partly built: Modules 1 to 6 |
+| **Backend** | FastAPI API, background workers, PostgreSQL, LiveKit, Gemini or Sarvam AI | Partly built: Modules 1 to 6 |
 | **Officer dashboard** | Next.js screens for live calls, transcripts, alerts and reports | Built in `dashboard/` |
 
 ## Built today
@@ -43,13 +43,18 @@ specification's full design is in
                                                         officer dashboard (not built)
 ```
 
+The model names above are the defaults. `providers.py` chooses Gemini or Sarvam AI (`saaras:v4`,
+`sarvam-105b`) from the settings, apart for transcription and detection, with an optional fallback. Everything
+after the provider is shared: checks, limits, tables, alerts and review. See
+[AI_PROVIDERS.md](backend/docs/AI_PROVIDERS.md).
+
 ### Processes
 
 | Process | Command (from `backend/`) | Does |
 |---|---|---|
 | API | `python -m vigilvoice.serve` | REST, WebSocket and the call page `/call` on `127.0.0.1:8000` |
 | Upload worker | `python -m vigilvoice.worker upload` | Checks, converts and transcribes uploaded recordings |
-| Live worker | `python -m vigilvoice.worker live` | Joins live rooms, captures and records each side, transcribes with Gemini, records gaps, sends heartbeats |
+| Live worker | `python -m vigilvoice.worker live` | Joins live rooms, captures and records each side, transcribes with the chosen provider, records gaps, sends heartbeats |
 | Detection worker | `python -m vigilvoice.worker detection` | Analyses transcripts of monitored calls into findings for review, and raises an alert for each |
 
 The live and detection workers coordinate through PostgreSQL: leases on job rows,
@@ -60,7 +65,7 @@ real server.
 ### Database
 
 Migrations in `backend/migrations/versions/`. They run in the order `0001` to `0007`, `0009` to `0011`, then `0008`,
-because Module 4 joined after the others:
+because Module 4 joined after the others, then `0013` and `0014`:
 
 
 | Migration | Adds |
@@ -76,6 +81,8 @@ because Module 4 joined after the others:
 | `0009` | `officer_credentials` (scrypt hashes, lockout) and `officer_sessions` (token hashes); the API cannot set a password |
 | `0010` | `calls.reprocess_requested_at`: a supervisor's request to transcribe a failed recording again |
 | `0011` | The live worker may store a call's recording and its SHA-256, once; nobody can change them |
+| `0013` | `detections.details`: what a finding is made of |
+| `0014` | Rights only: the worker may correct which AI provider did the work |
 
 Two database roles: `vigilvoice_api` (sees only the signed-in officer's prison) and
 `vigilvoice_worker` (all prisons, narrow write rights). Migrations run as the owner.

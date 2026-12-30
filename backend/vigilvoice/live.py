@@ -13,18 +13,20 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import delete, func, insert, select, text, update
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import audit, authorization
 from .db import Sessions, transaction
-from .models import (ApprovedContact, Call, Inmate, LiveEvent, LivePartial, LiveParticipant,
+from .models import (Alert, ApprovedContact, Call, Inmate, LiveEvent, LivePartial, LiveParticipant,
                      TranscriptionStream,
                      LiveSession, LiveTrack, LiveWorker, Transcript, TranscriptSegment)
 from .records import lock
 
 log = logging.getLogger(__name__)
 SYSTEM = "system:live-worker"
+ALERT_CLOSED = ("resolved", "dismissed")
 RESERVE_MS = 60_000  # audio a provider session may be sent before it asks again
 LIVE_BUDGET_USED = text("""
     SELECT coalesce(sum(reserved_ms), 0) FROM transcription_streams
@@ -320,16 +322,50 @@ class ApiLive:
             await audit.append(s, officer_id, "live_contacts_viewed", f"prison:{prison_id}")
             return found
 
-    async def detail(self, prison_id: str, call_id: UUID
-                     ) -> tuple[list[LiveParticipant], list[LiveTrack], bool]:
-        """Who took part, their tracks, and whether a recording is stored."""
+    async def overview(self, prison_id: str, call_ids: list[UUID]) -> dict[UUID, dict[str, Any]]:
+        """What tells calls apart on a screen: who speaks to whom, who is connected, who
+        transcribes each side, and how many alerts wait. Row security keeps it in this
+        prison, and every part is keyed by its own call."""
+        found: dict[UUID, dict[str, Any]] = {}
         async with transaction(self.sessions, prison_id) as s:
-            people = list(await s.scalars(select(LiveParticipant).where(
-                LiveParticipant.call_id == call_id).order_by(LiveParticipant.side)))
+            for call_id, number, name, relation, phone in (await s.execute(
+                    select(Call.id, Inmate.prisoner_no, Inmate.name, ApprovedContact.relation,
+                           ApprovedContact.phone_e164)
+                    .outerjoin(Inmate, Inmate.id == Call.inmate_id)
+                    .outerjoin(ApprovedContact, ApprovedContact.id == Call.contact_id)
+                    .where(Call.id.in_(call_ids)))).all():
+                found[call_id] = {
+                    "inmate": {"prisonerNo": number, "name": name} if number else None,
+                    "contact": {"relation": relation, "phoneEnding": phone[-4:]} if phone
+                    else None,
+                    "participants": [], "transcribedBy": [], "alerts": {"total": 0, "pending": 0}}
+            for p in await s.scalars(select(LiveParticipant).where(
+                    LiveParticipant.call_id.in_(call_ids)).order_by(LiveParticipant.side)):
+                found[p.call_id]["participants"].append(
+                    {"side": p.side, "connected": p.connected, "joins": p.joins})
+            newest = (select(TranscriptionStream)
+                      .ext(distinct_on(TranscriptionStream.call_id, TranscriptionStream.channel))
+                      .where(TranscriptionStream.call_id.in_(call_ids))
+                      .order_by(TranscriptionStream.call_id, TranscriptionStream.channel,
+                                TranscriptionStream.id.desc()))
+            for t in await s.scalars(newest):
+                found[t.call_id]["transcribedBy"].append(
+                    {"side": t.channel, "provider": t.provider, "model": t.model_name,
+                     "state": t.status, "error": t.error_code})
+            for call_id, total, pending in (await s.execute(
+                    select(Alert.call_id, func.count(),
+                           func.count().filter(Alert.status.not_in(ALERT_CLOSED)))
+                    .where(Alert.call_id.in_(call_ids)).group_by(Alert.call_id))).all():
+                found[call_id]["alerts"] = {"total": total, "pending": pending}
+        return found
+
+    async def detail(self, prison_id: str, call_id: UUID) -> tuple[list[LiveTrack], bool]:
+        """The tracks of a call, and whether a recording is stored."""
+        async with transaction(self.sessions, prison_id) as s:
             tracks = list(await s.scalars(select(LiveTrack).where(
                 LiveTrack.call_id == call_id).order_by(LiveTrack.id)))
             audio = await s.scalar(select(Call.audio_key).where(Call.id == call_id))
-            return people, tracks, audio is not None
+            return tracks, audio is not None
 
     async def history(self, prison_id: str, limit: int, before: tuple[datetime, UUID] | None
                       ) -> list[tuple[LiveSession, bool]]:
@@ -624,6 +660,9 @@ class WorkerLive:
                 await lock(s, 5, live.prison_id)  # events before the audit log, as everywhere
                 await audit.append(s, SYSTEM, "transcription_started", f"call:{call_id}",
                                    {"transcriptId": str(run.id), "model": model})
+            elif provider not in run.provider.split("+"):  # another one took over: name both
+                run.provider = f"{run.provider}+{provider}"
+                run.model_name = f"{run.model_name}+{model}"
             count = await s.scalar(select(func.count()).select_from(TranscriptSegment).where(
                 TranscriptSegment.transcript_id == run.id)) or 0
             row = TranscriptSegment(

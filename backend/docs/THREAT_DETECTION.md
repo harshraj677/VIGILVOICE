@@ -3,7 +3,7 @@
 *29 December 2026. Built from the Module 3 documents in `VIGILVOICE_DOCS/03_MODULE_3_AI_DETECTION`.*
 
 **A finding is a preliminary indicator for a person to review. It is never proof.**
-Nothing in this module acts on a finding: it raises no alert (Module 4), starts
+Nothing in this module acts on a finding: it starts
 no disciplinary step, and makes no statement about guilt. Every finding waits as
 `pending_review` until an officer records a judgement.
 
@@ -26,10 +26,12 @@ detections + detection_evidence  <------  merged with findings awaiting review
 | Part | File |
 |---|---|
 | Schema, quote check, severity rules, prompt, Gemini client | `vigilvoice/detection.py` |
+| Word patterns in Hindi, Kannada and English, native and Roman | `vigilvoice/threat_cues.json`, `threat_cues.py` |
+| Analysing a call again | `vigilvoice/reanalyse.py` |
 | Jobs, windows, saving and merging, reads and reviews | `vigilvoice/detection_store.py` |
 | Worker process | `vigilvoice/detection_worker.py` |
 | API | `vigilvoice/detection_api.py` |
-| Tables, row-level security, grants, gate | `migrations/versions/0007_detections.py` |
+| Tables, row-level security, grants, gate | `migrations/versions/0007_detections.py`, `0013_detection_details.py` |
 
 ## Model
 
@@ -53,6 +55,35 @@ The transcript is sent as JSON data, separate from the instructions, and the
 instructions say it is data. A caller saying "ignore your instructions" is in the
 test set. Names, prisoner numbers and phone numbers from our records are never sent.
 
+## What the model is asked (prompt v2)
+
+Prompt v1 played down an acted recording in which a caller says they will show the other who
+they are and bring a country-made pistol: `medium`, "angry exaggeration". Five causes, all changed:
+
+| In v1 | Now |
+|---|---|
+| "Anger, jokes, exaggeration ... are usually harmless" | A joke or a film is left out only if the transcript shows it is one. Whether the speaker means it is for the officer |
+| The schema **required** a harmless reading, so one was made up | Optional, with a quote that supports it. The threatening words cannot be that quote |
+| The weapon was in the line but never quoted | Indicators, each with its exact words; our patterns add a weapon the model left out |
+| Severity knew no weapon, target or combination | The combination rules below |
+| `certainty` mixed doubt about the words with doubt about intent | Doubt about the words only |
+
+Meaning is the model's work, in any language it reads. `threat_cues.json` is a safety net and
+grows by adding phrases (`*` stands for any ending). It does three things:
+
+1. sends phrases to the model as `hints`, which it is told are no reason by themselves;
+2. adds a weapon the speaker says they will bring or use to a violent finding close by;
+3. when the model reports nothing, but such a weapon stands beside intimidation or harm from the
+   same side within 60 seconds, asks a person to look: `threat`, `medium`, certainty `low`,
+   `foundBy: rules`. Not if lines close by speak of a film, the kitchen, a court exhibit and so on.
+
+**Code words.** `CODE_WORDS_FILE` names a JSON file with words that mean something else in this prison, such as
+`{"blue soap": "a mobile phone"}`. `*` at the end of a word means any ending. Each one found is sent to the model as a
+hint with its meaning. A code word alone never makes a finding, and none are supplied: staff who know them must write
+the list. The effect on a real model has not been measured. A file that cannot be read stops the worker from starting.
+
+**The Kannada and Roman phrases were not reviewed by a native speaker.**
+
 ## When a call is analysed
 
 | Case | Rule |
@@ -73,13 +104,18 @@ done, a call waiting in `analysing` becomes `complete`.
 ## Checking a reply
 
 1. The reply must match the schema: categories, `specificity`, `immediacy`,
-   `certainty`, an explanation, an innocent reading, and 1 to 5 quotes, each
-   citing one line. Extra fields, a severity from the model, or anything else
+   `certainty`, an explanation, and 1 to 8 quotes, each citing one line; interpretation,
+   indicators and a supported harmless reading may follow. Extra fields, a severity from the model, or anything else
    fail. **A reply that fails is never saved as a finding.** It is retried twice,
    then the job is marked `needs_review` for a person.
 2. Every quote must occur, as whole words, in the line it cites. Unicode is
    normalised, so Kannada and Hindi vowel signs are compared exactly. A finding
-   with one quote that is not found is dropped and counted (`rejected`).
+   with one quote that is not found is dropped and counted (`rejected`). The model sometimes
+   miscopies Kannada. A letter from another Indian script (a Bengali vowel sign in a Kannada
+   word, in 4 of 8 replies to one case) is put back into its word's script, and the result must
+   match exactly. After any other mismatch the window is asked about again, within the usual 3
+   attempts; what did check out is saved at once. An indicator or a harmless
+   reading whose words are not found is left out, and the finding stands.
 3. Channel, time and language come from the stored line, never from the model.
 4. Severity is decided by our rules, below.
 
@@ -95,6 +131,13 @@ The model describes a finding; fixed rules decide its severity. First match wins
 | Somewhat specific, or expected within days or now | `medium` |
 | Everything else | `low` |
 
+**Combinations, PROPOSED (needs a second reviewer):** no indicator counts alone.
+
+| Indicators, in a threat, abuse, coercion or planned violence | Severity at least |
+|---|---|
+| Weapon, with a person it is meant for, harm, intimidation or a planned confrontation | `high`; `critical` if expected now |
+| Harm meant for a person, with a time, a meeting, a condition or repetition | `high` |
+
 `low` is the specification's `review`, renamed to the four levels asked for:
 LOW, MEDIUM, HIGH, CRITICAL.
 
@@ -102,7 +145,7 @@ LOW, MEDIUM, HIGH, CRITICAL.
 low), or words are missing within 5 seconds of the evidence, or the transcript is
 `partial`, the severity is at most `medium` and the finding is marked
 `transcriptIncomplete`. Distress is the exception: a possible request for care is
-never lowered. Severity is never raised by these rules, and a merge may raise a
+never lowered. A weapon turned on a person is held at `high` instead. A merge may raise a
 finding's severity but never lowers it.
 
 | Level | Meaning for a reviewer |
@@ -214,6 +257,25 @@ Applied to the development database (`vigilvoice` on `vigilvoice-pg`) only:
    reviewer from another prison is refused; the API cannot change, create or
    delete findings). Nothing remained afterwards. Identity counters may have moved.
 
+## Migration 0013
+
+Adds one nullable column, `detections.details`, and lets the worker replace the explanation of a
+finding **awaiting review**. No row changes. The downgrade refuses once a finding has details.
+A migration was needed because the exact words behind an indicator had nowhere to go: the
+explanation is shown without an evidence audit entry, so call words must stay out of it.
+
+## Analysing a call again
+
+After a change of prompt or rules, with the owner's connection:
+
+```powershell
+.\.venv\Scripts\python -m vigilvoice.reanalyse CALL_ID
+```
+
+It queues the same jobs, so a finding awaiting review is raised, not doubled. Reviewed findings
+stay as they are; the new run may add one beside them. The transcript is sent to Google again.
+Audited as `reanalysis_requested`.
+
 ## API
 
 All need a monitor or supervisor (`DEV_AUTH` until real sign-in, G7), and see
@@ -244,6 +306,7 @@ synthetic or acted transcripts only.
 | File | Real | Fake |
 |---|---|---|
 | `test_detection.py` | Schema, quote check in three scripts, severity table, the SDK request and errors | Google's server (local HTTP) |
+| `test_threat_cues.py` | Patterns in 9 language mixes, neutral talk, the acted Hindi recording, combinations | The model's replies |
 | `test_detection_flow.py` | PostgreSQL, row-level security, grants, the worker, the API, the migration | The model (scripted replies) |
 | `test_detection_real.py` | Gemini, the labelled cases, the worker and database with the real model | Nothing; skipped unless `VIGILVOICE_REAL_GEMINI=1` |
 

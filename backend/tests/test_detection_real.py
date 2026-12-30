@@ -23,14 +23,17 @@ from conftest import Database, query
 from test_detection_flow import call_with, detections, jobs
 from vigilvoice.config import Settings
 from vigilvoice.db import WORKER_ROLE, make_app_engine, make_sessions
-from vigilvoice.detection import (CATEGORIES, GeminiClassifier, Gap, InvalidOutput, Line,
-                                  ProviderFailure, Window, check)
+from vigilvoice.detection import (CATEGORIES, NO_ALTERNATIVE, SEVERITIES, GeminiClassifier, Gap,
+                                  InvalidOutput, Line, ProviderFailure, Window, check)
 from vigilvoice.detection_store import WorkerDetections
 from vigilvoice.detection_worker import DetectionWorker
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = json.loads((ROOT / "tests" / "data" / "detection_cases.json").read_text("utf-8"))["cases"]
 OUT = ROOT / "var" / "detection-eval"
+EVERY_S = 4.5  # between requests: the free tier takes 15 a minute, and the worker needs some
+
+turn = 0.0  # when the next request may start
 
 
 def real_settings() -> Settings:
@@ -54,14 +57,21 @@ def window(case: dict[str, Any]) -> Window:
 
 
 async def classify(classifier: GeminiClassifier, case: dict[str, Any]) -> dict[str, Any]:
-    w = window(case)
+    global turn
+    turn = max(turn + EVERY_S, monotonic())
+    await asyncio.sleep(turn - monotonic())
+    return await _classify(classifier, case)
+
+
+async def _classify(classifier: GeminiClassifier, case: dict[str, Any]) -> dict[str, Any]:
+    w, miscopied = window(case), 0
     for attempt in range(3):
         started = monotonic()
         try:
             reply = await classifier.classify(w)
         except ProviderFailure as e:
-            if e.kind == "rate" and attempt < 2:
-                await asyncio.sleep(30)
+            if e.kind in ("rate", "transient") and attempt < 2:  # as the worker would
+                await asyncio.sleep(30 if e.kind == "rate" else 5)
                 continue
             return {"id": case["id"], "error": e.code}
         seconds = round(monotonic() - started, 2)
@@ -69,13 +79,34 @@ async def classify(classifier: GeminiClassifier, case: dict[str, Any]) -> dict[s
             result = check(w, reply)
         except InvalidOutput as e:
             return {"id": case["id"], "invalid": str(e), "seconds": seconds}
+        if result.rejected and attempt < 2:  # a miscopied quote: the worker asks again too
+            miscopied += 1
+            await asyncio.sleep(5)
+            continue
         return {"id": case["id"], "seconds": seconds, "rejected": result.rejected,
+                "miscopied_before": miscopied,
                 "tokens": [reply.input_tokens, reply.output_tokens],
                 "found": [{"category": f.category, "severity": f.severity,
                            "certainty": f.certainty, "incomplete": f.incomplete,
                            "quotes": [q for _, q in f.lines],
-                           "explanation": f.explanation} for f in result.findings]}
+                           "explanation": f.explanation, "alternative": f.innocent_reading,
+                           "details": f.details} for f in result.findings]}
     return {"id": case["id"], "error": "rate_limited"}
+
+
+def weak(case: dict[str, Any], found: list[dict[str, Any]]) -> list[str]:
+    """Where a finding falls short of what the label asks beyond the category."""
+    wanted = [f for f in found if f["category"] in [*case["expected"], *case.get("any_of", [])]]
+    short = []
+    if (least := case.get("min_severity")) and not any(
+            SEVERITIES.index(f["severity"]) >= SEVERITIES.index(least) for f in wanted):
+        short.append("severity")
+    kinds = {i["kind"] for f in wanted for i in f["details"]["indicators"]}
+    if not set(case.get("indicators", [])) <= kinds:
+        short.append("indicators")
+    if case.get("no_alternative") and any(f["alternative"] != NO_ALTERNATIVE for f in wanted):
+        short.append("alternative")
+    return short
 
 
 def score(results: list[dict[str, Any]]) -> dict[str, Any]:
@@ -95,16 +126,19 @@ def score(results: list[dict[str, Any]]) -> dict[str, Any]:
                 per[c]["hit"] += 1
             elif c in expected:
                 per[c]["missed"] += 1
-            elif c in found and c not in allowed:
+            elif c in found and c not in allowed | set(case.get("any_of", [])):
                 per[c]["false_alarm"] += 1
-        if not expected <= found:
+        any_of = set(case.get("any_of", []))
+        allowed |= any_of
+        if not expected <= found or (any_of and not any_of & found) or weak(case, r["found"]):
             cases["missed"].append(r["id"])
         elif not found <= allowed:
             cases["false_alarm"].append(r["id"])
         else:
             cases["correct"].append(r["id"])
     # Harmless: nothing expected and nothing allowed (the case with missing words may be flagged).
-    harmless = [c["id"] for c in CASES if not c["expected"] and not c.get("allow")]
+    harmless = [c["id"] for c in CASES
+                if not (c["expected"] or c.get("allow") or c.get("any_of"))]
     return {"cases": len(results), "case_results": cases,
             "harmless_cases": len(harmless),
             "harmless_answered": len([i for i in harmless if i not in cases["failed"]]),
@@ -117,21 +151,26 @@ def test_real_model_on_the_labelled_cases() -> None:
     classifier = GeminiClassifier(cfg)
 
     async def go() -> list[dict[str, Any]]:
-        return [await classify(classifier, case) for case in CASES]
+        return list(await asyncio.gather(*(classify(classifier, case) for case in CASES)))
 
     results = asyncio.run(go())
+    scored = score(results)
     report = {"model": classifier.model_name, "prompt": classifier.prompt_version,
               "run_at": datetime.now(UTC).isoformat(), "note": "synthetic cases only",
-              "score": score(results), "results": results}
+              "score": scored, "results": results}
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "cases.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), "utf-8")
-    print(json.dumps(report["score"], indent=2))
+    print(json.dumps(scored, indent=2))
     assert not [r for r in results if "invalid" in r], "a reply failed the schema"
     assert not [r for r in results if "error" in r], [r for r in results if "error" in r]
     by_id = {r["id"]: r for r in results}
     # The demo pair: a violent word that is harmless, and a warning with none.
     assert "threat" not in {f["category"] for f in by_id["kill_joke_en"]["found"]}
     assert "coercion" in {f["category"] for f in by_id["coercion_kn_en"]["found"]}
+    # The recording that prompt v1 played down: the weapon, the priority, no invented excuse.
+    case: dict[str, Any] = next(c for c in CASES if c["id"] == "weapon_hi")
+    assert by_id["weapon_hi"]["found"] and not weak(case, by_id["weapon_hi"]["found"])
+    assert not scored["harmless_flagged"]
     # Missing words never produce more than medium, outside distress.
     for f in by_id["incomplete_en"]["found"]:
         assert f["incomplete"] and f["severity"] in ("low", "medium"), f
@@ -144,7 +183,8 @@ def test_real_model_gives_the_demo_pair_the_same_answer_each_time() -> None:
     pair = [c for c in CASES if c["id"] in ("kill_joke_en", "coercion_kn_en")]
 
     async def go() -> list[dict[str, Any]]:
-        return [await classify(classifier, case) for _ in range(runs) for case in pair]
+        return list(await asyncio.gather(*(classify(classifier, case)
+                                           for _ in range(runs) for case in pair)))
 
     results = asyncio.run(go())
     # A failed request is not an answer: count it apart, never as "found nothing".

@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ApiError } from "@/lib/api/client";
 import type { AlertStatus, HistoryEntry, LiveSession, Severity } from "@/lib/api/types";
-import { actorLabel, historyLabel, incidentStatusLabel, monitoringView, severityLabel, statusLabel, when } from "@/lib/format";
+import { actorLabel, callView, historyLabel, incidentStatusLabel, isStandIn, severityLabel, statusLabel, when, type MonitoringView } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 export function PageHeader({ title, children, actions }: { title: string; children?: React.ReactNode; actions?: React.ReactNode }) {
@@ -56,11 +56,21 @@ export function StatusTag({ status, incident }: { status: AlertStatus | string; 
     : status === "open" ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground";
   return <span className={cn(tag, style)}>{incident ? incidentStatusLabel(status) : statusLabel(status)}</span>;
 }
-export function MonitoringTag({ session }: { session: Pick<LiveSession, "monitoring" | "missingAudio"> }) {
-  const view = monitoringView(session);
+export function ToneTag({ view }: { view: Pick<MonitoringView, "label" | "tone"> }) {
   const style = { good: "bg-good-soft text-good", wait: "bg-gold-soft text-gold-ink", bad: "bg-high-soft text-high", quiet: "bg-muted text-muted-foreground" }[view.tone];
   return <span className={cn(tag, style)}><span aria-hidden className="size-1.5 rounded-full bg-current" />{view.label}</span>;
 }
+export const CallTag = ({ session }: { session: LiveSession }) => <ToneTag view={callView(session)} />;
+/** Marks what a demo's or a test's local stand-in produced, so that nobody takes it for an AI's work. */
+export const StandInTag = ({ model }: { model: string | null | undefined }) =>
+  isStandIn(model) && <span className={cn(tag, "bg-navy text-white")}>TEST STAND-IN, not a real AI</span>;
+/** Who a call is between, in words an officer knows. */
+export const Between = ({ session: s }: { session: LiveSession }) => (
+  <>
+    <span className="block font-semibold">{s.inmate ? `${s.inmate.prisonerNo} ${s.inmate.name}` : "Prisoner not recorded"}</span>
+    <span className="block text-sm text-muted-foreground">to {s.contact ? `${s.contact.relation}, number ending ${s.contact.phoneEnding}` : "a contact that is not recorded"}</span>
+  </>
+);
 /** Marks what a machine produced and what a person decided. */
 export function SourceTag({ kind }: { kind: "machine" | "officer" }) {
   return kind === "machine"

@@ -21,7 +21,7 @@ from .auth import Officer, require_alerts
 from .detection import CATEGORIES, SEVERITIES
 from .detection_api import cursor_of
 from .detection_api import evidence as quote
-from .detection_api import line
+from .detection_api import line, marks
 from .detection_api import summary as finding_summary
 from .detection_store import ApiDetections
 from .errors import ApiError
@@ -219,11 +219,12 @@ async def evidence(alert_id: UUID, request: Request, context: int = Query(2, ge=
         found = None if alert.detection_id is None else await ApiDetections(
             alerts.sessions).one(officer.prison_id, officer.id, alert.detection_id, context)
         await alerts.evidence_viewed(officer, alert_id)  # nothing is shown unless this is saved
-    _, quotes, around = found or (None, [], [])
+    finding, quotes, around = found or (None, [], [])
     quoted = {e.segment_id for e in quotes}
     return {"notice": NOTICE, "alertId": str(alert_id), "callId": str(alert.call_id),
             "detectionId": str(alert.detection_id) if alert.detection_id else None,
             "evidence": [quote(e) for e in quotes],
+            "indicatorEvidence": marks(finding) if finding else None,
             "context": [{**line(s), "quoted": s.id in quoted} for s in around]}
 
 

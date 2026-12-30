@@ -17,7 +17,7 @@ Until then the two dashboard screens say that they need a database change.
 from alembic import op
 
 revision = "0012"
-down_revision = "0008"  # the last one, although its number is lower
+down_revision = "0014"  # the last one, although its number is higher
 
 API = "vigilvoice_api"
 SIGNATURE = "dashboard_audit(bigint, integer, timestamptz, timestamptz, text, text, text)"

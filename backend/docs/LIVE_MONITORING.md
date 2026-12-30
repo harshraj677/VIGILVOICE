@@ -73,6 +73,7 @@ call is neither recorded nor transcribed.
 | The browser page | `vigilvoice/call_page.py`, `vigilvoice/web/` |
 | What a party's browser may ask for | `vigilvoice/device_api.py` |
 | Synthetic audio publisher | `vigilvoice/dev_publish.py` |
+| Phones on the test exchange | `vigilvoice/sip_bridge.py` |
 
 ### REST
 
@@ -84,7 +85,7 @@ only. Responses are not cached. The two `/v1/device` requests are the exception:
 |---|---|---|
 | `POST /v1/live-sessions` | `inmateId`, `contactId`, `authorityRef` | Gate, room and session. A privileged contact makes a private call: never joined, no transcript, no authority needed. A monitored call is refused (503) when no worker is alive (`no_worker`) or the audio disk is 95 % full (`storage_full`) |
 | `GET /v1/live-sessions` | `limit`, `cursor` | History, newest first |
-| `GET /v1/live-sessions/{id}` | | Status, monitoring, failure, notice, participants and tracks |
+| `GET /v1/live-sessions/{id}` | | Status, monitoring, failure, notice, participants and tracks. Like the list: the inmate, the contact (relation and last digits), who transcribes each side, and the number of alerts |
 | `POST /v1/live-sessions/{id}/tokens` | `role`: `inmate`, `outside` or `listener` | A token for one room, 2 minutes to join. A party's token may only send that side's microphone. A listener is hidden, cannot speak and needs the notice on a monitored call. Each one is audited. Refused for a monitored call when no worker is alive |
 | `POST /v1/live-sessions/{id}/notice` | `side` | The officer states that this side heard the notice |
 | `POST /v1/live-sessions/{id}/end` | | Ends the call and deletes the room. Safe to repeat |
@@ -92,7 +93,7 @@ only. Responses are not cached. The two `/v1/device` requests are the exception:
 | `GET /v1/live-sessions/{id}/transcript` | `afterIndex`, `limit` | Lines so far and gaps |
 | `GET /v1/live/contacts` | | The verified contacts of this prison's inmates, for starting a call. Numbers are cut to the last four digits. Audited |
 | `POST /v1/live/ws-tickets` | | A one-use ticket for the event WebSocket, valid 30 seconds |
-| `GET /v1/live/health` | | `captureAvailable`, the number of live workers, the newest heartbeat and `storageFull` |
+| `GET /v1/live/health` | | `captureAvailable`, the number of live workers, the newest heartbeat, `storageFull`, and `standIns`: true if a test stand-in is set in the place of an AI |
 | `GET /v1/recordings/{id}/audio` | `Range` | Plays the recording of an ended call. Audited |
 | `GET /v1/recordings/{id}/integrity` | | Hashes the stored recording again and compares it. Audited |
 
@@ -304,8 +305,39 @@ written then:
    finished.
 3. End the call on no answer, busy or hanging up.
 
+A [test exchange](../../deploy/asterisk/README.md) (Asterisk, in Docker) lets SIP phones on one private
+network join a live call: see [below](#phones-on-the-test-exchange). It has no trunk, so it reaches no
+ordinary phone and does not change the table above.
+
 Until then a second browser stands in for the phone, and the demo must say so. The phone
 network beyond a trunk is not encrypted by us.
+
+### Phones on the test exchange
+
+`vigilvoice/sip_bridge.py`, for development. A phone that dials `700` joins the call's room as
+`inmate` (extension `1001`) or `outside` (`1002`). The live worker, the database and the API are
+unchanged: to them it is a party like any other. How to run it:
+[deploy/asterisk](../../deploy/asterisk/README.md#phones-in-a-vigilvoice-live-call-phase-2).
+
+| Step | What happens |
+|---|---|
+| Sound in | Asterisk ends the phone's RTP (G.711) and sends 8 kHz, 16-bit, mono over TCP (AudioSocket) to the bridge on this computer, 20 ms at a time, through a relay in its container that keeps each message whole (`deploy/asterisk/relay.py`). LiveKit carries it, and the worker's own stream gives the pipeline 16 kHz in 100 ms frames |
+| Sound out | The other party's track goes back to the phone the same way |
+| Which call | For each phone Asterisk makes a one-time ID and announces it with the extension and the SIP Call-ID through its password-protected event account. The stream must carry that ID, or it is refused. The bridge logs the SIP Call-ID with the LiveKit track ID, which `live_tracks` stores |
+| Before capture | On a monitored call, silence both ways until the worker is in the room, so nobody talks unheard |
+| The phone sends nothing | Nothing is sent on, so the worker's rules apply: `unmonitored` after 3 seconds, `no_audio` ends the call after 15. **Putting a call on hold does this too** |
+| The phone hangs up | The party has left. Dialling `700` again within 20 seconds comes back to the same call; otherwise it ends (`party_left`) |
+| The call ends or fails | The room is gone, and Asterisk hangs up both phones |
+
+**Limits.** With `--session` a bridge serves one live call. With `--line 1001=INMATE` a pair of
+phones belongs to an inmate, and a phone that dials joins the one call that inmate has open; two pairs
+can hold two calls. If the bridge dies, all its calls end. A live worker takes every call unless
+`LIVE_MAX_CALLS` limits it: with 1 and a worker for each call, a worker that dies ends one call, and a call
+that no worker has room for ends as `capture_not_started`. The bridge uses the development
+sign-in (`DEV_AUTH`), so it does not work in production: an extension is not yet tied to a prisoner
+or a contact (G7). The SIP Call-ID is in the bridge's log only: keeping it in the database needs a
+migration that the team has to agree on. The notice is not spoken (M2-05); the officer records it.
+The way between the phone and Asterisk is not encrypted.
 
 ### Security review and limitations
 

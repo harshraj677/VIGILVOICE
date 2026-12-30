@@ -54,6 +54,15 @@ export const live = {
   listen: (c: string) => post<{ token: string; url: string }>(`/v1/live-sessions/${id(c)}/tokens`, { role: "listener" }),
   health: (signal?: S) => api<T.LiveHealth>("/v1/live/health", { signal }),
   ticket: () => post<{ ticket: string; expiresInSeconds: number }>("/v1/live/ws-tickets"),
+  /** Everything stored about the course of one call. It carries no words. */
+  async events(c: string, signal?: S): Promise<T.LiveEvent[]> {
+    const all: T.LiveEvent[] = [];
+    for (;;) {
+      const { events } = await api<{ events: T.LiveEvent[] }>(`/v1/live-sessions/${id(c)}/events`, { query: { after: all.at(-1)?.eventId ?? 0, limit: 500 }, signal });
+      all.push(...events);
+      if (events.length < 500) return all;
+    }
+  },
   /** Every saved line, in order. */
   async transcript(c: string, signal?: S): Promise<T.LiveTranscript> {
     const all: T.Line[] = [];

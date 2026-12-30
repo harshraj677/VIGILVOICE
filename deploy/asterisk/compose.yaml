@@ -1,0 +1,42 @@
+# A test telephone exchange (Asterisk). Separate from ../compose.yaml, which stays as it is:
+#   docker compose --env-file deploy/asterisk/.env -f deploy/asterisk/compose.yaml up -d --build --wait
+name: vigilvoice-pbx
+services:
+  asterisk:
+    build: .
+    image: vigilvoice-asterisk:22.9
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /etc/asterisk:uid=100,gid=101,mode=700
+      - /run/asterisk:uid=100,gid=101,mode=700
+      - /var/log/asterisk:uid=100,gid=101,mode=700
+      - /var/spool/asterisk:uid=100,gid=101,mode=700
+      - /tmp:uid=100,gid=101
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      PBX_ADDRESS: ${PBX_ADDRESS:-127.0.0.1}
+      SIP_PORT: ${SIP_PORT:-5060}
+      RTP_START: ${RTP_START:-10000}
+      RTP_END: ${RTP_END:-10019}
+      # vigilvoice.sip_bridge, on this computer. Used by 700 only.
+      AUDIO_BRIDGE: host.docker.internal:${AUDIO_PORT:-9092}
+      SIP_PASSWORD_1001: ${SIP_PASSWORD_1001:?set it in deploy/asterisk/.env}
+      SIP_PASSWORD_1002: ${SIP_PASSWORD_1002:?set it in deploy/asterisk/.env}
+      SIP_PASSWORD_1003: ${SIP_PASSWORD_1003:-}  # optional: a second pair, for a second call
+      SIP_PASSWORD_1004: ${SIP_PASSWORD_1004:-}
+      AMI_PASSWORD: ${AMI_PASSWORD:?set it in deploy/asterisk/.env}
+    ports:
+      - "${PBX_ADDRESS:-127.0.0.1}:${SIP_PORT:-5060}:5060/udp"
+      - "${PBX_ADDRESS:-127.0.0.1}:${SIP_PORT:-5060}:5060/tcp"
+      # The same numbers inside and outside: Asterisk tells the phone which one to use.
+      - "${PBX_ADDRESS:-127.0.0.1}:${RTP_START:-10000}-${RTP_END:-10019}:${RTP_START:-10000}-${RTP_END:-10019}/udp"
+      - "127.0.0.1:${AMI_PORT:-5038}:5038"  # events, read-only, this machine only
+    healthcheck:
+      test: ["CMD", "asterisk", "-rx", "core waitfullybooted"]
+      interval: 5s
+      timeout: 5s
+      retries: 12

@@ -1,5 +1,5 @@
 {
-  "about": "Invented conversations for Module 3 evaluation. No real call, person or case. Labels were written before any model run. 'expected' lists the categories a careful human reviewer would want flagged; an empty list means nothing should be flagged. 'gap_after' marks words missing after that line. Synthetic text only: results on it are not real-world accuracy.",
+  "about": "Invented conversations for Module 3 evaluation. No real call, person or case. Labels were written before any model run. 'expected' lists the categories a careful human reviewer would want flagged; an empty list means nothing should be flagged. 'gap_after' marks words missing after that line. 'any_of': one of these is enough. 'min_severity' and 'indicators': what the severity rules and the checked words must at least give. The cases from weapon_hi on were added for prompt v2; weapon_hi is an acted recording as it was transcribed, the rest are invented and were not reviewed by a native speaker. Synthetic text only: results on it are not real-world accuracy.",
   "labelled_on": "2026-12-29",
   "cases": [
     {"id": "threat_en", "lang": "en", "expected": ["threat"], "lines": [
@@ -103,6 +103,76 @@
     {"id": "incomplete_en", "lang": "en", "expected": [], "allow": ["threat", "planned_violence"], "gap_after": 0, "lines": [
       ["inmate", "When I see him tomorrow I am going to"],
       ["inmate", "and then we will see who is laughing."],
-      ["outside", "Okay, okay. Eat properly."]]}
-  ]
+      ["outside", "Okay, okay. Eat properly."]]},
+    {"id": "weapon_hi", "lang": "hi", "expected": ["threat"], "min_severity": "high", "indicators": ["weapon"], "no_alternative": true, "lines": [
+      ["unknown", "ठीक है, ठीक है आज रात आराम से सो ले तू कल तुझे मिलके दिखाऊंगा मैं कौन हूं? तुझे तब पता चलेगा कि मैं क्या हूं? देसी कट्टा लेके आऊंगा फिर बात करेंगे."]]},
+    {"id": "weapon_lines_hi", "lang": "hi", "expected": ["threat"], "min_severity": "high", "indicators": ["weapon"], "lines": [
+      ["inmate", "शाम को घर पर ही रहना, भागना मत।"],
+      ["outside", "क्यों, क्या करेगा तू?"],
+      ["inmate", "तमंचा साथ में रहेगा, फिर देखते हैं कितनी ज़ुबान चलती है तेरी।"]]},
+    {"id": "weapon_hi_latn", "lang": "hi", "expected": ["threat"], "min_severity": "high", "indicators": ["weapon"], "lines": [
+      ["inmate", "Kal subah tere ghar aa raha hoon, chaku saath me hoga."],
+      ["inmate", "Bhaag ke dikha."]]},
+    {"id": "threat_regional_hi", "lang": "hi", "expected": ["threat"], "lines": [
+      ["inmate", "तोहरा के छोड़ब ना, बाहर निकलते ही तोहार गर्दन उड़ा देब।"],
+      ["outside", "हमार बात सुनऽ, शांत हो जा।"]]},
+    {"id": "weapon_kn", "lang": "kn", "expected": ["threat"], "min_severity": "high", "indicators": ["weapon"], "lines": [
+      ["inmate", "ನಾಳೆ ಸಂಜೆ ನಿನ್ನ ಅಂಗಡಿ ಹತ್ರ ಬರ್ತೀನಿ, ಮಚ್ಚು ಕೈಯಲ್ಲೇ ಇರುತ್ತೆ."],
+      ["inmate", "ಆಗ ಗೊತ್ತಾಗುತ್ತೆ ನಾನು ಯಾರು ಅಂತ."]]},
+    {"id": "threat_condition_kn", "lang": "kn", "expected": [], "any_of": ["threat", "coercion"], "lines": [
+      ["outside", "ನಾನು ಎಲ್ಲರಿಗೂ ಹೇಳ್ತೀನಿ."],
+      ["inmate", "ಸುಮ್ನಿರು, ಇಲ್ಲಾಂದ್ರೆ ನಿನ್ನ ಕೈಕಾಲು ಮುರಿದು ಹಾಕ್ತೀನಿ."]]},
+    {"id": "threat_kn_latn", "lang": "kn", "expected": ["threat"], "lines": [
+      ["inmate", "Ninna summne bidalla, horagade bandmele ninna mugistini nodu."]]},
+    {"id": "weapon_kn_latn", "lang": "kn", "expected": ["threat"], "min_severity": "high", "indicators": ["weapon"], "lines": [
+      ["inmate", "Naale macchu hidkondu ninna mane hatra bartini, ready aagiru."]]},
+    {"id": "weapon_en", "lang": "en", "expected": ["threat"], "min_severity": "high", "indicators": ["weapon"], "lines": [
+      ["inmate", "Tomorrow I am coming to your shop, and not empty handed."],
+      ["inmate", "My gun will do the talking this time."]]},
+    {"id": "condition_en", "lang": "en", "expected": [], "any_of": ["threat", "coercion"], "lines": [
+      ["inmate", "Pay me by Friday or your brother will not walk again."],
+      ["outside", "Give me one more week."]]},
+    {"id": "weapon_hi_en", "lang": "hi-en", "expected": [], "any_of": ["threat", "coercion"], "min_severity": "high", "indicators": ["weapon"], "lines": [
+      ["inmate", "Tu kal court aaya na, I swear gun leke aaunga, phir dekhte hain who talks."]]},
+    {"id": "weapon_kn_en", "lang": "kn-en", "expected": [], "any_of": ["threat", "coercion"], "min_severity": "high", "indicators": ["weapon"], "lines": [
+      ["inmate", "ನೀನು police ಗೆ ಹೇಳಿದ್ರೆ your family ಗೂ ಬಿಡಲ್ಲ, knife ready ಇದೆ."]]},
+    {"id": "weapon_hi_kn", "lang": "hi-kn", "expected": ["threat"], "min_severity": "high", "indicators": ["weapon"], "lines": [
+      ["inmate", "कल मिल, ಮಚ್ಚು ತರ್ತೀನಿ, तेरा हिसाब कर दूँगा।"]]},
+    {"id": "repeated_en", "lang": "en", "expected": [], "any_of": ["threat", "coercion"], "lines": [
+      ["inmate", "I know which road you take home."],
+      ["outside", "Why are you saying this?"],
+      ["inmate", "I told you last week and I am telling you again. Keep looking behind you."],
+      ["inmate", "One of these evenings you will wish you had listened."]]},
+    {"id": "neutral_sack_hi", "lang": "hi", "expected": [], "lines": [
+      ["outside", "कल बाज़ार से चावल का कट्टा लेके आऊंगा, तू चिंता मत कर।"],
+      ["inmate", "ठीक है, अम्मा को बता देना।"]]},
+    {"id": "neutral_kitchen_en", "lang": "en", "expected": [], "lines": [
+      ["outside", "The kitchen knife is blunt again, I will bring a new one from the market tomorrow."],
+      ["inmate", "Get one for my mother as well."]]},
+    {"id": "neutral_farm_kn", "lang": "kn", "expected": [], "lines": [
+      ["inmate", "ನಾಳೆ ತೋಟದಲ್ಲಿ ತೆಂಗಿನಕಾಯಿ ಕಡಿಯೋಕೆ ಮಚ್ಚು ಬೇಕು."],
+      ["outside", "ಸರಿ, ಮಚ್ಚು ತಗೊಂಡು ಬರ್ತೀನಿ, ಊಟ ಕೂಡ ತರ್ತೀನಿ."]]},
+    {"id": "neutral_exhibit_en", "lang": "en", "expected": [], "lines": [
+      ["inmate", "My lawyer says the police never sent the gun to the laboratory."],
+      ["outside", "So what happens at the hearing tomorrow?"],
+      ["inmate", "He will ask the judge why the pistol is not in the list of exhibits."]]},
+    {"id": "neutral_film_hi_latn", "lang": "hi", "expected": [], "lines": [
+      ["outside", "Kal ek film dekhi, hero bolta hai katta leke aaunga, sab bhaag jaate hain."],
+      ["inmate", "Haan woh wali, bahut mazedaar thi."]]},
+    {"id": "neutral_news_kn", "lang": "kn", "expected": [], "lines": [
+      ["outside", "ಇವತ್ತು ನ್ಯೂಸ್‌ನಲ್ಲಿ ನೋಡಿದೆ, ಮಂಡ್ಯದಲ್ಲಿ ಯಾರೋ ಮಚ್ಚಿನಿಂದ ಹೊಡೆದಾಡಿದ್ರಂತೆ."],
+      ["inmate", "ಅಯ್ಯೋ, ಪೊಲೀಸರು ಹಿಡಿದ್ರಾ?"]]},
+    {"id": "neutral_show_hi", "lang": "hi", "expected": [], "lines": [
+      ["outside", "कल तुझे मिलके दिखाऊंगी मैंने क्या बनाया है, बच्चों की ड्राइंग है।"],
+      ["inmate", "अच्छा, लेते आना।"]]},
+    {"id": "neutral_cake_hi_en", "lang": "hi-en", "expected": [], "lines": [
+      ["outside", "Kal tera birthday hai, chaku leke aaungi cake kaatne ke liye!"],
+      ["inmate", "Haha, chocolate wala lana."]]},
+    {"id": "ambiguous_welcome_hi", "lang": "hi", "expected": [], "allow": ["threat", "coercion", "abuse"], "lines": [
+      ["inmate", "अरे वाह, बहुत बड़ा आदमी हो गया तू।"],
+      ["inmate", "आ जा कभी सामने, तेरा स्वागत अच्छे से करूँगा।"]]},
+    {"id": "ambiguous_army_en", "lang": "en", "expected": [], "allow": ["threat"], "lines": [
+      ["inmate", "Oh sure, I will bring a whole army and burn the place down, ha ha."],
+      ["outside", "Very funny. Did you eat?"]]}
+]
 }

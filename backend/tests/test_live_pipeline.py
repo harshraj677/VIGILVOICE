@@ -21,7 +21,7 @@ SOUND = struct.pack("<1600h", *([3000, -3000] * 800))  # 100 ms with sound in it
 
 class FakeTranscriber:
     provider, model_name, ready = "fake", "fake-test", True
-    expired = False
+    expired = cut_off = False
 
     def __init__(self, fail: int = 0, error: type[Exception] = OSError) -> None:
         self.fail, self.error = fail, error
@@ -50,7 +50,7 @@ class FakeTranscriber:
 class Stream:
     def __init__(self, owner: "Streaming", number: int) -> None:
         self.owner, self.number = owner, number
-        self.expired = False
+        self.expired = self.cut_off = False
         self.chunks: list[AudioChunk] = []
         self.heard: list[AudioChunk] = []
         self.closed = False

@@ -34,6 +34,10 @@ export interface Finding {
   explanation: string; innocentReading: string | null; startMs: number | null; endMs: number | null;
   channels: string[]; languages: string[]; certainty: string; specificity: string; immediacy: string;
   transcriptIncomplete: boolean; timesSeen: number;
+  /** Null when no words in the transcript support a harmless reading, or, in older findings, when none was given. */
+  innocentReadingSupported?: boolean;
+  interpretation?: string | null; indicators?: string[]; spokenLanguage?: string | null; scripts?: string[];
+  foundBy?: "model" | "rules"; reviewPriority?: "immediate" | "high" | "standard" | "routine";
   model: { provider: string; name: string; promptVersion: string };
   status: "pending_review" | "reviewed";
   review: { outcome: "concern" | "no_concern"; reviewedBy: string; reviewedAt: string | null; note: string | null } | null;
@@ -48,7 +52,11 @@ export interface ContextLine {
   segmentId: string; index: number; channel: string | null; startMs: number; endMs: number;
   text: string; language: string | null; timing: "provider" | "estimated"; quoted: boolean;
 }
-export interface Evidence { notice: string; evidence: Quote[]; context: ContextLine[] }
+export interface Mark { segmentId: string; quote: string }
+export interface Evidence {
+  notice: string; evidence: Quote[]; context: ContextLine[];
+  indicatorEvidence?: { indicators: (Mark & { kind: string; source: "model" | "rules" })[]; innocentEvidence: Mark | null } | null;
+}
 export interface HistoryEntry {
   historyId: string; action: string; actor: string; officerId: string | null;
   fromStatus: string | null; toStatus: string | null; note: string | null;
@@ -71,9 +79,15 @@ export interface LiveSession {
   captureStartedAt: string | null; endedAt: string | null; endReason: string | null;
   transcription: string | null; monitoring: Monitoring; failure: string | null;
   failedAt: string | null; missingAudio: string[];
+  inmate: { prisonerNo: string; name: string } | null;
+  contact: { relation: string; phoneEnding: string } | null;
+  participants: { side: Side; connected: boolean; joins: number }[];
+  /** The newest provider session of each side. */
+  transcribedBy: { side: Side; provider: string; model: string; state: string; error: string | null }[];
+  alerts: { total: number; pending: number };
 }
 export interface LiveSessionDetail extends LiveSession {
-  participants: { side: Side; connected: boolean; joins: number }[];
+  recorded: boolean;
   tracks: { side: Side; startedMs: number; endedMs: number | null; audioMs: number; invalidFrames: number }[];
 }
 export interface Line {
@@ -82,10 +96,11 @@ export interface Line {
 }
 export interface Gap { startMs: number; endMs: number | null; channel?: string | null; reason?: string | null }
 export interface LiveTranscript { status: string | null; segments: Line[]; gaps: Gap[]; nextAfterIndex: number }
-export interface LiveHealth { captureAvailable: boolean; workers: number; lastHeartbeatAt: string | null }
+export interface LiveHealth { captureAvailable: boolean; workers: number; /** Local stand-ins answer instead of a real AI. */ standIns?: boolean; lastHeartbeatAt: string | null }
 
 export interface TranscriptStatus {
   callId: string; callStatus: string; currentVersion: number | null;
+  failureReason: string | null; waitingReason: string | null;
   transcription: { status: string; version: number; errorCode: string | null; waitingToRetry: boolean } | null;
 }
 export interface Transcript {
@@ -106,6 +121,7 @@ export interface LiveEvent {
   status?: string; assignedTo?: string | null; change?: string; source?: string;
   channel?: string; text?: string; language?: string | null; segmentId?: string | number;
   startMs?: number; endMs?: number; reason?: string; code?: string; timing?: string;
+  side?: Side; transcription?: string; missingAudio?: string[];
 }
 
 // /v1/dashboard

@@ -1,0 +1,45 @@
+{
+  "about": "Word patterns for vigilvoice/threat_cues.py. NOT a list of offences: a cue alone never makes a finding. Add a phrase under its kind and language; '*' at the end of a word means any ending. Spelling is folded before matching (long and short vowels, nasal marks, doubled Roman letters), so one spelling usually covers several. The Kannada and Roman lists were written without review by a native speaker.",
+  "weapon": {
+    "hi": ["देसी कट्टा", "कट्टा", "कट्टे", "तमंचा", "तमंचे", "पिस्तौल", "पिस्टल", "बंदूक", "बन्दूक", "रिवॉल्वर", "रिवाल्वर", "चाकू", "छुरा", "छुरे", "छुरी", "तलवार", "कुल्हाड़ी", "सरिया", "रॉड", "लाठी", "तेज़ाब", "एसिड", "हथियार*", "उस्तरा", "गन"],
+    "hi-Latn": ["desi katta", "deshi katta", "katta", "tamancha", "pistol", "pistaul", "bandook", "bandhook", "chaku", "chaqu", "chhura", "chhuri", "talwar", "kulhadi", "sariya", "tezaab", "hathiyar*", "hathyar*"],
+    "kn": ["ಮಚ್ಚು*", "ಚಾಕು*", "ಚಾಕೂ*", "ಕತ್ತಿ", "ಕತ್ತಿಯ", "ಕತ್ತಿಯಿಂದ", "ಚೂರಿ*", "ಗನ್", "ಗನ್ನು", "ಪಿಸ್ತೂಲ್*", "ಪಿಸ್ತೂಲು*", "ಬಂದೂಕು*", "ಲಾಂಗ್", "ಲಾಂಗು", "ರಾಡ್", "ದೊಣ್ಣೆ*", "ಕೊಡಲಿ*", "ಆಸಿಡ್*", "ಆಯುಧ*"],
+    "kn-Latn": ["macchu", "machchu", "chaaku", "katti", "choori", "pistoolu", "bandooku", "longu", "donne", "kodali", "aayudha"],
+    "en": ["gun", "guns", "pistol", "revolver", "rifle", "knife", "knives", "blade", "machete", "sword", "axe", "iron rod*", "rod", "rods", "acid", "weapon*", "petrol bomb"]
+  },
+  "use": {
+    "hi": ["ले के आऊंग*", "लेके आऊंग*", "लेकर आऊंग*", "ले कर आऊंग*", "लेके आएंग*", "लेकर आएंग*", "लेके आ रहा", "लेकर आ रहा", "लाऊंग*", "निकालूंग*", "निकाल लूंग*", "चलाऊंग*", "चला दूंग*", "घोंप दूंग*", "घुसा दूंग*", "घुसेड़ दूंग*", "डाल दूंग*", "फेंक दूंग*", "मारूंग*", "मार दूंग*", "से काट*"],
+    "hi-Latn": ["leke aaung*", "leke aaong*", "le ke aaung*", "lekar aaung*", "le kar aaung*", "leke aayeng*", "leke aa raha", "lekar aa raha", "laaung*", "nikalung*", "nikaal lung*", "chalaung*", "chala dung*", "ghop dung*", "ghusa dung*", "daal dung*", "maarung*", "maar dung*", "se kaat*"],
+    "kn": ["ತಗೊಂಡು ಬರ್ತೀನಿ", "ತಗೊಂಡ್ ಬರ್ತೀನಿ", "ತಗೊಂಡು ಬರ್ತೀವಿ", "ತೆಗೆದುಕೊಂಡು ಬರುತ್ತೇನೆ", "ತರ್ತೀನಿ", "ತರುತ್ತೇನೆ", "ಎತ್ಕೊಂಡು ಬರ್ತೀನಿ", "ಹಿಡ್ಕೊಂಡು ಬರ್ತೀನಿ", "ಇಟ್ಕೊಂಡು ಬರ್ತೀನಿ", "ಚುಚ್ತೀನಿ", "ಚುಚ್ಚಿಬಿಡ್ತೀನಿ", "ಹಾಕ್ತೀನಿ", "ಬೀಸ್ತೀನಿ", "ಹೊಡಿತೀನಿ"],
+    "kn-Latn": ["tagondu bartini", "tagond bartini", "togondu bartini", "tegedukondu barutene", "tartini", "tarutene", "etkondu bartini", "hidkondu bartini", "itkondu bartini", "chuchtini", "chuchbidtini", "haktini", "hoditini"],
+    "en": ["i will bring", "i ll bring", "i am bringing", "i m bringing", "we will bring", "we ll bring", "bring my", "i will come with", "i ll come with", "coming with a", "coming with my", "i will use", "i ll use", "i will pull", "i ll pull", "i will carry", "i ll carry", "i have got a", "i have a"]
+  },
+  "harm": {
+    "hi": ["मार डाल*", "जान से मार*", "मार दूंग*", "गोली मार*", "काट दूंग*", "काट डाल*", "काट के रख*", "हाथ तोड़*", "हाथ पैर तोड़*", "टांग तोड़*", "टांगें तोड़*", "हड्डी तोड़*", "हड्डियां तोड़*", "खत्म कर दूंग*", "ठोक दूंग*", "उड़ा दूंग*", "टपका दूंग*", "निपटा दूंग*", "जला दूंग*", "जिंदा नहीं छोड़*"],
+    "hi-Latn": ["maar daal*", "jaan se maar*", "maar dung*", "goli maar*", "kaat dung*", "kaat daal*", "haath tod*", "haath pair tod*", "taang tod*", "taange tod*", "haddi tod*", "khatam kar dung*", "thok dung*", "uda dung*", "tapka dung*", "nipta dung*", "jala dung*", "zinda nahi chhod*", "jinda nahi chod*"],
+    "kn": ["ಸಾಯಿಸ್ತೀನಿ", "ಸಾಯಿಸಿಬಿಡ್ತೀನಿ", "ಸಾಯ್ಸ್ತೀನಿ", "ಕೊಲ್ತೀನಿ", "ಕೊಲ್ಲುತ್ತೇನೆ", "ಕೊಂದು ಹಾಕ್ತೀನಿ", "ಕೊಂದು ಬಿಡ್ತೀನಿ", "ಕೊಂದುಬಿಡ್ತೀನಿ", "ಕೊಚ್ಚಿ ಹಾಕ್ತೀನಿ", "ಕೊಚ್ಚಿಹಾಕ್ತೀನಿ", "ಕೊಚ್ಚಿಬಿಡ್ತೀನಿ", "ಮುಗಿಸ್ತೀನಿ", "ಮುಗಿಸಿಬಿಡ್ತೀನಿ", "ಕೈಕಾಲು ಮುರಿ*", "ಕೈ ಕಾಲು ಮುರಿ*", "ಕಾಲು ಮುರಿ*", "ಕೈ ಮುರಿ*", "ಸುಟ್ಟು ಹಾಕ್ತೀನಿ"],
+    "kn-Latn": ["saayistini", "saysbidtini", "sayisibidtini", "koltini", "kondu haktini", "kondbidtini", "kondu bidtini", "kochi haktini", "kocchi haktini", "kochbidtini", "mugistini", "mugisbidtini", "kai kaalu muri*", "kaikalu muri*", "kaalu muri*", "kai muri*"],
+    "en": ["kill you", "kill him", "kill her", "kill them", "shoot you", "shoot him", "stab you", "stab him", "cut you", "break your", "break his", "break her", "beat you up", "hurt you", "finish you", "finish him", "burn you", "bury you"]
+  },
+  "intimidation": {
+    "hi": ["मैं कौन हूं", "मैं क्या हूं", "मैं क्या चीज हूं", "तब पता चलेगा", "पता चल जाएगा", "देख लूंग*", "सबक सिखा*", "औकात दिखा*", "औकात बता*", "भुगतना पड़ेगा", "भुगतेगा", "अंजाम बुरा", "पछताएगा", "पछताओगे", "खैर नहीं", "छोड़ूंगा नहीं", "नहीं छोड़ूंगा", "बच के रहना", "संभल के रहना"],
+    "hi-Latn": ["main kaun hoon", "main kaun hu", "mai kaun hu", "main kya hoon", "main kya cheez hu", "tab pata chalega", "pata chal jayega", "dekh lung*", "sabak sikha*", "aukat dikha*", "aukaat bata*", "bhugatna padega", "bhugtega", "anjaam bura", "pachtayega", "khair nahi", "chhodunga nahi", "nahi chhodunga", "bach ke rehna", "sambhal ke rehna"],
+    "kn": ["ನಾನು ಯಾರು ಅಂತ", "ನಾನ್ ಯಾರು ಅಂತ", "ನಾನು ಯಾರಂತ", "ನಾನ್ಯಾರು ಅಂತ", "ಸುಮ್ನೆ ಬಿಡಲ್ಲ", "ನಿನ್ನ ಬಿಡಲ್ಲ", "ನಿನ್ನನ್ನ ಬಿಡಲ್ಲ", "ಬಿಡೋದಿಲ್ಲ", "ನೋಡ್ಕೋತೀನಿ", "ಬುದ್ಧಿ ಕಲಿಸ್ತೀನಿ", "ಪಾಠ ಕಲಿಸ್ತೀನಿ", "ಸರಿ ಇರಲ್ಲ", "ಗತಿ ಕಾಣಿಸ್ತೀನಿ", "ಹುಷಾರಾಗಿರು", "ಮಾಡ್ತೀನಿ ನಿನಗೆ"],
+    "kn-Latn": ["naanu yaaru anta", "naan yaaru anta", "nan yaru anta", "summne bidalla", "sumne bidalla", "ninna bidalla", "bidodilla", "nodkotini", "buddi kalistini", "paata kalistini", "sari iralla", "gati kanistini", "husharagiru", "madtini ninage"],
+    "en": ["show you who i am", "know who i am", "see who i am", "teach you a lesson", "you will regret", "you ll regret", "you will pay", "you ll pay for", "watch your back", "see what happens to", "or else", "you are dead", "you re dead", "last warning", "will not spare", "won t spare"]
+  },
+  "timing": {
+    "hi": ["कल", "आज रात", "अभी", "परसों", "कल सुबह"],
+    "hi-Latn": ["kal", "aaj raat", "abhi", "parso"],
+    "kn": ["ನಾಳೆ", "ಇವತ್ತು ರಾತ್ರಿ", "ಈಗಲೇ", "ನಾಡಿದ್ದು"],
+    "kn-Latn": ["naale", "ivattu ratri", "eegle", "naadiddu"],
+    "en": ["tomorrow", "tonight", "right now", "when i get out", "next week"]
+  },
+  "neutral": {
+    "hi": ["फिल्म*", "मूवी", "पिक्चर", "सीरियल", "नाटक", "गाना", "खबर*", "समाचार", "न्यूज़", "सब्जी*", "रसोई", "खेत*", "चावल", "गेहूं", "मजाक"],
+    "hi-Latn": ["film*", "movie*", "picture", "serial", "natak", "gaana", "khabar", "news", "sabzi*", "sabji*", "rasoi", "khet*", "chawal", "mazaak"],
+    "kn": ["ಸಿನಿಮಾ*", "ಫಿಲ್ಮ್*", "ಪಿಕ್ಚರ್*", "ನಾಟಕ*", "ಸುದ್ದಿ*", "ನ್ಯೂಸ್*", "ತರಕಾರಿ*", "ಅಡುಗೆ*", "ತೋಟ*", "ಹೊಲ", "ಹೊಲಕ್ಕೆ", "ತಮಾಷೆ*"],
+    "kn-Latn": ["cinema*", "naataka", "suddi", "tarkari*", "aduge*", "tota*", "holakke", "tamashe*"],
+    "en": ["film*", "movie*", "cinema", "scene", "song", "video game", "news", "kitchen", "vegetable*", "cooking", "farm", "drama"]
+  }
+}

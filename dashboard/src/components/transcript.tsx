@@ -7,14 +7,15 @@ import { Input } from "@/components/ui/input";
 import { alerts, dashboard, live, recordings } from "@/lib/api/endpoints";
 import { ApiError } from "@/lib/api/client";
 import type { Gap, Line } from "@/lib/api/types";
-import { useFlags, type Flag } from "@/lib/calls";
-import { categoryLabel, languageLabel, plural, position, sideLabel, when, words } from "@/lib/format";
+import { useFindings, type Flag } from "@/lib/calls";
+import { categoryLabel, failureText, languageLabel, plural, position, sideLabel, waitingText, when, words } from "@/lib/format";
 import { useLiveEvent } from "@/lib/live";
 import { useLoad } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
 
+/** A span, because a panel puts its note in a paragraph. */
 export const MachineNote = ({ estimated }: { estimated?: boolean }) => (
-  <p className="text-sm text-muted-foreground">Machine transcript. It can mishear words, names and languages; check the audio before relying on it.{estimated && " Times marked ≈ are estimates: the speech service gave none."}</p>
+  <span className="text-sm text-muted-foreground">Machine transcript. It can mishear words, names and languages; check the audio before relying on it.{estimated && " Times marked ≈ are estimates: the speech service gave none."}</span>
 );
 
 export function Marked({ text, find }: { text: string; find: string }) {
@@ -64,7 +65,7 @@ export function Lines({ lines, gaps = [], flags, find = "", onTime, approximate 
             <span className={cn("text-sm font-semibold", line.channel === "outside" ? "text-gold-ink" : line.channel === "inmate" ? "text-primary" : "text-muted-foreground")}>{line.speaker ?? sideLabel(line.channel)}</span>
             <div className="max-sm:col-start-2">
               <p lang={line.language ?? undefined} className="break-words"><Marked text={line.text} find={find} /></p>
-              {flag && <p className="mt-1 flex flex-wrap items-center gap-2 text-sm"><FlagIcon className="size-3.5" aria-hidden /><SeverityTag severity={flag.severity} />{categoryLabel(flag.category)} (AI finding)</p>}
+              {flag && <p className="mt-1 flex flex-wrap items-center gap-2 text-sm"><FlagIcon className="size-3.5" aria-hidden /><SeverityTag severity={flag.severity} />{categoryLabel(flag.category)} {flag.standIn ? "(test stand-in)" : "(AI finding)"}</p>}
             </div>
           </li>
         );
@@ -99,7 +100,7 @@ export function TranscriptView({ callId, onTime }: { callId: string; onTime?: (m
   });
   const analysis = useLoad(`analysis:${callId}:${status.data?.callStatus}`, (signal) => recordings.analysis(callId, signal));
   const flagged = useLoad(`call-alerts:${callId}`, (signal) => alerts.list({ callId, limit: 50 }, signal));
-  const flags = useFlags(callId);
+  const flags = useFindings(callId).data?.flags;
   const about = useLoad(`about:${callId}:${version}`, (signal) => dashboard.call(callId, signal));
   const busy = waiting || analysis.data?.analysis === "in_progress";
   const { reload: again } = status;
@@ -118,8 +119,8 @@ export function TranscriptView({ callId, onTime }: { callId: string; onTime?: (m
   const query = find.trim().toLowerCase();
   const data = content.data;
   const shown = useMemo(() => (data?.lines ?? []).filter((l) =>
-    (!query || l.text.toLowerCase().includes(query)) && (!side || l.channel === side) && (!only || flags.data?.has(l.id))),
-  [data, query, side, only, flags.data]);
+    (!query || l.text.toLowerCase().includes(query)) && (!side || l.channel === side) && (!only || flags?.has(l.id))),
+  [data, query, side, only, flags]);
   if (status.error) return <ErrorNote error={status.error} retry={status.reload} />;
   if (!status.data) return <Loading />;
   const failed = status.data.callStatus === "failed" || status.data.transcription?.status === "failed";
@@ -142,14 +143,14 @@ export function TranscriptView({ callId, onTime }: { callId: string; onTime?: (m
             ["Languages", data.head.detectedLanguages?.map(languageLabel).join(", ") || "Not identified"]] as [string, React.ReactNode][] : []),
         ]} />
       </Panel>
-      {failed && <ErrorNote error={new ApiError(0, `Transcription failed${status.data.transcription?.errorCode ? ` (${status.data.transcription.errorCode.replace(/_/g, " ")})` : ""}. This call has not been fully screened, so having no alerts says nothing about it.`)} />}
+      {failed && <ErrorNote error={new ApiError(0, `Transcription failed: ${failureText(status.data.failureReason, status.data.transcription?.errorCode)}. This call has not been fully screened, so having no alerts says nothing about it.`)} />}
       {flagged.data && flagged.data.alerts.length > 0 && <Panel title="Alerts from this call" flush><AlertTable alerts={flagged.data.alerts} compact /></Panel>}
       <Panel title="Transcript" note={<MachineNote estimated={rough} />} flush>
         {content.error ? <div className="p-4"><ErrorNote error={content.error} retry={content.reload} /></div>
           : content.loading ? <Loading rows={6} />
             : !data?.lines.length ? (
               <Empty title={waiting ? "Transcription is not finished" : failed ? "No transcript" : "No words were transcribed"}>
-                {waiting ? status.data.callStatus === "queued" ? "Waiting for its turn. If it stays here, the upload worker is not running or recorded transcription is switched off in the backend. This page keeps checking." : "This page checks again every few seconds." : "There is nothing to read for this call."}
+                {waiting ? status.data.callStatus === "queued" || status.data.waitingReason ? waitingText(status.data.waitingReason) : "This page checks again every few seconds." : "There is nothing to read for this call."}
               </Empty>
             ) : (
               <>
@@ -162,7 +163,7 @@ export function TranscriptView({ callId, onTime }: { callId: string; onTime?: (m
                   <Select hideLabel label="Lines" value={only} onChange={setOnly} options={[["", "All lines"], ["flagged", "Lines with findings"]]} />
                   <p role="status" className="py-2 text-sm text-muted-foreground">{filtered ? `${shown.length} of ${data.lines.length} lines` : plural(data.lines.length, "line")}</p>
                 </div>
-                {shown.length ? <div className="max-h-[70vh] overflow-y-auto py-2" tabIndex={0} role="region" aria-label="Transcript lines"><Lines lines={shown} gaps={filtered ? [] : data.gaps} flags={flags.data} find={query} onTime={onTime} approximate={rough} /></div>
+                {shown.length ? <div className="max-h-[70vh] overflow-y-auto py-2" tabIndex={0} role="region" aria-label="Transcript lines"><Lines lines={shown} gaps={filtered ? [] : data.gaps} flags={flags} find={query} onTime={onTime} approximate={rough} /></div>
                   : <Empty title="No line matches">Try fewer letters, or show both sides.</Empty>}
               </>
             )}
